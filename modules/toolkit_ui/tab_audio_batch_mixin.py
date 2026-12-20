@@ -408,9 +408,9 @@ class AudioBatchTabMixin:
             self.split_wordlist_text_snapshot = ""
         count = len(self.wordlist)
         if count > 0:
-            self.lbl_wordlist_status.configure(text=f"已加载 {count} 个词汇", text_color="#10B981")
+            self.lbl_wordlist_status.configure(text=f"已加载 {count} 个词汇", text_color=self.colors["success_text"])
         else:
-            self.lbl_wordlist_status.configure(text="字表为空", text_color="#6B7280")
+            self.lbl_wordlist_status.configure(text="字表为空", text_color=self.colors["muted"])
 
 
     def match_segments_to_wordlist(self):

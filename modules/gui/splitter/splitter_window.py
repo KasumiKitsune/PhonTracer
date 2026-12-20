@@ -15,6 +15,7 @@ except ImportError:
 import sounddevice as sd
 import platform
 import time
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.ui_widgets import CTkReleaseButton, make_context_menu, post_context_menu
 from modules.data_utils import split_into_syllables
 from .canvas_minimap_mixin import CanvasMinimapMixin
@@ -180,7 +181,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
 
         if self.mode == 'cut':
             CTkReleaseButton(bottom_frame, text="清空所有点", image=self.icons.get("cut"), compound="left",
-                             fg_color=("#FEE2E2", "#7F1D1D"), hover_color=("#FECACA", "#991B1B"), text_color=("#DC2626", "#FCA5A5"),
+                             fg_color=PHONTRACER_THEME["danger_soft"], hover_color=PHONTRACER_THEME["danger_soft_hover"], text_color=PHONTRACER_THEME["danger_text"],
                              corner_radius=8, height=36,
                              command=self.clear_cuts).pack(side=tk.LEFT, padx=20, pady=15)
 
@@ -195,9 +196,9 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
 
         # VS-UX-08: 先将“确认并应用”按钮 pack(side=tk.RIGHT, padx=20, pady=15)
         btn_confirm = CTkReleaseButton(bottom_frame, text="确认并应用",
-                                       fg_color=("#10B981", "#059669"),
-                                       hover_color=("#059669", "#047857"),
-                                       text_color="#FFFFFF",
+                                       fg_color=PHONTRACER_THEME["success"],
+                                       hover_color=PHONTRACER_THEME["success_hover"],
+                                       text_color=PHONTRACER_THEME["text_on_accent"][0],
                                        corner_radius=18, height=36, width=116,
                                        font=("Microsoft YaHei", 13, "bold"),
                                        command=self.confirm)

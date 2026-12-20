@@ -582,9 +582,9 @@ class ScriptResultViewersMixin:
                 height=26,
                 corner_radius=13,
                 font=ctk.CTkFont(family=self.font_family, size=11, weight="bold"),
-                fg_color="#059669",
+                fg_color=self.colors["success"],
                 text_color="#FFFFFF",
-                hover_color="#047857",
+                hover_color=self.colors["success_hover"],
                 command=self.apply_pending_project_patch,
             )
             btn.pack(side=tk.LEFT, padx=(4, 0))

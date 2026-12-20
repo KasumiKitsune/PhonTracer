@@ -215,7 +215,7 @@ class AIPromptDialog(ctk.CTkToplevel):
         btn_cancel.pack(side="left", padx=20, pady=10)
 
         self.btn_copy = ctk.CTkButton(
-            bottom_frame, text="生成提示词", fg_color="#6366F1", text_color="white", hover_color="#4F46E5",
+            bottom_frame, text="生成提示词", fg_color=self.colors["purple"], text_color="#FFFFFF", hover_color=self.colors["purple_hover"],
             font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), height=36, corner_radius=18,
             command=self.generate_and_copy
         )
@@ -497,7 +497,7 @@ class AIPromptDialog(ctk.CTkToplevel):
         btn_cancel.pack(side="left", padx=20, pady=10)
 
         self.btn_copy = ctk.CTkButton(
-            bottom_frame, text="生成提示词", fg_color="#6366F1", text_color="white", hover_color="#4F46E5",
+            bottom_frame, text="生成提示词", fg_color=self.colors["purple"], text_color="#FFFFFF", hover_color=self.colors["purple_hover"],
             font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), height=36, corner_radius=18,
             command=self.generate_and_copy
         )
@@ -512,7 +512,7 @@ class AIPromptDialog(ctk.CTkToplevel):
             target_tab,
             text="这个页面按研究目标生成提示词。你只需要说明想解决什么问题，AI 会自己选择合适的图表形式和统计处理。",
             font=ctk.CTkFont(family="Microsoft YaHei", size=12),
-            text_color="#64748B",
+            text_color=self.colors["muted"],
             wraplength=520,
             justify="left"
         )

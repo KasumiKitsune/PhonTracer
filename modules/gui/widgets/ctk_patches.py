@@ -4,29 +4,7 @@ CustomTkinter widget patches and theme constants.
 import tkinter as tk
 import customtkinter as ctk
 
-PHONTRACER_THEME = {
-    "bg_app": ("#F1F5F9", "#0F172A"),
-    "surface_card": ("#FFFFFF", "#1E293B"),
-    "surface_subtle": ("#F8FAFC", "#263244"),
-    "border_subtle": ("#E2E8F0", "#334155"),
-    "border_strong": ("#CBD5E1", "#475569"),
-    "text_primary": ("#0F172A", "#F8FAFC"),
-    "text_secondary": ("#334155", "#E2E8F0"),
-    "text_muted": ("#64748B", "#94A3B8"),
-    "primary": ("#2563EB", "#3B82F6"),
-    "primary_hover": ("#1D4ED8", "#2563EB"),
-    "success": ("#10B981", "#059669"),
-    "success_hover": ("#059669", "#047857"),
-    "accent_soft": ("#EEF2FF", "#312E81"),
-    "accent_text": ("#4338CA", "#A5B4FC"),
-    "accent_hover": ("#E0E7FF", "#3730A3"),
-    "warning": ("#F59E0B", "#D97706"),
-    "warning_soft": ("#FFFBEB", "#451A03"),
-    "danger_soft": ("#FEE2E2", "#450A0A"),
-    "danger_text": ("#DC2626", "#FCA5A5"),
-    "danger": ("#EF4444", "#DC2626"),
-    "danger_hover": ("#DC2626", "#B91C1C"),
-}
+from modules.gui.theme_tokens import PHONTRACER_THEME
 
 
 

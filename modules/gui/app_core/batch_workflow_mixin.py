@@ -8,6 +8,7 @@ import numpy as np
 import tkinter as tk
 from tkinter import messagebox, filedialog
 
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.visual_splitter import VisualSplitter
 from modules.data_utils import parse_wordlist, fuzzy_match_word_to_path, split_into_syllables
 from modules.audio_core import (
@@ -38,7 +39,7 @@ class AppBatchWorkflowMixin:
             return
         path = filedialog.askopenfilename(filetypes=[("Audio Files", "*.wav *.mp3")])
         if not path: return
-        self.lbl_long_file.configure(text=os.path.basename(path), text_color="#9CA3AF")
+        self.lbl_long_file.configure(text=os.path.basename(path), text_color=PHONTRACER_THEME["text_muted"][0])
         def run():
             self.root.after(0, lambda: self.start_loading(f"正在加载: {os.path.basename(path)}"))
             try:
@@ -549,7 +550,7 @@ class AppBatchWorkflowMixin:
         if not paths: return
         self.pending_batch_paths = list(paths)
         self.lbl_batch_files.configure(text=f"已选 {len(paths)} 个文件", text_color="#2563EB")
-        self.lbl_status.configure(text="独立音频就绪，正在后台分析...", text_color="#10B981")
+        self.lbl_status.configure(text="独立音频就绪，正在后台分析...", text_color=PHONTRACER_THEME["success_text"][0])
         self.mark_modified()
         self.start_background_batch_processing(paths)
         if self._has_unified_wordlist():
@@ -562,7 +563,7 @@ class AppBatchWorkflowMixin:
             trim = self.switch_trim_silence.get()
             paths_to_process = [p for p in paths if self._get_audio_cache(p, params) is None]
             if not paths_to_process:
-                self.root.after(0, lambda: self.lbl_status.configure(text="后台分析完成", text_color="#10B981"))
+                self.root.after(0, lambda: self.lbl_status.configure(text="后台分析完成", text_color=PHONTRACER_THEME["success_text"][0]))
                 return
 
             total = len(paths_to_process)

@@ -10,6 +10,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.ui_widgets import CTkReleaseButton, make_context_menu, post_context_menu
 from modules.data_utils import split_into_syllables
 
@@ -135,9 +136,9 @@ class ToolbarNavMixin:
             corner_radius=16,
             height=32,
             width=68,
-            fg_color="#10B981",
-            text_color="#FFFFFF",
-            hover_color="#059669",
+            fg_color=PHONTRACER_THEME["success"][0],
+            text_color=PHONTRACER_THEME["text_on_accent"][0],
+            hover_color=PHONTRACER_THEME["success_hover"][0],
         ).pack(side=tk.RIGHT, padx=(6, 0))
 
         status_frame = ctk.CTkFrame(

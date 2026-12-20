@@ -16,6 +16,8 @@ import threading
 import numpy as np
 import matplotlib.pyplot as plt
 
+from modules.gui.theme_tokens import PHONTRACER_THEME
+
 _GUI_IMPORT_ERROR = None
 
 try:
@@ -1786,7 +1788,7 @@ class AcousticChartExportDialog(
                 try:
                     self.lbl_qc_hover_status.configure(
                         text=f"✅ 已在工程树中定位词条: {item.get('speaker_name', '')} | {item.get('label', '')} (#{item.get('item_id', '')})",
-                        text_color="#059669",
+                        text_color=PHONTRACER_THEME["success_text"][0],
                     )
                     if hasattr(self.lbl_qc_hover_status, "grid"):
                         self.lbl_qc_hover_status.grid(row=4, column=0, sticky="ew", padx=4, pady=(0, 3))
@@ -1860,7 +1862,7 @@ class AcousticChartExportDialog(
         else:
             self.group_pagination_frame.grid_forget()
             if hasattr(self, "preview_lbl"):
-                self.preview_lbl.configure(text=f"图表渲染发生错误: {done_payload.get('message', '')[:35]}", text_color="#EF4444")
+                self.preview_lbl.configure(text=f"图表渲染发生错误: {done_payload.get('message', '')[:35]}", text_color=PHONTRACER_THEME["danger_text"][0])
 
 
     def update_preview(self):
@@ -1952,7 +1954,7 @@ class AcousticChartExportDialog(
             if not data:
                 analysis_mode = self.project_tree.app_state_params.get('analysis_mode', 'f0')
                 msg = "❌ 没有检索到有效共振峰数据，请先完成共振峰分析。" if analysis_mode == 'formant' else "❌ 没有检索到有效基频曲线，请导入有发音数据的项目！"
-                self.preview_lbl.configure(text=msg, text_color="#EF4444")
+                self.preview_lbl.configure(text=msg, text_color=PHONTRACER_THEME["danger_text"][0])
                 self.group_pagination_frame.grid_forget()
                 self.truncation_banner_frame.pack_forget()
                 return
@@ -2075,7 +2077,7 @@ class AcousticChartExportDialog(
             self._poll_preview_render(generation)
         except Exception as e:
             self.group_pagination_frame.grid_forget()
-            self.preview_lbl.configure(text=f"图表渲染发生错误: {str(e)[:35]}", text_color="#EF4444")
+            self.preview_lbl.configure(text=f"图表渲染发生错误: {str(e)[:35]}", text_color=PHONTRACER_THEME["danger_text"][0])
             import logging
             logging.getLogger(__name__).error(f"Render chart error: {e}", exc_info=True)
 
@@ -2159,7 +2161,7 @@ class AcousticChartExportDialog(
 
         if hasattr(self, "lbl_qc_hover_status"):
             msg = f"✅ 已复制 300 DPI 高清图表至系统剪贴板 ({len(png_bytes) // 1024} KB)，可直接 Ctrl+V 粘贴"
-            self.lbl_qc_hover_status.configure(text=msg, text_color="#059669")
+            self.lbl_qc_hover_status.configure(text=msg, text_color=PHONTRACER_THEME["success_text"][0])
             try:
                 if hasattr(self.lbl_qc_hover_status, "grid"):
                     self.lbl_qc_hover_status.grid(row=4, column=0, sticky="ew", padx=4, pady=(0, 3))

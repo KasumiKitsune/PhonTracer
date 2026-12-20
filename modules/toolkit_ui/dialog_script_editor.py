@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import messagebox
 import customtkinter as ctk
 
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.ui_widgets import _apply_custom_arrow, bind_text_context_menu
 from modules.scripting.meta_parser import (
     SCRIPT_EDITOR_DEFAULT_DESC,
@@ -122,7 +123,7 @@ class ScriptEditorDialog(ctk.CTkToplevel):
             border_width=0,
             activate_scrollbars=False,
             fg_color=("#F3F4F6", "#1F2937"),
-            text_color=("#64748B", "#94A3B8"),
+            text_color=PHONTRACER_THEME["text_muted"],
         )
         self.txt_code_lines.grid(row=0, column=0, sticky="nsw")
         self.txt_code = ctk.CTkTextbox(
@@ -167,7 +168,7 @@ class ScriptEditorDialog(ctk.CTkToplevel):
         btn_cancel.pack(side="left")
 
         btn_save = ctk.CTkButton(
-            btn_frame, text="保存脚本", fg_color="#10B981", text_color="white", hover_color="#059669",
+            btn_frame, text="保存脚本", fg_color=PHONTRACER_THEME["success"][0], text_color=PHONTRACER_THEME["text_on_accent"][0], hover_color=PHONTRACER_THEME["success_hover"][0],
             font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), height=36, corner_radius=18,
             command=self.save_script
         )

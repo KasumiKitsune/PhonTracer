@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from modules.core.paths import get_asset_path
+from modules.gui.theme_tokens import get_toolkit_colors
 from modules.ui_widgets import (
     CTkReleaseButton,
     _apply_custom_arrow,
@@ -47,33 +48,7 @@ class ToolkitShellMixin:
         self.geometry("1180x780")
         self.minsize(1080, 720)
 
-        self.colors = {
-            "bg": "#EEF2F6",
-            "surface": "#FFFFFF",
-            "surface_soft": "#F8FAFC",
-            "surface_warm": "#FAFAF8",
-            "border": "#E2E8F0",
-            "border_strong": "#CBD5E1",
-            "text": "#17202A",
-            "text_soft": "#334155",
-            "muted": "#64748B",
-            "muted_soft": "#94A3B8",
-            "primary": "#2563EB",
-            "primary_hover": "#1D4ED8",
-            "primary_soft": "#DBEAFE",
-            "success": "#10B981",
-            "success_hover": "#059669",
-            "success_soft": "#D1FAE5",
-            "warning": "#F59E0B",
-            "warning_hover": "#D97706",
-            "warning_soft": "#FEF3C7",
-            "danger": "#EF4444",
-            "danger_hover": "#DC2626",
-            "danger_soft": "#FEE2E2",
-            "purple": "#6366F1",
-            "purple_hover": "#4F46E5",
-            "purple_soft": "#EDE9FE",
-        }
+        self.colors = get_toolkit_colors()
         self.configure(fg_color=self.colors["bg"])
 
         self.font_family = "Microsoft YaHei"

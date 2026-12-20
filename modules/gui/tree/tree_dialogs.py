@@ -6,6 +6,7 @@ from tkinter import ttk, messagebox
 import customtkinter as ctk
 import math
 from PIL import Image, ImageDraw, ImageTk
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
 
 EXCLUSION_REASON_DETAIL_PLACEHOLDER = "可选：选择具体原因（默认使用大类）"
@@ -355,7 +356,7 @@ class AnomalyWarningDialog(ctk.CTkToplevel):
         # Left button: Return to main window to fix anomalies
         ctk.CTkButton(
             btn_frame, text="返回修改", width=120, height=36, corner_radius=18,
-            fg_color=("#3B82F6", "#2563EB"), text_color="#FFFFFF", hover_color=("#2563EB", "#1D4ED8"),
+            fg_color=PHONTRACER_THEME["primary"], text_color=PHONTRACER_THEME["text_on_accent"][0], hover_color=PHONTRACER_THEME["primary_hover"],
             font=self.font_main, command=on_cancel
         ).pack(side=tk.LEFT)
 
@@ -510,9 +511,9 @@ class ExclusionReasonDialog(ctk.CTkToplevel):
         ctk.CTkButton(
             btn_frame, text="确定", width=100, command=on_confirm,
             height=38, corner_radius=19, font=self.font_main,
-            fg_color=("#3B82F6", "#2563EB"),
-            text_color="#FFFFFF",
-            hover_color=("#2563EB", "#1D4ED8"),
+            fg_color=PHONTRACER_THEME["primary"],
+            text_color=PHONTRACER_THEME["text_on_accent"][0],
+            hover_color=PHONTRACER_THEME["primary_hover"],
         ).pack(side=tk.RIGHT)
 
 
@@ -581,9 +582,9 @@ class ItemPropertiesDialog(ctk.CTkToplevel):
             height=34,
             corner_radius=17,
             font=self.font_main,
-            fg_color=("#3B82F6", "#2563EB"),
-            hover_color=("#2563EB", "#1D4ED8"),
-            text_color="#FFFFFF",
+            fg_color=PHONTRACER_THEME["primary"],
+            hover_color=PHONTRACER_THEME["primary_hover"],
+            text_color=PHONTRACER_THEME["text_on_accent"][0],
             command=self._copy_to_clipboard
         )
         self.btn_copy.pack(side=tk.RIGHT, padx=(0, 10))

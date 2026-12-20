@@ -18,6 +18,7 @@ from modules.data_utils import (
     split_into_syllables,
 )
 from modules.anomaly_detection import detect_pitch_anomaly_points
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
 from .tree_dialogs import (
     AnomalyWarningDialog,
@@ -134,7 +135,7 @@ class TreePanelUIMixin:
         self.tree.tag_configure('hover', background='#F3F4F6')
         self.tree.tag_configure('drag_target', background='#DBEAFE')
         self.tree.tag_configure('group', background='#F3F4F6')
-        self.tree.tag_configure('excluded', foreground='#9CA3AF')
+        self.tree.tag_configure('excluded', foreground=PHONTRACER_THEME["excluded_text"][0])
         # Bind selection event to keep excluded items gray even when selected
         self.tree.bind('<<TreeviewSelect>>', self._on_tree_select_style, add='+')
 
@@ -346,8 +347,8 @@ class TreePanelUIMixin:
             # Mixed or all-excluded selection: use gray foreground for selected state
             self._tree_style.map(
                 'Treeview',
-                background=[('selected', '#E5E7EB')],
-                foreground=[('selected', '#6B7280')]
+                background=[('selected', PHONTRACER_THEME["excluded_selected_bg"][0])],
+                foreground=[('selected', PHONTRACER_THEME["excluded_text"][0])]
             )
         else:
             # Normal selection: restore blue foreground
@@ -834,11 +835,11 @@ class TreePanelUIMixin:
         self.text_preview.insert(tk.END, text)
 
         if not getattr(self, "_preview_tags_initialized", False):
-            self.text_preview.tag_config("zero", background="#FEE2E2", foreground="#DC2626")
-            self.text_preview.tag_config("fatal_msg", foreground="#EF4444")
-            self.text_preview.tag_config("warning_msg", foreground="#F59E0B")
-            self.text_preview.tag_config("tip_msg", foreground="#3B82F6")
-            self.text_preview.tag_config("table_header", foreground="#64748B")
+            self.text_preview.tag_config("zero", background=PHONTRACER_THEME["danger_soft"][0], foreground=PHONTRACER_THEME["danger_text"][0])
+            self.text_preview.tag_config("fatal_msg", foreground=PHONTRACER_THEME["danger_text"][0])
+            self.text_preview.tag_config("warning_msg", foreground=PHONTRACER_THEME["warning_text"][0])
+            self.text_preview.tag_config("tip_msg", foreground=PHONTRACER_THEME["primary"][0])
+            self.text_preview.tag_config("table_header", foreground=PHONTRACER_THEME["text_muted"][0])
             self.text_preview.tag_config("duration_line", foreground="#475569")
             if hasattr(self.text_preview, "_textbox"):
                 try:
@@ -1075,9 +1076,9 @@ class TreePanelUIMixin:
 
         # 动态更新全部/已忽略按钮的背景颜色：全部为蓝色，已忽略为灰色
         if current_mode == "全部":
-            self.btn_filter_all.update_active_colors("#3B82F6", "#2563EB")
+            self.btn_filter_all.update_active_colors(PHONTRACER_THEME["primary"][0], PHONTRACER_THEME["primary_hover"][0])
         elif current_mode == "已忽略":
-            self.btn_filter_all.update_active_colors("#9CA3AF", "#6B7280")
+            self.btn_filter_all.update_active_colors(PHONTRACER_THEME["filter_gray_active"][0], PHONTRACER_THEME["filter_gray_hover"][0])
 
         self.btn_filter_all.configure_button(
             image=self.tk_icons.get("filter_all_white" if current_mode in ("全部", "已忽略") else "filter_all_black"),
@@ -1090,9 +1091,9 @@ class TreePanelUIMixin:
 
         # 动态更新已修改/未修改过滤按钮的背景颜色：已修改为蓝色，未修改为灰色
         if current_mode == "已修改":
-            self.btn_filter_check.update_active_colors("#3B82F6", "#2563EB")
+            self.btn_filter_check.update_active_colors(PHONTRACER_THEME["primary"][0], PHONTRACER_THEME["primary_hover"][0])
         elif current_mode == "未修改":
-            self.btn_filter_check.update_active_colors("#9CA3AF", "#6B7280")
+            self.btn_filter_check.update_active_colors(PHONTRACER_THEME["filter_gray_active"][0], PHONTRACER_THEME["filter_gray_hover"][0])
 
         self.btn_filter_check.configure_button(
             image=self.tk_icons.get("filter_check_white" if current_mode in ("已修改", "未修改") else "filter_check_black"),

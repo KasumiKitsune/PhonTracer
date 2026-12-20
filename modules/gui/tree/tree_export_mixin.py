@@ -21,6 +21,7 @@ import matplotlib.pyplot as plt
 import logging
 import threading
 from PIL import Image, ImageTk
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.data_utils import (
     get_export_text_for_item,
     build_five_point_chart,
@@ -125,7 +126,7 @@ class TreeExportMixin:
                 val.set(False)
 
         ctk.CTkButton(util_frame, text="全选", width=75, height=26, corner_radius=13, font=font_small,
-                      fg_color=("#E5E7EB", "#374151"), text_color=("#2563EB", "#60A5FA"), hover_color=("#D1D5DB", "#4B5563"),
+                      fg_color=PHONTRACER_THEME["secondary_action_bg"], text_color=PHONTRACER_THEME["secondary_action_text"], hover_color=PHONTRACER_THEME["secondary_action_hover"],
                       border_width=1, border_color=("#D1D5DB", "#475569"), command=select_all).pack(side=tk.LEFT, padx=(0, 5))
         ctk.CTkButton(util_frame, text="全不选", width=75, height=26, corner_radius=13, font=font_small,
                       fg_color=("#E5E7EB", "#374151"), text_color=("#4B5563", "#D1D5DB"), hover_color=("#D1D5DB", "#4B5563"),
@@ -156,7 +157,7 @@ class TreeExportMixin:
                       fg_color=("#F3F4F6", "#374151"), text_color=("#4B5563", "#D1D5DB"), hover_color=("#E5E7EB", "#4B5563"),
                       border_width=1, border_color=("#D1D5DB", "#475569"), font=self.font_main, command=dlg.destroy).pack(side=tk.LEFT)
         ctk.CTkButton(btn_frame, text="下一步 ➔", width=95, height=36, corner_radius=18,
-                      fg_color=("#3B82F6", "#2563EB"), text_color="#FFFFFF", hover_color=("#2563EB", "#1D4ED8"), font=self.font_main, command=on_confirm).pack(side=tk.RIGHT)
+                      fg_color=PHONTRACER_THEME["primary"], text_color=PHONTRACER_THEME["text_on_accent"][0], hover_color=PHONTRACER_THEME["primary_hover"], font=self.font_main, command=on_confirm).pack(side=tk.RIGHT)
 
     def _do_custom_export_preparation(self, selected_speakers, do_integrate):
         anomalous_labels = []
@@ -2078,10 +2079,10 @@ class TreeExportMixin:
             text=" 导出共振峰数据表 (.xlsx)",
             image=self.icons.get("excel"),
             command=lambda: [dlg.destroy(), self._export_formant_table_dialog(all_speakers)],
-            fg_color="#FFFFFF",
-            text_color="#10B981",
+            fg_color=PHONTRACER_THEME["surface_card"][0],
+            text_color=PHONTRACER_THEME["success_text"][0],
             hover_color="#F0FDF4",
-            border_color="#10B981",
+            border_color=PHONTRACER_THEME["success_text"][0],
             **btn_kwargs
         )
         btn_table.pack(fill=tk.X, padx=30, pady=8)
@@ -2091,10 +2092,10 @@ class TreeExportMixin:
             text=" 共振峰可视化工具箱...",
             image=self.icons.get("chart"),
             command=lambda: [dlg.destroy(), self._open_formant_visualization_dialog(mode, all_speakers)],
-            fg_color="#FFFFFF",
-            text_color="#3B82F6",
+            fg_color=PHONTRACER_THEME["surface_card"][0],
+            text_color=PHONTRACER_THEME["primary"][0],
             hover_color="#EFF6FF",
-            border_color="#3B82F6",
+            border_color=PHONTRACER_THEME["primary"][0],
             **btn_kwargs
         )
         btn_space.pack(fill=tk.X, padx=30, pady=8)

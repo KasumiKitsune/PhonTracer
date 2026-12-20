@@ -423,8 +423,8 @@ class ScriptWorkbenchMixin:
             height=30,
             corner_radius=15,
             font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
-            fg_color="#059669",
-            hover_color="#047857",
+            fg_color=self.colors["success"],
+            hover_color=self.colors["success_hover"],
             text_color="#FFFFFF",
             state="disabled",
             command=self.apply_pending_project_patch,
@@ -720,9 +720,9 @@ class ScriptWorkbenchMixin:
             height=22,
             font=ctk.CTkFont(family=self.font_family, size=11, weight="bold"),
             corner_radius=11,
-            fg_color="#FEE2E2",
-            text_color="#DC2626",
-            hover_color="#FECACA",
+            fg_color=self.colors["danger_soft"],
+            text_color=self.colors["danger_text"],
+            hover_color=self.colors["danger_soft_hover"],
             command=lambda: self.jump_to_script_error_line(self.last_error_line_no),
         )
         self.btn_goto_error_line.pack(side=tk.RIGHT, padx=(4, 0))
