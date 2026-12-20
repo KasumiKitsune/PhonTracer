@@ -371,7 +371,7 @@ class AIPromptDialog(ctk.CTkToplevel):
             self.var_stats[opt] = ctk.BooleanVar(value=True if opt in ["绘制均值", "绘制标准差阴影", "忽略 NaN"] else False)
             cb = ctk.CTkCheckBox(
                 stats_frame, text=opt, variable=self.var_stats[opt], height=24,
-                checkbox_width=18, checkbox_height=18,
+                checkbox_width=24, checkbox_height=24,
                 corner_radius=1000, border_width=2,
                 fg_color=("#2563EB", "#1D4ED8"), hover_color=("#9CA3AF", "#4B5563"), border_color=("#4B5563", "#9CA3AF"),
                 checkmark_color="#FFFFFF", text_color=("#1F2937", "#E5E7EB"),
@@ -421,7 +421,7 @@ class AIPromptDialog(ctk.CTkToplevel):
 
         cb_table = ctk.CTkCheckBox(
             out_frame, text="同时输出数据表", variable=self.var_output_table, height=24,
-            checkbox_width=18, checkbox_height=18,
+            checkbox_width=24, checkbox_height=24,
             corner_radius=1000, border_width=2,
             fg_color=("#2563EB", "#1D4ED8"), hover_color=("#9CA3AF", "#4B5563"), border_color=("#4B5563", "#9CA3AF"),
             checkmark_color="#FFFFFF", text_color=("#1F2937", "#E5E7EB"),
@@ -431,7 +431,7 @@ class AIPromptDialog(ctk.CTkToplevel):
 
         cb_legend = ctk.CTkCheckBox(
             out_frame, text="显示图例", variable=self.var_show_legend, height=24,
-            checkbox_width=18, checkbox_height=18,
+            checkbox_width=24, checkbox_height=24,
             corner_radius=1000, border_width=2,
             fg_color=("#2563EB", "#1D4ED8"), hover_color=("#9CA3AF", "#4B5563"), border_color=("#4B5563", "#9CA3AF"),
             checkmark_color="#FFFFFF", text_color=("#1F2937", "#E5E7EB"),
@@ -441,7 +441,7 @@ class AIPromptDialog(ctk.CTkToplevel):
 
         cb_chinese = ctk.CTkCheckBox(
             out_frame, text="图中使用中文标签", variable=self.var_use_chinese, height=24,
-            checkbox_width=18, checkbox_height=18,
+            checkbox_width=24, checkbox_height=24,
             corner_radius=1000, border_width=2,
             fg_color=("#2563EB", "#1D4ED8"), hover_color=("#9CA3AF", "#4B5563"), border_color=("#4B5563", "#9CA3AF"),
             checkmark_color="#FFFFFF", text_color=("#1F2937", "#E5E7EB"),

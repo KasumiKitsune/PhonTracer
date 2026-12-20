@@ -252,9 +252,9 @@ class ToolbarNavMixin:
         self.switch_auto_save = ctk.CTkSwitch(
             bottom_bar,
             text="自动保存",
-            width=82,
-            switch_width=32,
-            switch_height=18,
+            width=90,
+            switch_width=40,
+            switch_height=24,
             font=ctk.CTkFont(family="Microsoft YaHei", size=12),
             progress_color="#2563EB",
             command=self.on_auto_save_toggled,
@@ -263,7 +263,7 @@ class ToolbarNavMixin:
             self.switch_auto_save.select()
         else:
             self.switch_auto_save.deselect()
-        self.switch_auto_save.pack(side=tk.RIGHT, padx=(4, 10), pady=4)
+        self.switch_auto_save.pack(side=tk.RIGHT, padx=(4, 10), pady=2)
 
         CTkReleaseButton(
             bottom_bar,
@@ -322,9 +322,8 @@ class ToolbarNavMixin:
         return False
 
     def setup_playback_controls(self, center_frame):
-        playback_bar = ctk.CTkFrame(center_frame, fg_color="#F8FAFC", corner_radius=10, height=42)
+        playback_bar = ctk.CTkFrame(center_frame, fg_color="#F8FAFC", corner_radius=10)
         playback_bar.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=(2, 4))
-        playback_bar.pack_propagate(False)
 
         self.playback_range_var = ctk.StringVar(value=self.playback_range_mode)
         self.playback_loop_var = ctk.BooleanVar(value=False)
@@ -344,24 +343,24 @@ class ToolbarNavMixin:
             text_color="#1F2937",
             hover_color="#D1D5DB",
         )
-        self.btn_play.pack(side=tk.LEFT, padx=(8, 4), pady=6)
+        self.btn_play.pack(side=tk.LEFT, padx=(8, 4), pady=4)
 
         # 右侧循环开关先于 mode_frame 执行 pack(side=tk.RIGHT)，确保绝不被挤压截断
         self.switch_loop = ctk.CTkSwitch(
             playback_bar,
             text="循环",
-            width=62,
-            switch_width=32,
-            switch_height=18,
+            width=72,
+            switch_width=40,
+            switch_height=24,
             variable=self.playback_loop_var,
             command=self.on_loop_toggled,
             progress_color="#2563EB",
             font=ctk.CTkFont(family="Microsoft YaHei", size=12),
         )
-        self.switch_loop.pack(side=tk.RIGHT, padx=(4, 8), pady=6)
+        self.switch_loop.pack(side=tk.RIGHT, padx=(4, 8), pady=4)
 
         mode_frame = ctk.CTkFrame(playback_bar, fg_color="transparent")
-        mode_frame.pack(side=tk.LEFT, padx=2, pady=6)
+        mode_frame.pack(side=tk.LEFT, padx=2, pady=4)
         for mode in ["自动", "选区", "当前字", "整段"]:
             btn = ctk.CTkButton(
                 mode_frame,

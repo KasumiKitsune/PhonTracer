@@ -10,6 +10,8 @@ from modules.ui_widgets import (
     CTkReleaseButton,
     ToolTip,
     bind_text_context_menu,
+    configure_accessible_dialog,
+    create_icon_button,
     show_error_dialog,
 )
 from modules.version import APP_NAME, __version__
@@ -447,16 +449,8 @@ class RenameSpeakerDialog(ctk.CTkToplevel):
         self.current_name = current_name or ""
 
         self.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__} - 重命名发音人")
-        self.resizable(False, False)
         self.configure(fg_color=("#FFFFFF", "#1A1D24"))
-
-        # Geometry and centering (extremely compact vertical size)
-        width, height = 360, 110
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = (screen_height - height) // 2
-        self.geometry(f"{width}x{height}+{x}+{y}")
+        configure_accessible_dialog(self, 360, 120, center_on=parent)
 
         self.transient(parent)
         self.grab_set()
@@ -501,9 +495,11 @@ class RenameSpeakerDialog(ctk.CTkToplevel):
         self.entry.icursor(tk.END)
 
         # Circular Cancel button (✕, height 36, corner_radius 18)
-        btn_cancel = ctk.CTkButton(
+        self.btn_cancel = create_icon_button(
             row_frame,
             text="✕",
+            tooltip="取消",
+            button_cls=ctk.CTkButton,
             width=36,
             height=36,
             corner_radius=18,
@@ -514,12 +510,14 @@ class RenameSpeakerDialog(ctk.CTkToplevel):
             font=ctk.CTkFont(family="Microsoft YaHei", size=14, weight="bold"),
             command=self.on_cancel
         )
-        btn_cancel.pack(side="left", padx=(0, 6))
+        self.btn_cancel.pack(side="left", padx=(0, 6))
 
         # Circular OK button (✓, height 36, corner_radius 18)
-        btn_ok = ctk.CTkButton(
+        self.btn_ok = create_icon_button(
             row_frame,
             text="✓",
+            tooltip="确认重命名",
+            button_cls=ctk.CTkButton,
             width=36,
             height=36,
             corner_radius=18,
@@ -530,7 +528,19 @@ class RenameSpeakerDialog(ctk.CTkToplevel):
             font=ctk.CTkFont(family="Microsoft YaHei", size=14, weight="bold"),
             command=self.on_ok
         )
-        btn_ok.pack(side="left")
+        self.btn_ok.pack(side="left")
+
+        # Adjust initial height to fit scaled fonts without clipping
+        self.update_idletasks()
+        scaling = self._get_window_scaling() if hasattr(self, "_get_window_scaling") else 1.0
+        req_logical_h = int((content_frame.winfo_reqheight() + 16) / max(1.0, scaling))
+        req_logical_w = int((content_frame.winfo_reqwidth() + 24) / max(1.0, scaling))
+        configure_accessible_dialog(
+            self,
+            max(360, req_logical_w),
+            max(120, req_logical_h),
+            center_on=parent,
+        )
 
         # Bind Enter and Escape
         self.bind("<Return>", lambda e: self.on_ok())

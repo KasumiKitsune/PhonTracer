@@ -132,6 +132,7 @@ class TreePanelUIMixin:
         self.btn_filter_all = CanvasButton(
             search_filter_frame, size=36,
             image=self.tk_icons.get("filter_all_black"),
+            tooltip="筛选：全部 / 已忽略（再次点击切换）",
             command=lambda: self._on_filter_btn_click("全部")
         )
         self.btn_filter_all.pack(side=tk.LEFT, padx=(0, 4))
@@ -140,6 +141,7 @@ class TreePanelUIMixin:
         self.btn_filter_warning = CanvasButton(
             search_filter_frame, size=36,
             image=self.tk_icons.get("filter_warning_black"),
+            tooltip="筛选：需检查条目",
             command=lambda: self._on_filter_btn_click("需检查")
         )
         self.btn_filter_warning.pack(side=tk.LEFT, padx=(0, 4))
@@ -148,6 +150,7 @@ class TreePanelUIMixin:
         self.btn_filter_check = CanvasButton(
             search_filter_frame, size=36,
             image=self.tk_icons.get("filter_check_black"),
+            tooltip="筛选：已修改 / 未修改（再次点击切换）",
             command=lambda: self._on_filter_btn_click("已修改")
         )
         self.btn_filter_check.pack(side=tk.LEFT)

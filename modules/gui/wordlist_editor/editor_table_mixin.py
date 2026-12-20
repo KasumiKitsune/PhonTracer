@@ -195,11 +195,10 @@ class EditorTableMixin:
         post_context_menu(menu, event)
 
     def show_more_actions(self):
+        from modules.ui_widgets import configure_accessible_dialog
         parent = self.winfo_toplevel()
         popup = ctk.CTkToplevel(parent)
         popup.title("字表操作")
-        popup.geometry("420x394")
-        popup.resizable(False, False)
         popup.configure(fg_color=self.colors.get("surface", "#FFFFFF"))
         popup.transient(parent)
         popup.grab_set()
@@ -207,21 +206,13 @@ class EditorTableMixin:
         # 顶部 4px 品牌蓝装饰条
         ctk.CTkFrame(popup, height=4, fg_color=self.colors.get("primary", "#2563EB"), corner_radius=0).pack(fill=tk.X, side=tk.TOP)
 
-        popup.update_idletasks()
-        pw = parent.winfo_width()
-        ph = parent.winfo_height()
-        px = parent.winfo_rootx()
-        py = parent.winfo_rooty()
-        w, h = 420, 394
-        x = px + max(0, (pw - w) // 2)
-        y = py + max(0, (ph - h) // 2)
-        popup.geometry(f"{w}x{h}+{x}+{y}")
+        body = configure_accessible_dialog(popup, 420, 394, scrollable=True, center_on=parent)
 
-        ctk.CTkLabel(popup, text="更多操作", font=ctk.CTkFont(family=self.font_family, size=16, weight="bold"), text_color=self.colors["text"]).pack(anchor="w", padx=22, pady=(18, 4))
-        ctk.CTkLabel(popup, text="低频的导入、导出和删除操作集中放在这里。", font=self.font_small, text_color=self.colors["muted"]).pack(anchor="w", padx=22, pady=(0, 14))
+        ctk.CTkLabel(body, text="更多操作", font=ctk.CTkFont(family=self.font_family, size=16, weight="bold"), text_color=self.colors["text"]).pack(anchor="w", padx=16, pady=(12, 4))
+        ctk.CTkLabel(body, text="低频的导入、导出和删除操作集中放在这里。", font=self.font_small, text_color=self.colors["muted"]).pack(anchor="w", padx=16, pady=(0, 14))
 
-        grid = ctk.CTkFrame(popup, fg_color="transparent")
-        grid.pack(fill=tk.BOTH, expand=True, padx=22, pady=(0, 14))
+        grid = ctk.CTkFrame(body, fg_color="transparent")
+        grid.pack(fill=tk.BOTH, expand=True, padx=16, pady=(0, 14))
         grid.grid_columnconfigure((0, 1), weight=1)
 
         actions = [
@@ -250,9 +241,10 @@ class EditorTableMixin:
                 cmd()
             self._button(grid, text, run, tone=tone).grid(row=danger_start_row, column=idx, sticky="ew", padx=5, pady=5)
 
-        self._button(popup, "关闭", popup.destroy, "secondary").pack(fill=tk.X, padx=22, pady=(0, 18))
+        self._button(body, "关闭", popup.destroy, "secondary").pack(fill=tk.X, padx=16, pady=(0, 12))
 
     def _build_ui(self):
+        self.grid_columnconfigure(0, weight=0, minsize=200)
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
@@ -270,7 +262,6 @@ class EditorTableMixin:
 
         left = ctk.CTkFrame(self, fg_color=self.colors["surface"], corner_radius=8, border_width=1, border_color=self.colors["border"], width=200)
         left.grid(row=1, column=0, sticky="ns", padx=(0, 10))
-        left.grid_propagate(False)
         ctk.CTkLabel(left, text="组", font=self.font_title, text_color=self.colors["text"]).pack(anchor="w", padx=12, pady=(12, 6))
         self.group_list = RoundedGroupList(left, colors=self.colors, font_family=self.font_family)
         self.group_list.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 12))

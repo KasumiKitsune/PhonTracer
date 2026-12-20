@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import messagebox
 import customtkinter as ctk
 
-from modules.ui_widgets import CTkReleaseButton
+from modules.ui_widgets import CTkReleaseButton, configure_accessible_dialog
 
 _AUTO_CHAR_OPTION = "自动切分"
 _DEFAULT_GROUP_OPTION = "默认分组"
@@ -57,7 +57,6 @@ class TextGridBatchMappingDialog(ctk.CTkToplevel):
         self.result = None
 
         self.title("PhonTracer - 批量标注层确认")
-        self.resizable(False, False)
         self.configure(fg_color=("#FFFFFF", "#1A1D24"))
 
         self._ordered_displays, self._display_to_name, self._name_to_display = build_tier_display_maps(sample_doc)
@@ -83,11 +82,7 @@ class TextGridBatchMappingDialog(ctk.CTkToplevel):
 
         w = 540
         h = 505 if self._has_any_check else 468
-        sw = self.winfo_screenwidth()
-        sh = self.winfo_screenheight()
-        x = (sw - w) // 2
-        y = (sh - h) // 2
-        self.geometry(f"{w}x{h}+{x}+{y}")
+        configure_accessible_dialog(self, w, h, center_on=parent)
 
         self.transient(parent)
         self.grab_set()
@@ -137,8 +132,8 @@ class TextGridBatchMappingDialog(ctk.CTkToplevel):
         )
         btn_cancel.pack(side=tk.RIGHT, padx=(0, 10))
 
-        body = ctk.CTkFrame(self, fg_color="transparent")
-        body.pack(fill=tk.BOTH, expand=True, padx=22, pady=(14, 4))
+        body = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        body.pack(fill=tk.BOTH, expand=True, padx=16, pady=(14, 4))
 
         # 标题与副标题
         ctk.CTkLabel(
@@ -257,8 +252,8 @@ class TextGridBatchMappingDialog(ctk.CTkToplevel):
             chk_row = ctk.CTkFrame(body, fg_color="transparent")
             chk_row.pack(fill=tk.X, pady=(0, 10))
             chk_style = dict(
-                checkbox_width=16,
-                checkbox_height=16,
+                checkbox_width=24,
+                checkbox_height=24,
                 corner_radius=4,
                 border_width=2,
                 fg_color="#2563EB",
@@ -407,10 +402,8 @@ class TextGridBatchMappingDialog(ctk.CTkToplevel):
                 self.preview_body,
                 fg_color=("#FFFFFF", "#1F2430"),
                 corner_radius=7,
-                height=26,
             )
             row.pack(fill=tk.X, pady=2)
-            row.pack_propagate(False)
 
             lbl = str(seg.get("label", "")).strip()
             grp = str(seg.get("group", "导入内容") or "导入内容").strip()
@@ -424,7 +417,7 @@ class TextGridBatchMappingDialog(ctk.CTkToplevel):
                 font=("Microsoft YaHei", 12, "bold"),
                 text_color=("#111827", "#F3F4F6"),
                 anchor="w",
-            ).pack(side=tk.LEFT, padx=(10, 8))
+            ).pack(side=tk.LEFT, padx=(10, 8), pady=3)
 
             meta_parts = [f"{s_t:.2f}s – {e_t:.2f}s"]
             if n_chars > 1:
@@ -437,7 +430,7 @@ class TextGridBatchMappingDialog(ctk.CTkToplevel):
                 font=("Microsoft YaHei", 11),
                 text_color=("#6B7280", "#9CA3AF"),
                 anchor="e",
-            ).pack(side=tk.RIGHT, padx=(8, 10))
+            ).pack(side=tk.RIGHT, padx=(8, 10), pady=3)
 
     def _on_confirm(self):
         opts = self.get_options_dict()

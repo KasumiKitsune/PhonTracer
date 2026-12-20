@@ -115,7 +115,7 @@ class TextGridWordlistTabMixin:
         content = ctk.CTkFrame(self.tab_textgrid, fg_color="transparent")
         content.pack(fill=tk.BOTH, expand=True, padx=20, pady=18)
         content.grid_columnconfigure(0, weight=1)
-        content.grid_columnconfigure(1, weight=0)
+        content.grid_columnconfigure(1, weight=0, minsize=340)
         content.grid_rowconfigure(0, weight=1)
 
         # 左栏：源文件摘要 + 转换预览
@@ -149,11 +149,10 @@ class TextGridWordlistTabMixin:
         source_body.grid(row=2, column=0, sticky="ew", padx=20, pady=(0, 10))
         source_body.grid_columnconfigure(0, weight=0, minsize=245)
         source_body.grid_columnconfigure(1, weight=1)
-        source_body.grid_rowconfigure(0, weight=1)
+        source_body.grid_rowconfigure(0, weight=1, minsize=150)
 
         file_container = ctk.CTkFrame(source_body, fg_color=self.colors["surface"], corner_radius=8, border_width=1, border_color=self.colors["border"], width=245, height=150)
         file_container.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
-        file_container.grid_propagate(False)
         file_container.grid_columnconfigure(0, weight=1)
         file_container.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(file_container, text="待转换文件", font=self.font_title, text_color=self.colors["text"]).grid(row=0, column=0, sticky="w", padx=12, pady=(10, 4))
@@ -166,7 +165,6 @@ class TextGridWordlistTabMixin:
 
         tier_container = ctk.CTkFrame(source_body, fg_color=self.colors["surface"], corner_radius=14, border_width=1, border_color=self.colors["border"], height=150)
         tier_container.grid(row=0, column=1, sticky="nsew")
-        tier_container.grid_propagate(False)
         tier_container.grid_columnconfigure(0, weight=1)
         tier_container.grid_rowconfigure(0, weight=1)
         self.tree_textgrid_tiers = ttk.Treeview(
@@ -270,8 +268,6 @@ class TextGridWordlistTabMixin:
         # 右栏：层映射 + 导出设置
         right_panel = ctk.CTkFrame(content, fg_color="transparent", width=340)
         right_panel.grid(row=0, column=1, sticky="nsew")
-        right_panel.grid_propagate(False)
-        right_panel.pack_propagate(False)
 
         mapping_card = self._make_card(right_panel, fg_color=self.colors["surface_soft"], width=340)
         mapping_card.pack(fill=tk.X, side=tk.TOP, pady=(0, 16))
@@ -441,7 +437,6 @@ class TextGridWordlistTabMixin:
 
         self.export_card = self._make_card(right_panel, fg_color=self.colors["surface_soft"], width=340)
         self.export_card.pack(fill=tk.X, side=tk.TOP, pady=(0, 16))
-        self.export_card.grid_propagate(False)
 
         self.header_export = self._section_header(
             self.export_card,

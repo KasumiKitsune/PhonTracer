@@ -93,7 +93,7 @@ class AudioBatchTabMixin:
         content = ctk.CTkFrame(self.tab_merge, fg_color="transparent")
         content.pack(fill=tk.BOTH, expand=True, padx=20, pady=18)
         content.grid_columnconfigure(0, weight=1)
-        content.grid_columnconfigure(1, weight=0)
+        content.grid_columnconfigure(1, weight=0, minsize=310)
         content.grid_rowconfigure(0, weight=1)
 
         left_panel = self._make_card(content)
@@ -159,7 +159,6 @@ class AudioBatchTabMixin:
 
         right_panel = self._make_card(content, fg_color=self.colors["surface_soft"], width=310)
         right_panel.grid(row=0, column=1, sticky="ns")
-        right_panel.grid_propagate(False)
         self._section_header(right_panel, "合并参数", "设置静音间隔后导出一个连续 wav 文件。", icon_text="01")
 
         settings = ctk.CTkFrame(right_panel, fg_color="transparent")
@@ -180,7 +179,7 @@ class AudioBatchTabMixin:
         content = ctk.CTkFrame(self.tab_split, fg_color="transparent")
         content.pack(fill=tk.BOTH, expand=True, padx=20, pady=18)
         content.grid_columnconfigure(0, weight=1)
-        content.grid_columnconfigure(1, weight=0)
+        content.grid_columnconfigure(1, weight=0, minsize=310)
         content.grid_rowconfigure(1, weight=1)
 
         source_card = self._make_card(content, fg_color=self.colors["surface_soft"])
@@ -232,7 +231,6 @@ class AudioBatchTabMixin:
 
         right_panel = self._make_card(content, fg_color=self.colors["surface_soft"], width=310)
         right_panel.grid(row=0, column=1, rowspan=2, sticky="ns")
-        right_panel.grid_propagate(False)
         self._section_header(right_panel, "拆分设置", "自动检测有效发音段，也可以在段落编辑器里人工微调。", icon_text="02")
 
         settings = ctk.CTkFrame(right_panel, fg_color="transparent")

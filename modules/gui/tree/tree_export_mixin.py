@@ -63,7 +63,13 @@ from modules.data_utils import (
 )
 from modules.export_service import UnifiedExportService, PraatExportCancelled
 from modules.anomaly_detection import detect_pitch_anomaly_points
-from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
+from modules.ui_widgets import (
+    CTkReleaseButton,
+    AutoScrollbar,
+    configure_accessible_dialog,
+    make_context_menu,
+    post_context_menu,
+)
 from .tree_dialogs import (
     AnomalyWarningDialog,
     ExclusionReasonDialog,
@@ -472,15 +478,9 @@ class TreeExportMixin:
         dlg = ctk.CTkToplevel(self.parent)
         dlg.title("PhonTracer语音学标注与声学分析系统 V1.0 - 导出范围选择")
         dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        dlg.geometry("420x430")
-        dlg.resizable(False, False)
+        configure_accessible_dialog(dlg, 420, 430, center_on=self.parent)
         dlg.transient(self.parent)
         dlg.grab_set()
-        dlg.update_idletasks()
-        main_win = self.parent.winfo_toplevel()
-        x = main_win.winfo_rootx() + (main_win.winfo_width() - 420) // 2
-        y = main_win.winfo_rooty() + (main_win.winfo_height() - 430) // 2
-        dlg.geometry(f"+{x}+{y}")
 
         font_small = ctk.CTkFont(family="Microsoft YaHei", size=11)
 
@@ -514,7 +514,7 @@ class TreeExportMixin:
             row = ctk.CTkFrame(scroll_frame, fg_color="transparent")
             row.pack(fill=tk.X, padx=5, pady=2)
             cb = ctk.CTkCheckBox(row, text=f"{spk.name} ({len(spk.items)}项)", variable=val, font=self.font_main,
-                                 checkbox_width=18, checkbox_height=18, border_width=2,
+                                 checkbox_width=24, checkbox_height=24, border_width=2,
                                  corner_radius=1000, checkmark_color="#FFFFFF",
                                  fg_color=("#2563EB", "#1D4ED8"), hover_color=("#9CA3AF", "#4B5563"), border_color=("#4B5563", "#9CA3AF"))
             cb.pack(side=tk.LEFT, padx=10, pady=1)
@@ -538,7 +538,7 @@ class TreeExportMixin:
         # 6. Populate Integration option card
         integrate_var = ctk.BooleanVar(value=False)
         cb_integrate = ctk.CTkCheckBox(opt_card, text="整合选中发音人的结果", variable=integrate_var, font=self.font_main,
-                                       checkbox_width=18, checkbox_height=18, border_width=2,
+                                       checkbox_width=24, checkbox_height=24, border_width=2,
                                        corner_radius=1000, checkmark_color="#FFFFFF",
                                        fg_color=("#2563EB", "#1D4ED8"), hover_color=("#9CA3AF", "#4B5563"), border_color=("#4B5563", "#9CA3AF"))
         cb_integrate.pack(anchor="w", padx=15, pady=(8, 2))
@@ -630,15 +630,9 @@ class TreeExportMixin:
         dlg = ctk.CTkToplevel(self.parent)
         dlg.title("PhonTracer语音学标注与声学分析系统 V1.0 - 选择导出格式")
         dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        dlg.geometry("340x438")
-        dlg.resizable(False, False)
+        configure_accessible_dialog(dlg, 340, 438, center_on=self.parent)
         dlg.transient(self.parent)
         dlg.grab_set()
-        dlg.update_idletasks()
-        main_win = self.parent.winfo_toplevel()
-        x = main_win.winfo_rootx() + (main_win.winfo_width() - 340) // 2
-        y = main_win.winfo_rooty() + (main_win.winfo_height() - 438) // 2
-        dlg.geometry(f"+{x}+{y}")
         ctk.CTkLabel(dlg, text="请选择导出格式", font=self.font_title, text_color=("#111827", "#F9FAFB")).pack(pady=(20, 15))
         btn_kwargs = {"corner_radius": 8, "height": 44, "font": self.font_main, "anchor": "w", "compound": "left", "border_width": 1.5}
 
@@ -2010,17 +2004,10 @@ class TreeExportMixin:
     def _show_kde_params_dialog(self, mode='single', tree_structure=None, all_speakers=None):
         param_dlg = ctk.CTkToplevel(self.parent)
         param_dlg.title("PhonTracer语音学标注与声学分析系统 V1.0 - 时序密度图参数设置")
-        param_dlg.geometry("450x380")
-        param_dlg.resizable(False, False)
+        param_dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
+        configure_accessible_dialog(param_dlg, 450, 380, center_on=self.parent)
         param_dlg.transient(self.parent)
         param_dlg.grab_set()
-        param_dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-
-        param_dlg.update_idletasks()
-        main_win = self.parent.winfo_toplevel()
-        x = main_win.winfo_rootx() + (main_win.winfo_width() - 450) // 2
-        y = main_win.winfo_rooty() + (main_win.winfo_height() - 380) // 2
-        param_dlg.geometry(f"+{x}+{y}")
 
         ctk.CTkLabel(param_dlg, text="词语时序密度热力图参数设置", font=self.font_title, text_color=("#111827", "#F9FAFB")).pack(pady=(15, 10))
 
@@ -2952,15 +2939,9 @@ class TreeExportMixin:
         dlg = ctk.CTkToplevel(self.parent)
         dlg.title("PhonTracer语音学标注与声学分析系统 V1.0 - 选择共振峰导出内容")
         dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        dlg.geometry("320x300")
-        dlg.resizable(False, False)
+        configure_accessible_dialog(dlg, 320, 300, center_on=self.parent)
         dlg.transient(self.parent)
         dlg.grab_set()
-        dlg.update_idletasks()
-        main_win = self.parent.winfo_toplevel()
-        x = main_win.winfo_rootx() + (main_win.winfo_width() - 320) // 2
-        y = main_win.winfo_rooty() + (main_win.winfo_height() - 300) // 2
-        dlg.geometry(f"+{x}+{y}")
 
         ctk.CTkLabel(dlg, text="请选择共振峰导出内容", font=self.font_title, text_color=("#111827", "#F9FAFB")).pack(pady=(20, 15))
         btn_kwargs = {"corner_radius": 8, "height": 44, "font": self.font_main, "anchor": "w", "compound": "left", "border_width": 1.5}

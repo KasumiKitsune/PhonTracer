@@ -7,7 +7,16 @@ import customtkinter as ctk
 import math
 from PIL import Image, ImageDraw, ImageTk
 from modules.gui.theme_tokens import PHONTRACER_THEME
-from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
+from modules.ui_widgets import (
+    CTkReleaseButton,
+    AutoScrollbar,
+    ToolTip,
+    MIN_TARGET_SIZE,
+    is_icon_or_symbol_text,
+    configure_accessible_dialog,
+    make_context_menu,
+    post_context_menu,
+)
 from modules.core.ui_copy import (
     TERM_GROUP_TAG,
     TERM_ITEM_CUSTOM_SOURCE,
@@ -164,8 +173,28 @@ def apply_custom_dropdown_arrow(dropdown):
 
 
 class CanvasButton(tk.Canvas):
-    def __init__(self, parent, size=36, image=None, bg_color="white", active_bg="#3B82F6", hover_bg="#F3F4F6", active_hover="#2563EB", border_color="#E5E7EB", is_active=False, command=None):
-        super().__init__(parent, width=size, height=size, bg=bg_color, highlightthickness=0, borderwidth=0, cursor="hand2")
+    def __init__(
+        self,
+        parent,
+        size=36,
+        image=None,
+        bg_color="white",
+        active_bg="#3B82F6",
+        hover_bg="#F3F4F6",
+        active_hover="#2563EB",
+        border_color="#E5E7EB",
+        is_active=False,
+        command=None,
+        tooltip=None,
+        text="",
+        accessible_name=None,
+    ):
+        clean_tooltip = tooltip.strip() if isinstance(tooltip, str) else ""
+        if is_icon_or_symbol_text(text) and not clean_tooltip:
+            raise ValueError("CanvasButton requires a non-empty tooltip when text is empty or a single symbol.")
+
+        size = max(MIN_TARGET_SIZE, int(size))
+        super().__init__(parent, width=size, height=size, bg=bg_color, highlightthickness=0, borderwidth=0, cursor="hand2", takefocus=1)
         self.size = size
         self.image = image
         self.bg_color = bg_color
@@ -175,6 +204,12 @@ class CanvasButton(tk.Canvas):
         self.border_color = border_color
         self.is_active = is_active
         self.command = command
+        self.text = text or ""
+        self.accessible_name = (
+            accessible_name.strip()
+            if isinstance(accessible_name, str) and accessible_name.strip()
+            else (clean_tooltip or self.text.strip())
+        )
 
         self.hovered = False
         self._bg_images = {}  # Cache pre-rendered anti-aliased backgrounds
@@ -188,6 +223,29 @@ class CanvasButton(tk.Canvas):
         self.bind("<Leave>", self.on_leave)
         self.bind("<ButtonPress-1>", self.on_press)
         self.bind("<ButtonRelease-1>", self.on_release)
+        self.bind("<Return>", self._on_keyboard_activate)
+        self.bind("<space>", self._on_keyboard_activate)
+
+        self._tooltip = ToolTip(self, clean_tooltip) if clean_tooltip else None
+
+    def set_tooltip(self, tooltip, accessible_name=None):
+        clean_tooltip = tooltip.strip() if isinstance(tooltip, str) else ""
+        if is_icon_or_symbol_text(self.text) and not clean_tooltip:
+            raise ValueError("CanvasButton requires a non-empty tooltip when text is empty or a single symbol.")
+        self.accessible_name = (
+            accessible_name.strip()
+            if isinstance(accessible_name, str) and accessible_name.strip()
+            else (clean_tooltip or self.text.strip())
+        )
+        if self._tooltip is not None:
+            self._tooltip.set_text(clean_tooltip)
+        elif clean_tooltip:
+            self._tooltip = ToolTip(self, clean_tooltip)
+
+    def _on_keyboard_activate(self, event=None):
+        if self.command:
+            self.command()
+        return "break"
 
     def precache_backgrounds(self):
         # We render circular backgrounds using PIL draw supersampling for perfect anti-aliasing
@@ -381,20 +439,11 @@ class ExclusionReasonDialog(ctk.CTkToplevel):
     def __init__(self, parent, current_reason, font_title=None, font_main=None):
         super().__init__(parent)
         self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 填写忽略原因")
-        self.geometry("520x300")
-        self.resizable(False, False)
         self.configure(fg_color=("#F9FAFB", "#1A1D24"))
         self.transient(parent)
         self.grab_set()
 
         self.result = None
-
-        # Center the window
-        self.update_idletasks()
-        main_win = parent.winfo_toplevel()
-        x = main_win.winfo_rootx() + (main_win.winfo_width() - 520) // 2
-        y = main_win.winfo_rooty() + (main_win.winfo_height() - 300) // 2
-        self.geometry(f"+{x}+{y}")
 
         self.font_title = font_title or ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold")
         self.font_main = font_main or ctk.CTkFont(family="Microsoft YaHei", size=12)
@@ -403,23 +452,25 @@ class ExclusionReasonDialog(ctk.CTkToplevel):
         accent = ctk.CTkFrame(self, height=4, corner_radius=0, fg_color="#3B82F6")
         accent.pack(fill=tk.X, side=tk.TOP)
 
+        body = configure_accessible_dialog(self, 520, 320, scrollable=True, center_on=parent)
+
         # Title
         ctk.CTkLabel(
-            self, text="请选择忽略原因分类，并可补充具体原因：",
+            body, text="请选择忽略原因分类，并可补充具体原因：",
             font=self.font_title, text_color=("#111827", "#F9FAFB")
-        ).pack(anchor="w", padx=24, pady=(14, 4))
+        ).pack(anchor="w", padx=16, pady=(10, 4))
         ctk.CTkLabel(
-            self, text="二级原因可以不选；未选择时将直接使用上方分类名称。",
+            body, text="二级原因可以不选；未选择时将直接使用上方分类名称。",
             font=self.font_main, text_color=("#6B7280", "#9CA3AF")
-        ).pack(anchor="w", padx=24, pady=(0, 8))
+        ).pack(anchor="w", padx=16, pady=(0, 8))
 
         self.reason_var = ctk.StringVar(value="")
         self.detail_var = ctk.StringVar(value=EXCLUSION_REASON_DETAIL_PLACEHOLDER)
         common_reasons = list(EXCLUSION_REASON_CATEGORIES) + [EXCLUSION_REASON_CUSTOM_CATEGORY]
 
         # 2×3 radio button grid
-        radio_outer = ctk.CTkFrame(self, fg_color="transparent")
-        radio_outer.pack(fill=tk.X, padx=24, pady=(0, 8))
+        radio_outer = ctk.CTkFrame(body, fg_color="transparent")
+        radio_outer.pack(fill=tk.X, padx=16, pady=(0, 8))
         radio_outer.columnconfigure(0, weight=1)
         radio_outer.columnconfigure(1, weight=1)
 
@@ -434,8 +485,8 @@ class ExclusionReasonDialog(ctk.CTkToplevel):
                 radio_outer, text=reason, value=reason, **rb_kwargs
             ).grid(row=row, column=col, sticky="w", padx=8, pady=5)
 
-        reason_input_frame = ctk.CTkFrame(self, fg_color="transparent")
-        reason_input_frame.pack(fill=tk.X, padx=24, pady=(0, 14))
+        reason_input_frame = ctk.CTkFrame(body, fg_color="transparent")
+        reason_input_frame.pack(fill=tk.X, padx=16, pady=(0, 14))
         self.detail_menu = ctk.CTkOptionMenu(
             reason_input_frame,
             values=[EXCLUSION_REASON_CATEGORY_PLACEHOLDER],
@@ -491,8 +542,8 @@ class ExclusionReasonDialog(ctk.CTkToplevel):
             update_reason_input()
 
         # Buttons row  (cancel left, confirm right — both pill, both blue)
-        btn_frame = ctk.CTkFrame(self, fg_color="transparent")
-        btn_frame.pack(fill=tk.X, padx=24, pady=(4, 20))
+        btn_frame = ctk.CTkFrame(body, fg_color="transparent")
+        btn_frame.pack(fill=tk.X, padx=16, pady=(4, 16))
 
         def on_confirm():
             self.result = format_exclusion_reason(

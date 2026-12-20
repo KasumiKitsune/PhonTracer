@@ -12,6 +12,7 @@ from modules.ui_widgets import (
     ToolTip,
     apply_custom_arrow,
     bind_text_context_menu,
+    create_icon_button,
 )
 from modules.project_tree import ProjectTreePanel
 from modules.spectrogram_panel import SpectrogramPanel
@@ -222,9 +223,19 @@ class AppLayoutMixin:
         speaker_header = ctk.CTkFrame(self.speaker_frame, fg_color="transparent")
         speaker_header.pack(fill=tk.X, padx=15, pady=(10, 5))
         ctk.CTkLabel(speaker_header, text="发音人列表", font=self.font_title, text_color=PHONTRACER_THEME["text_primary"]).pack(side=tk.LEFT)
-        self.btn_add_speaker = CTkReleaseButton(speaker_header, text="", image=self.icons.get("plus"), width=24, height=24, corner_radius=PHONTRACER_RADII["badge"], command=self.on_add_speaker, fg_color="transparent", hover_color=PHONTRACER_THEME["surface_hover"])
+        self.btn_add_speaker = create_icon_button(
+            speaker_header,
+            text="",
+            image=self.icons.get("plus"),
+            tooltip="新增发音人",
+            width=24,
+            height=24,
+            corner_radius=PHONTRACER_RADII["badge"],
+            command=self.on_add_speaker,
+            fg_color="transparent",
+            hover_color=PHONTRACER_THEME["surface_hover"],
+        )
         self.btn_add_speaker.pack(side=tk.RIGHT)
-        ToolTip(self.btn_add_speaker, "新增发音人")
         self.speaker_option_var = ctk.StringVar(value=self.active_speaker.name)
         self.speaker_dropdown = ctk.CTkOptionMenu(
             self.speaker_frame,

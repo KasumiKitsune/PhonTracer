@@ -28,13 +28,12 @@ class ProjectToolsTabMixin:
     def build_project_tab(self):
         content = ctk.CTkFrame(self.tab_project, fg_color="transparent")
         content.pack(fill=tk.BOTH, expand=True, padx=20, pady=18)
-        content.grid_columnconfigure(0, weight=0)
+        content.grid_columnconfigure(0, weight=0, minsize=310)
         content.grid_columnconfigure(1, weight=1)
         content.grid_rowconfigure(0, weight=1)
 
         left_panel = self._make_card(content, fg_color=self.colors["surface_soft"], width=310)
         left_panel.grid(row=0, column=0, sticky="ns", padx=(0, 16))
-        left_panel.grid_propagate(False)
         self._section_header(left_panel, "工程操作", "打开 .teproj 后可预览结构，也可提取内部文件。", icon_text="05")
 
         actions = ctk.CTkFrame(left_panel, fg_color="transparent")
