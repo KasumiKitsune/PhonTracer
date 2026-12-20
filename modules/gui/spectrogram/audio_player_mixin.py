@@ -36,19 +36,19 @@ class AudioPlayerMixin:
             and self.playback_selection[1] - self.playback_selection[0] > 0.005
         )
 
-    def _set_playback_selection(self, start_t, end_t, redraw=True):
+    def _set_playback_selection(self, start_t, end_t, redraw=True, prefer_blit=False):
         start_t = self._clamp_time_to_item(start_t)
         end_t = self._clamp_time_to_item(end_t)
         if start_t is None or end_t is None:
-            self._clear_playback_selection(redraw=redraw)
+            self._clear_playback_selection(redraw=redraw, prefer_blit=prefer_blit)
             return
 
         s, e = sorted((start_t, end_t))
         self.playback_selection = (s, e) if e - s > 0.005 else None
-        self._update_selection_graphics(redraw=redraw)
+        self._update_selection_graphics(redraw=redraw, prefer_blit=prefer_blit)
         self._update_playback_status()
 
-    def _clear_playback_selection(self, redraw=True):
+    def _clear_playback_selection(self, redraw=True, prefer_blit=False):
         self.playback_selection = None
         self.selection_anchor_x = None
         self.selection_drag_started = False
@@ -59,10 +59,11 @@ class AudioPlayerMixin:
                 pass
             self.selection_patch = None
         if redraw and self.canvas:
-            self.canvas.draw_idle()
+            if not (prefer_blit and self._blit_overlays()):
+                self.canvas.draw_idle()
         self._update_playback_status()
 
-    def _update_selection_graphics(self, redraw=True):
+    def _update_selection_graphics(self, redraw=True, prefer_blit=False):
         if self.ax and self._has_playback_selection():
             s, e = self.playback_selection
             if self.selection_patch:
@@ -81,7 +82,7 @@ class AudioPlayerMixin:
                     except Exception:
                         pass
             else:
-                self.selection_patch = self.ax.axvspan(s, e, color="#FDE68A", alpha=0.38, zorder=4)
+                self.selection_patch = self.ax.axvspan(s, e, color="#FDE68A", alpha=0.38, zorder=4, animated=True)
         else:
             if self.selection_patch:
                 try:
@@ -90,6 +91,8 @@ class AudioPlayerMixin:
                     pass
                 self.selection_patch = None
         if redraw and self.canvas:
+            if prefer_blit and self._blit_overlays():
+                return
             self.canvas.draw_idle()
 
     def _update_playback_status(self):

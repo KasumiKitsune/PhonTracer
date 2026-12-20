@@ -11,18 +11,35 @@ from modules.gui.theme_tokens import PHONTRACER_THEME
 
 class EraserMixin:
 
-    def _draw_animated_eraser_layers(self):
-        if self.ax2 and self.erased_pitch_layer is not None:
+    def _draw_animated_eraser_layers(self, renderer=None):
+        if (
+            self.ax2
+            and self.erased_pitch_layer is not None
+            and getattr(self, 'session_erased_pitch_indices', None)
+        ):
             try:
-                self.ax2.draw_artist(self.erased_pitch_layer)
+                if renderer is not None:
+                    self.erased_pitch_layer.draw(renderer)
+                else:
+                    self.ax2.draw_artist(self.erased_pitch_layer)
             except Exception:
                 pass
         if self.ax:
-            for layer_name in ("erased_f1_layer", "erased_f2_layer", "erased_f3_layer"):
+            formant_indices = getattr(self, 'session_erased_formant_indices', None) or {}
+            for curve, layer_name in (
+                ("f1", "erased_f1_layer"),
+                ("f2", "erased_f2_layer"),
+                ("f3", "erased_f3_layer"),
+            ):
+                if not formant_indices.get(curve):
+                    continue
                 layer = getattr(self, layer_name, None)
                 if layer is not None:
                     try:
-                        self.ax.draw_artist(layer)
+                        if renderer is not None:
+                            layer.draw(renderer)
+                        else:
+                            self.ax.draw_artist(layer)
                     except Exception:
                         pass
 
@@ -104,7 +121,8 @@ class EraserMixin:
             if item.get('formant_data'):
                 f1 = item['formant_data']['f1']
                 f2 = item['formant_data']['f2']
-                f3 = item['formant_data'].get('f3')
+                f3_raw = item['formant_data'].get('f3')
+            f3 = np.asarray(f3_raw, dtype=float) if f3_raw is not None else None
                 self._remember_erased_formant_points(item['formant_data']['xs'], f1, f2, f3)
 
                 for curve in ("f1", "f2", "f3"):
@@ -291,11 +309,19 @@ class EraserMixin:
             if not item.get('formant_data'):
                 return
 
-            xs = item['formant_data']['xs']
-            f1 = item['formant_data']['f1']
-            f2 = item['formant_data']['f2']
+            xs = np.asarray(item['formant_data']['xs'])
+            f1 = np.asarray(item['formant_data']['f1'], dtype=float)
+            f2 = np.asarray(item['formant_data']['f2'], dtype=float)
             if len(xs) == 0:
                 return
+
+            xlim = self.ax.get_xlim()
+            x_min, x_max = (xlim[0], xlim[1]) if xlim[0] <= xlim[1] else (xlim[1], xlim[0])
+            lo = max(0, int(np.searchsorted(xs, x_min, side='left')) - 1)
+            hi = min(len(xs), int(np.searchsorted(xs, x_max, side='right')) + 1)
+            if lo >= hi:
+                return
+            xs_win = xs[lo:hi]
 
             show_f3 = bool(item.get("show_f3", app_params.get("show_f3", False)))
             f3 = item['formant_data'].get('f3')
@@ -306,31 +332,54 @@ class EraserMixin:
 
             best_curve = None
             best_idx = -1
-            best_dist = np.inf
+            best_dist2 = np.inf
+            radius2 = float(self.erase_radius) ** 2
+
+            use_linear_affine = (
+                self.ax.get_xscale() == 'linear' and self.ax.get_yscale() == 'linear'
+            )
+            if use_linear_affine:
+                ref_pix = self.ax.transData.transform(np.array([[0.0, 0.0], [1.0, 1.0]]))
+                ox, oy = float(ref_pix[0, 0]), float(ref_pix[0, 1])
+                sx = float(ref_pix[1, 0]) - ox
+                sy = float(ref_pix[1, 1]) - oy
+                dx = (ox + xs_win * sx) - event.x
+                dx2 = dx * dx
 
             for curve, values in candidate_curves:
-                temp = values.copy()
-                for idx in self.session_erased_formant_indices.get(curve, set()):
-                    if 0 <= idx < len(temp):
-                        temp[idx] = np.nan
+                erased_set = self.session_erased_formant_indices.get(curve)
+                if erased_set:
+                    temp = np.array(values[lo:hi], dtype=float, copy=True)
+                    for idx in erased_set:
+                        if lo <= idx < hi:
+                            temp[idx - lo] = np.nan
+                else:
+                    temp = values[lo:hi]
 
-                clean = temp.copy()
-                clean[np.isnan(clean)] = 0.0
-                pixels = self.ax.transData.transform(np.column_stack((xs, clean)))
-                dists = np.hypot(pixels[:, 0] - event.x, pixels[:, 1] - event.y)
-                dists[np.isnan(temp)] = np.inf
+                nan_mask = np.isnan(temp)
+                if use_linear_affine:
+                    dy = (oy + temp * sy) - event.y
+                    dist2 = dx2 + dy * dy
+                    dist2[nan_mask] = np.inf
+                else:
+                    clean = np.where(nan_mask, 0.0, temp)
+                    pixels = self.ax.transData.transform(np.column_stack((xs_win, clean)))
+                    ddx = pixels[:, 0] - event.x
+                    ddy = pixels[:, 1] - event.y
+                    dist2 = ddx * ddx + ddy * ddy
+                    dist2[nan_mask] = np.inf
 
-                idx = int(np.argmin(dists)) if len(dists) > 0 else -1
-                if idx >= 0 and dists[idx] < best_dist:
+                local_idx = int(np.argmin(dist2)) if len(dist2) > 0 else -1
+                if local_idx >= 0 and dist2[local_idx] < best_dist2:
                     best_curve = curve
-                    best_idx = idx
-                    best_dist = dists[idx]
+                    best_idx = lo + local_idx
+                    best_dist2 = float(dist2[local_idx])
 
-            if best_idx >= 0 and best_dist <= self.erase_radius:
+            if best_idx >= 0 and best_dist2 <= radius2:
                 self.session_erased_formant_indices[best_curve].add(best_idx)
                 self._remember_erased_formant_points(xs, f1, f2, f3 if show_f3 else None)
                 self._update_erased_formant_layers()
-                if not self._blit_cursor():
+                if not self._blit_overlays():
                     self.canvas.draw_idle()
         else:
             if event.inaxes != self.ax2:
@@ -346,21 +395,30 @@ class EraserMixin:
             if not item.get('pitch_data'):
                 return
 
-            xs = item['pitch_data']['xs']
+            xs = np.asarray(item['pitch_data']['xs'])
             freqs = item['pitch_data']['freqs']
             if len(xs) == 0:
                 return
 
-            pts_data = np.column_stack((xs, freqs))
+            xlim = self.ax2.get_xlim()
+            x_min, x_max = (xlim[0], xlim[1]) if xlim[0] <= xlim[1] else (xlim[1], xlim[0])
+            lo = max(0, int(np.searchsorted(xs, x_min, side='left')) - 1)
+            hi = min(len(xs), int(np.searchsorted(xs, x_max, side='right')) + 1)
+            if lo >= hi:
+                return
+
+            xs_win = xs[lo:hi]
+            freqs_win = freqs[lo:hi]
+            pts_data = np.column_stack((xs_win, freqs_win))
             pts_pixels = self.ax2.transData.transform(pts_data)
 
             dists = np.hypot(pts_pixels[:, 0] - event.x, pts_pixels[:, 1] - event.y)
 
             erase_radius = self.erase_radius
-            mask_to_erase = (dists <= erase_radius) & (freqs > 0)
+            mask_to_erase = (dists <= erase_radius) & (freqs_win > 0)
 
             if np.any(mask_to_erase):
-                erased_indices = np.where(mask_to_erase)[0]
+                erased_indices = np.where(mask_to_erase)[0] + lo
                 self.session_erased_pitch_indices.update(erased_indices)
 
                 # 先保存原始点坐标，再实时断开蓝色 F0 主线并更新红色待擦除图层
@@ -368,7 +426,7 @@ class EraserMixin:
                 self._refresh_pitch_main_line_ydata()
                 if hasattr(self, 'erased_pitch_layer') and self.erased_pitch_layer:
                     self._update_erased_pitch_layer()
-                if not self._blit_cursor():
+                if not self._blit_overlays():
                     self.canvas.draw_idle()
 
     def restore_points_near(self, event):
@@ -439,7 +497,7 @@ class EraserMixin:
             if restored_any:
                 self._refresh_pitch_main_line_ydata()
                 self._update_erased_pitch_layer()
-                if not self._blit_cursor():
+                if not self._blit_overlays():
                     self.canvas.draw_idle()
 
     def update_eraser_circle(self, event=None):
@@ -458,33 +516,15 @@ class EraserMixin:
                 except Exception:
                     pass
                 self.eraser_circle = None
-                if self.background is not None:
-                    try:
-                        self.canvas.restore_region(self.background)
-                        self._draw_animated_eraser_layers()
-                        if self.ax and self.cursor_line is not None and self.cursor_line.get_visible():
-                            self.ax.draw_artist(self.cursor_line)
-                        if self.ax and self.cursor_text is not None and self.cursor_text.get_visible():
-                            self.ax.draw_artist(self.cursor_text)
-                        self.canvas.blit(self.fig.bbox)
-                    except Exception:
-                        self.canvas.draw_idle()
+                if not self._blit_overlays():
+                    self.canvas.draw_idle()
             return
 
         if event is None or event.x is None or event.y is None or event.inaxes != target_ax:
             if self.eraser_circle:
                 self.eraser_circle.set_visible(False)
-                if self.background is not None:
-                    try:
-                        self.canvas.restore_region(self.background)
-                        self._draw_animated_eraser_layers()
-                        if self.ax and self.cursor_line is not None and self.cursor_line.get_visible():
-                            self.ax.draw_artist(self.cursor_line)
-                        if self.ax and self.cursor_text is not None and self.cursor_text.get_visible():
-                            self.ax.draw_artist(self.cursor_text)
-                        self.canvas.blit(self.fig.bbox)
-                    except Exception:
-                        self.canvas.draw_idle()
+                if not self._blit_overlays():
+                    self.canvas.draw_idle()
             return
 
         if self.eraser_circle is None or self.eraser_circle not in target_ax.patches:
@@ -507,19 +547,7 @@ class EraserMixin:
             self.eraser_circle.set_radius(self.erase_radius)
             self.eraser_circle.set_visible(True)
 
-        if self.background is not None:
-            try:
-                self.canvas.restore_region(self.background)
-                self._draw_animated_eraser_layers()
-                if self.ax and self.cursor_line is not None and self.cursor_line.get_visible():
-                    self.ax.draw_artist(self.cursor_line)
-                if self.ax and self.cursor_text is not None and self.cursor_text.get_visible():
-                    self.ax.draw_artist(self.cursor_text)
-                target_ax.draw_artist(self.eraser_circle)
-                self.canvas.blit(self.fig.bbox)
-            except Exception:
-                self.canvas.draw_idle()
-        else:
+        if not self._blit_overlays():
             self.canvas.draw_idle()
 
     def update_eraser_button_text(self):

@@ -102,6 +102,10 @@ class SpectrogramPanel(
         self._pan_start_xlim = None
         self._pan_moved = False
         self._suppress_next_context_menu = False
+        self._manual_time_wheel_job = None
+        self._manual_time_wheel_widget = None
+        self._scroll_zoom_redraw_job = None
+        self._zero_crossing_cache = None
 
         # Eraser mode state
         self.eraser_mode = False
