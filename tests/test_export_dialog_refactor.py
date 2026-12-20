@@ -167,7 +167,8 @@ def test_copy_figure_to_clipboard_handles_failure_and_success():
             assert dlg.btn_copy_image.cget("fg_color") == "#EF4444"
             assert "失败" in dlg.lbl_qc_hover_status.cget("text")
             assert "已复制" not in dlg.lbl_qc_hover_status.cget("text")
-            assert dlg.lbl_qc_hover_status.cget("text_color") == "#DC2626"
+            from modules.gui.theme_tokens import PHONTRACER_THEME
+            assert dlg.lbl_qc_hover_status.cget("text_color") == PHONTRACER_THEME["danger_text"]
 
             # Success path
             dlg._copy_png_bytes_to_system_clipboard = lambda _b: True
@@ -176,7 +177,7 @@ def test_copy_figure_to_clipboard_handles_failure_and_success():
             assert dlg.btn_copy_image.cget("text") == "✅ 已复制!"
             assert dlg.btn_copy_image.cget("fg_color") == "#10B981"
             assert "✅ 已复制" in dlg.lbl_qc_hover_status.cget("text")
-            assert dlg.lbl_qc_hover_status.cget("text_color") == "#059669"
+            assert dlg.lbl_qc_hover_status.cget("text_color") == PHONTRACER_THEME["success_text"]
         finally:
             plt.close(fig)
             dlg.destroy()

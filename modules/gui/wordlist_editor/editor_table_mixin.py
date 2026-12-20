@@ -1051,7 +1051,7 @@ class EditorTableMixin:
         top = self.winfo_toplevel()
         dialog = ctk.CTkToplevel(top)
         dialog.title("添加自定义字段")
-        dialog.resizable(False, False)
+        dialog.resizable(True, True)
         dialog.configure(fg_color=self.colors.get("surface", "#FFFFFF"))
         try:
             dialog.transient(top)

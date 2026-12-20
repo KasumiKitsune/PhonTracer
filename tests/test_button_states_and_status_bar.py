@@ -112,7 +112,8 @@ def test_main_gui_empty_speaker_undo_loading_and_shortcuts():
         app.on_add_speaker()
         assert len(app.speaker_manager.get_all_speakers()) == 2
         assert app.btn_delete_speaker.cget("state") == "normal"
-        assert app.btn_delete_speaker.cget("fg_color") == "#FEE2E2"
+        from modules.gui.theme_tokens import PHONTRACER_THEME
+        assert app.btn_delete_speaker.cget("fg_color") == PHONTRACER_THEME["danger_soft"]
 
         with patch("modules.gui.app_core.speaker_param_mixin.messagebox.askyesno", return_value=True):
             app.on_delete_speaker()

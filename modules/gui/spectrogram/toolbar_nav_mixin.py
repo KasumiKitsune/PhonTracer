@@ -16,6 +16,7 @@ from modules.ui_widgets import (
     bind_text_context_menu,
     CTkReleaseButton,
     EmptyStateOverlay,
+    create_icon_button,
     make_context_menu,
     post_context_menu,
 )
@@ -337,9 +338,10 @@ class ToolbarNavMixin:
 
         radius_frame = ctk.CTkFrame(self.frame_point_controls, fg_color="transparent")
         radius_frame.pack(side=tk.RIGHT, padx=(4, 6), pady=2)
-        self.btn_radius_dec = CTkReleaseButton(
+        self.btn_radius_dec = create_icon_button(
             radius_frame,
             text="−",
+            tooltip="减小擦除半径",
             command=lambda: self.adjust_erase_radius(-2.0),
             corner_radius=12,
             height=28,
@@ -357,9 +359,10 @@ class ToolbarNavMixin:
             width=52,
         )
         self.lbl_erase_radius.pack(side=tk.LEFT, padx=2)
-        self.btn_radius_inc = CTkReleaseButton(
+        self.btn_radius_inc = create_icon_button(
             radius_frame,
             text="+",
+            tooltip="增大擦除半径",
             command=lambda: self.adjust_erase_radius(2.0),
             corner_radius=12,
             height=28,

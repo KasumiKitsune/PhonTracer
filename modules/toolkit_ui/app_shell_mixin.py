@@ -574,8 +574,8 @@ class ToolkitShellMixin:
         )
         status_divider.grid(row=0, column=0, sticky="ew")
 
-        status_row = ctk.CTkFrame(self.status_bar, fg_color="transparent", height=26)
-        status_row.grid(row=1, column=0, sticky="ew", padx=20, pady=(2, 2))
+        status_row = ctk.CTkFrame(self.status_bar, fg_color="transparent", height=22)
+        status_row.grid(row=1, column=0, sticky="ew", padx=20, pady=0)
         status_row.grid_columnconfigure(1, weight=1)
 
         self.lbl_status_dot = ctk.CTkLabel(
@@ -584,9 +584,9 @@ class ToolkitShellMixin:
             font=ctk.CTkFont(family=self.font_family, size=10),
             text_color=PHONTRACER_THEME["success_text"],
             width=12,
-            height=20,
+            height=18,
         )
-        self.lbl_status_dot.grid(row=0, column=0, sticky="w", padx=(0, 6), pady=2)
+        self.lbl_status_dot.grid(row=0, column=0, sticky="w", padx=(0, 6), pady=0)
 
         self.lbl_status = ctk.CTkLabel(
             status_row,
@@ -594,9 +594,9 @@ class ToolkitShellMixin:
             font=self.font_caption,
             text_color=PHONTRACER_THEME["success_text"],
             anchor="w",
-            height=20,
+            height=18,
         )
-        self.lbl_status.grid(row=0, column=1, sticky="ew", pady=2)
+        self.lbl_status.grid(row=0, column=1, sticky="ew", pady=0)
 
         self.progress = ctk.CTkProgressBar(
             self.status_bar,

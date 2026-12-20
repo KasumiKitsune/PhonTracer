@@ -389,7 +389,7 @@ class TreeExportMixin:
                 prog.configure(fg_color=("#FFFFFF", "#1A1D24"))
                 prog.geometry("360x145")
                 prog.attributes('-topmost', True)
-                prog.resizable(False, False)
+                prog.resizable(True, True)
                 prog.transient(parent)
                 prog.protocol("WM_DELETE_WINDOW", self._cancel_project_export)
                 prog.update_idletasks()

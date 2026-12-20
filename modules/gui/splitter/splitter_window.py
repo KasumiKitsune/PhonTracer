@@ -323,9 +323,9 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                 corner_radius=12,
                 height=28,
                 width=72,
-                fg_color=("#FEE2E2", "#7F1D1D"),
-                hover_color=("#FECACA", "#991B1B"),
-                text_color=("#DC2626", "#FCA5A5"),
+                fg_color=PHONTRACER_THEME["danger_soft"],
+                hover_color=PHONTRACER_THEME["danger_soft_hover"],
+                text_color=PHONTRACER_THEME["danger_text"],
             )
             self.btn_toggle_delete_seg.pack(side=tk.LEFT, padx=3, pady=5)
         else:
@@ -373,9 +373,9 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                 corner_radius=12,
                 height=28,
                 width=78,
-                fg_color=("#FEE2E2", "#7F1D1D"),
-                hover_color=("#FECACA", "#991B1B"),
-                text_color=("#DC2626", "#FCA5A5"),
+                fg_color=PHONTRACER_THEME["danger_soft"],
+                hover_color=PHONTRACER_THEME["danger_soft_hover"],
+                text_color=PHONTRACER_THEME["danger_text"],
             )
             self.btn_remove_cut.pack(side=tk.LEFT, padx=3, pady=5)
 

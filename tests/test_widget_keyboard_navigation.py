@@ -110,8 +110,7 @@ def test_tooltip_focus_trigger_hoverable_and_escape_dismissal(tk_root):
     btn.focus_force()
     tk_root.update()
     tip.focus_in()
-    assert tip.id is not None
-    tip.showtip()
+    assert tip.tipwindow is not None
     tk_root.update()
 
     assert tip.tipwindow is not None and tip.tipwindow.winfo_exists()
@@ -295,7 +294,7 @@ def test_modern_context_menu_keyboard_and_cascade_navigation(tk_root):
 
 def test_canvas_button_keyboard_focus_ring_and_activation(tk_root):
     toggled = []
-    btn = CanvasButton(tk_root, size=36, is_active=False, command=lambda: toggled.append(True))
+    btn = CanvasButton(tk_root, size=36, is_active=False, tooltip="测试按钮", command=lambda: toggled.append(True))
     btn.pack(padx=12, pady=12)
     tk_root.update()
 

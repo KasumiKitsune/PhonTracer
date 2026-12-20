@@ -147,7 +147,7 @@ def test_main_app_runtime_tokens_and_shared_widgets():
         root.update_idletasks()
         assert root.cget("fg_color") == PHONTRACER_THEME["bg_app"]
         assert app.btn_apply_all.cget("corner_radius") == PHONTRACER_RADII["control"]
-        assert app.btn_apply_all.cget("fg_color") == PHONTRACER_THEME["primary"]
+        assert app.btn_apply_all._enabled_style["fg_color"] == PHONTRACER_THEME["primary"]
 
         # Treeview uses unified standard density
         style = ttk.Style()

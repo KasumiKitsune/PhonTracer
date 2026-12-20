@@ -618,7 +618,7 @@ class AppLayoutMixin:
             self.params_content_frame,
             text="",
             text_color=PHONTRACER_THEME["danger_text"],
-            font=ctk.CTkFont(family=self.font_family, size=11),
+            font=ctk.CTkFont(family=PHONTRACER_FONTS["ui"], size=11),
             anchor="w",
             justify="left",
             wraplength=240,
@@ -751,7 +751,7 @@ class AppLayoutMixin:
 
         def on_undo(event=None):
             p = _panel()
-            if p and getattr(p, "undo_stack", None) and hasattr(p, "undo_last_action"):
+            if p and hasattr(p, "undo_last_action"):
                 btn_undo = getattr(p, "btn_undo", None)
                 if btn_undo is not None and btn_undo.cget("state") == "disabled":
                     return "break"
@@ -760,7 +760,7 @@ class AppLayoutMixin:
 
         def on_redo(event=None):
             p = _panel()
-            if p and getattr(p, "redo_stack", None) and hasattr(p, "redo_last_action"):
+            if p and hasattr(p, "redo_last_action"):
                 p.redo_last_action()
                 return "break"
 

@@ -161,6 +161,8 @@ def test_spectrogram_panel_no_duplicate_undo_redo_when_app_binds_shortcuts():
     counts = {"undo": 0, "redo": 0}
     panel.undo_last_action = lambda: counts.__setitem__("undo", counts["undo"] + 1)
     panel.redo_last_action = lambda: counts.__setitem__("redo", counts["redo"] + 1)
+    if getattr(panel, "btn_undo", None) is not None:
+        panel.btn_undo.configure(state="normal")
 
     # 非输入框控件触发 Ctrl+Z / Ctrl+Y：仅触发一次（无双倍撤销/重做）
     canvas_widget = panel.canvas.get_tk_widget()
@@ -205,6 +207,8 @@ def test_spectrogram_panel_standalone_fallback_protects_text_inputs():
     counts = {"undo": 0, "redo": 0}
     panel.undo_last_action = lambda: counts.__setitem__("undo", counts["undo"] + 1)
     panel.redo_last_action = lambda: counts.__setitem__("redo", counts["redo"] + 1)
+    if getattr(panel, "btn_undo", None) is not None:
+        panel.btn_undo.configure(state="normal")
 
     # 输入框内按 Ctrl+Z / Ctrl+Y 不应误触发
     entry = ctk.CTkEntry(top, width=100)

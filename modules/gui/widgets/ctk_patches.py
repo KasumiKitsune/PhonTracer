@@ -681,8 +681,9 @@ class ToolTip:
             ToolTip.active_tip = None
         self._has_focus = True
         self._trigger_source = "focus"
+        self.unschedule()
         if self.tipwindow is None:
-            self.schedule()
+            self.showtip()
 
     def focus_out(self, event=None):
         try:

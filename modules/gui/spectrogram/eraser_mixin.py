@@ -121,8 +121,7 @@ class EraserMixin:
             if item.get('formant_data'):
                 f1 = item['formant_data']['f1']
                 f2 = item['formant_data']['f2']
-                f3_raw = item['formant_data'].get('f3')
-            f3 = np.asarray(f3_raw, dtype=float) if f3_raw is not None else None
+                f3 = item['formant_data'].get('f3')
                 self._remember_erased_formant_points(item['formant_data']['xs'], f1, f2, f3)
 
                 for curve in ("f1", "f2", "f3"):
@@ -324,7 +323,8 @@ class EraserMixin:
             xs_win = xs[lo:hi]
 
             show_f3 = bool(item.get("show_f3", app_params.get("show_f3", False)))
-            f3 = item['formant_data'].get('f3')
+            f3_raw = item['formant_data'].get('f3')
+            f3 = np.asarray(f3_raw, dtype=float) if f3_raw is not None else None
 
             candidate_curves = [("f1", f1), ("f2", f2)]
             if show_f3 and f3 is not None:

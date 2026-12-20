@@ -255,7 +255,7 @@ def _make_headless_spectrogram_harness():
         def _has_playback_selection(self):
             return False
 
-        def _set_cursor_position(self, x, char_idx=None):
+        def _set_cursor_position(self, x, char_idx=None, redraw=True):
             self.cursor_x = x
             if char_idx is not None:
                 self.cursor_char_index = char_idx
@@ -278,7 +278,7 @@ def _make_headless_spectrogram_harness():
         def _get_playback_domain(self):
             return (0.0, 0.6)
 
-        def update_lines(self):
+        def update_lines(self, prefer_blit=True):
             pass
 
         def update_ui_times(self):

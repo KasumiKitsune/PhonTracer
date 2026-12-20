@@ -26,6 +26,7 @@ from modules.ui_widgets import (
     CTkReleaseButton,
     AutoScrollbar,
     EmptyStateOverlay,
+    create_icon_button,
     make_context_menu,
     post_context_menu,
 )
@@ -114,12 +115,13 @@ class TreePanelUIMixin:
         self.entry_search.bind("<<Redo>>", lambda e: self.parent.after(1, self._on_search_entry_changed), add="+")
         self.entry_search.bind("<FocusOut>", self._on_search_entry_changed, add="+")
 
-        self.btn_clear_search = CTkReleaseButton(
+        self.btn_clear_search = create_icon_button(
             search_box_frame,
             text="×",
-            width=20,
-            height=20,
-            corner_radius=10,
+            tooltip="清空搜索",
+            width=24,
+            height=24,
+            corner_radius=12,
             font=(PHONTRACER_FONTS["ui"], PHONTRACER_FONTS["sizes"]["small"], "bold"),
             fg_color="transparent",
             hover_color=PHONTRACER_THEME["surface_hover"],

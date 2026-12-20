@@ -948,7 +948,6 @@ class ScriptWorkbenchMixin:
 
         flow_container = ctk.CTkFrame(inner, fg_color="transparent", height=30)
         flow_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        flow_container.pack_propagate(False)
 
         param_cells = []
         for item in schema:

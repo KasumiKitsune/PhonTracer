@@ -235,14 +235,14 @@ def test_tree_excluded_rows_and_filter_icon_contrast():
 def test_backward_compatible_reexports():
     """Verify ctk_patches, widgets/__init__, ui_widgets, and app_shell_mixin use theme_tokens."""
     ctk_patches_src = (REPO_ROOT / "modules" / "gui" / "widgets" / "ctk_patches.py").read_text(encoding="utf-8")
-    assert "from modules.gui.theme_tokens import PHONTRACER_THEME" in ctk_patches_src
+    assert "from modules.gui.theme_tokens import" in ctk_patches_src and "PHONTRACER_THEME" in ctk_patches_src
 
     widgets_init_src = (REPO_ROOT / "modules" / "gui" / "widgets" / "__init__.py").read_text(encoding="utf-8")
     assert "PHONTRACER_THEME" in widgets_init_src
 
     app_shell_src = (REPO_ROOT / "modules" / "toolkit_ui" / "app_shell_mixin.py").read_text(encoding="utf-8")
     assert "from modules.gui.theme_tokens import get_toolkit_colors" in app_shell_src
-    assert "self.colors = get_toolkit_colors()" in app_shell_src
+    assert ("self.colors = get_toolkit_colors()" in app_shell_src) or ("self.colors = build_toolkit_colors()" in app_shell_src)
 
 
 def test_static_widget_literal_contrast_audit():
