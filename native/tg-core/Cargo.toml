@@ -1,0 +1,11 @@
+[package]
+name = "tg-core"
+version = "0.2.1"
+edition = "2021"
+license = "MIT"
+description = "Core Praat TextGrid/Collection codec, diagnostics, IPA input engine, Marching Squares contours, and ZIP bundler."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

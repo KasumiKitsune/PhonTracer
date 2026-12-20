@@ -16,6 +16,18 @@ from modules.gui.widgets import PHONTRACER_THEME
 class AppSpeakerParamMixin:
     """提供发音人增删改、声学参数联动校验、分析模式切换与共振峰采样."""
 
+    SPLIT_ENGINE_LABELS = ("智能声学（推荐）", "经典能量")
+
+    @staticmethod
+    def _split_engine_value_to_label(engine_value):
+        if str(engine_value or "auto").strip().lower() == "classic":
+            return "经典能量"
+        return "智能声学（推荐）"
+
+    @staticmethod
+    def _split_engine_label_to_value(label_text):
+        return "classic" if str(label_text or "").strip() == "经典能量" else "auto"
+
     def on_tree_item_selected(self, iid):
         item = self.items[iid]
 
@@ -215,10 +227,17 @@ class AppSpeakerParamMixin:
                 split_confidence = 1.0
                 if len(syls) > 1:
                     meta = {}
-                    inner_splits = auto_split_inner_word(snd, raw_s, raw_e, len(syls), pitch_data=pitch, output_meta=meta)
+                    split_engine = params_snapshot.get('split_engine', 'auto')
+                    inner_splits = auto_split_inner_word(
+                        snd, raw_s, raw_e, len(syls), pitch_data=pitch, output_meta=meta,
+                        text=label, engine=split_engine,
+                    )
                     split_warnings = meta.get('split_warnings', [])
                     split_confidence = meta.get('split_confidence', 1.0)
-                    chars_bounds = auto_split_to_chars_bounds(snd, raw_s, raw_e, inner_splits, len(syls), params_snapshot, pitch_data=pitch)
+                    chars_bounds = auto_split_to_chars_bounds(
+                        snd, raw_s, raw_e, inner_splits, len(syls), params_snapshot,
+                        pitch_data=pitch, text=label, engine=split_engine,
+                    )
                     if chars_bounds:
                         mic_s = chars_bounds[0][0]
                         mic_e = chars_bounds[-1][1]
@@ -353,6 +372,7 @@ class AppSpeakerParamMixin:
             round(float(p.get('formant_pre_emphasis', 50.0)), 1),
             str(p.get('formant_sample_strategy', '整段11点')),
             str(p.get('analysis_mode', 'f0')),
+            str(p.get('split_engine', 'auto')),
             bool(self.switch_trim_silence.get() if hasattr(self, 'switch_trim_silence') else True),
         )
         return (os.path.abspath(path), sig)
@@ -465,6 +485,9 @@ class AppSpeakerParamMixin:
         self.entry_pitch_floor.insert(0, str(self.last_params['pitch_floor']))
         self.entry_voicing_threshold.delete(0, tk.END)
         self.entry_voicing_threshold.insert(0, f"{self.last_params['voicing_threshold']:.2f}")
+        if hasattr(self, 'option_split_engine') and self.option_split_engine:
+            eng = self.last_params.get('split_engine', self.last_params.get('vad_engine', 'auto'))
+            self.option_split_engine.set(self._split_engine_value_to_label(eng))
         if hasattr(self, 'mode_button') and self.mode_button:
             initial_mode = "声调/F0" if self.last_params.get('analysis_mode', 'f0') == 'f0' else "共振峰/F1-F2"
             self.mode_button.set(initial_mode)
@@ -563,6 +586,8 @@ class AppSpeakerParamMixin:
             'formant_sample_strategy': self.last_params.get('formant_sample_strategy', '整段11点'),
             'pts': self.last_params.get('pts', 11),
             'show_f3': self.last_params.get('show_f3', False),
+            'vad_engine': self.last_params.get('vad_engine', 'auto'),
+            'split_engine': self.last_params.get('split_engine', 'auto'),
         }
 
 
@@ -975,6 +1000,12 @@ class AppSpeakerParamMixin:
     def on_formant_strategy_change(self, value):
         self.last_params['formant_sample_strategy'] = value
         self.on_param_change()
+
+    def on_split_engine_change(self, value):
+        engine = self._split_engine_label_to_value(value)
+        self.last_params['vad_engine'] = engine
+        self.last_params['split_engine'] = engine
+        self.mark_modified()
 
 
     def on_show_f3_toggle(self):

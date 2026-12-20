@@ -36,9 +36,33 @@ jobs:
       env:
         PYTHONUTF8: "1"
 
+    - name: 配置 Rust 工具链 (ARM64)
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-apple-darwin
+
+    - name: 缓存 Rust 构建产物
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: native/tg-bridge
+
+    - name: 构建 Rust 原生桥接库 (libtg_bridge.dylib)
+      run: |
+        cargo build --release --target aarch64-apple-darwin --manifest-path native/tg-bridge/Cargo.toml
+        mkdir -p modules/core/_native
+        cp -f native/tg-bridge/target/aarch64-apple-darwin/release/libtg_bridge.dylib modules/core/_native/libtg_bridge.dylib
+
     - name: 使用 PyInstaller 构建
       run: |
         pyinstaller --noconfirm --clean PhonTracer_Suite.spec
+
+    - name: 校验 macOS 产物中的原生动态库与签名
+      run: |
+        test -f "dist/PhonTracer.app/Contents/Frameworks/modules/core/_native/libtg_bridge.dylib"
+        test -f "dist/Toolkit.app/Contents/Frameworks/modules/core/_native/libtg_bridge.dylib"
+        lipo -archs "dist/PhonTracer.app/Contents/Frameworks/modules/core/_native/libtg_bridge.dylib" | grep -q "arm64"
+        codesign --verify --deep "dist/PhonTracer.app"
+        codesign --verify --deep "dist/Toolkit.app"
 
     - name: 创建 macOS 磁盘映像
       run: |
