@@ -126,3 +126,232 @@ def test_spectrogram_panel_stft_cache_key():
     # 当微调边界（chars_bounds）时，由于 view_s, view_e, spec_max_freq 不变，cache 依然有效
     item['chars_bounds'] = [[0.04, 0.16]]
     assert cache['key'] == (id(snd), round(view_s, 6), round(view_e, 6), round(spec_max_freq, 2))
+
+
+def test_extract_active_data_hoists_speaker_median_f0_and_vectorizes_pool(tmp_path):
+    """
+    验证 ChartDataGroupingMixin._extract_active_data：
+    1. 每个发音人仅在所有词条 _ensure_item_loaded 完成后调用一次 _compute_speaker_median_f0；
+    2. speaker_f0_pool 通过 valid_f0_mask 向量化切片收集，归一化边界与逐帧计算完全一致；
+    3. _compute_speaker_median_f0 或单条 _scan_item_warnings_detailed 异常时回退到 item['warnings']。
+    """
+    from modules.acoustic_exporter import AcousticChartExporter
+    from modules.cli_app.io_utils import AcousticChartCLIAdapter
+    from modules.core.acoustic_math import compute_speaker_f0_bounds
+
+    cli = PhonTracerCLI(workspace_dir=str(tmp_path))
+    try:
+        spk1 = cli.current_speaker
+        spk2 = cli.speaker_manager.add_speaker("SPK2")
+
+        # 构造多词条数据，其中 spk1 含惰性加载词条（初始无 pitch_data，由 _ensure_item_loaded 填充）
+        lazy_loaded_ids = set()
+        expected_pool_spk1 = []
+        for idx in range(5):
+            xs = np.linspace(0.0, 0.4, 40)
+            freqs = np.linspace(140.0 + idx * 10.0, 180.0 + idx * 10.0, 40)
+            freqs[0] = 0.0
+            freqs[-1] = np.nan
+            expected_pool_spk1.extend([float(v) for v in freqs if np.isfinite(v) and v > 0])
+            item = {
+                "label": f"甲{idx}",
+                "group": "阴平" if idx < 3 else "阳平",
+                "start": 0.05,
+                "end": 0.35,
+                "chars_bounds": [[0.05, 0.35]],
+                "success": True,
+                "warnings": [f"fallback_w_{idx}"],
+            }
+            if idx == 4:
+                item["_lazy_pitch"] = {"xs": xs, "freqs": freqs}
+            else:
+                item["pitch_data"] = {"xs": xs, "freqs": freqs}
+            spk1.items[f"s1_{idx}"] = item
+
+        for idx in range(3):
+            xs = np.linspace(0.0, 0.4, 40)
+            freqs = np.linspace(200.0 + idx * 5.0, 230.0 + idx * 5.0, 40)
+            spk2.items[f"s2_{idx}"] = {
+                "label": f"乙{idx}",
+                "group": "上声",
+                "start": 0.05,
+                "end": 0.35,
+                "chars_bounds": [[0.05, 0.35]],
+                "pitch_data": {"xs": xs, "freqs": freqs},
+                "success": True,
+                "warnings": [f"s2_fallback_{idx}"],
+            }
+
+        adapter = AcousticChartCLIAdapter(cli)
+        orig_ensure = adapter._ensure_item_loaded
+
+        def tracking_ensure(item):
+            if "_lazy_pitch" in item and "pitch_data" not in item:
+                item["pitch_data"] = item["_lazy_pitch"]
+                lazy_loaded_ids.add(item["label"])
+            return orig_ensure(item)
+
+        adapter._ensure_item_loaded = tracking_ensure
+
+        med_calls = []
+        orig_med = cli._compute_speaker_median_f0
+
+        def spy_med(spk):
+            # 在计算发音人中位 F0 时，该发音人的惰性词条必须已完成加载
+            if spk is spk1:
+                assert "甲4" in lazy_loaded_ids
+                assert "pitch_data" in spk1.items["s1_4"]
+            med_calls.append(spk.id)
+            return orig_med(spk)
+
+        cli._compute_speaker_median_f0 = spy_med
+
+        exporter = AcousticChartExporter(project_tree=adapter, app=cli, all_speakers=[spk1, spk2])
+        entries = exporter._extract_active_data([spk1, spk2])
+
+        assert len(entries) == 8
+        assert med_calls == [spk1.id, spk2.id]
+
+        # 验证向量化 speaker_f0_pool 计算得到的归一化边界与原逐帧列表一致
+        expected_bounds_spk1 = compute_speaker_f0_bounds(expected_pool_spk1, method="p5_p95_iqr")
+        spk1_entries = [e for e in entries if e["speaker_name"] == spk1.name]
+        assert len(spk1_entries) == 5
+        for e in spk1_entries:
+            assert e["speaker_f0_bounds"] == pytest.approx(expected_bounds_spk1)
+
+        # 验证 _compute_speaker_median_f0 异常时整发音人回退到 item['warnings']
+        exporter_err = AcousticChartExporter(project_tree=adapter, app=cli, all_speakers=[spk1])
+        cli._compute_speaker_median_f0 = lambda spk: (_ for _ in ()).throw(RuntimeError("median boom"))
+        err_entries = exporter_err._extract_active_data([spk1])
+        assert len(err_entries) == 5
+        for e in err_entries:
+            assert e["warnings"] == e["raw_item"]["warnings"]
+
+        # 验证单条 _scan_item_warnings_detailed 异常时仅该条回退，其余词条正常扫描
+        cli._compute_speaker_median_f0 = orig_med
+        orig_scan = cli._scan_item_warnings_detailed
+
+        def flaky_scan(iid, item, spk_median_f0=None):
+            if iid == "s1_2":
+                raise ValueError("scan boom")
+            return {"issues": [f"diag_{iid}_{round(spk_median_f0 or 0.0, 1)}"]}
+
+        cli._scan_item_warnings_detailed = flaky_scan
+        try:
+            exporter_flaky = AcousticChartExporter(project_tree=adapter, app=cli, all_speakers=[spk1])
+            flaky_entries = exporter_flaky._extract_active_data([spk1])
+            by_id = {e["item_id"]: e for e in flaky_entries}
+            assert by_id["s1_2"]["warnings"] == ["fallback_w_2"]
+            assert by_id["s1_0"]["warnings"][0].startswith("[警告] diag_s1_0_")
+        finally:
+            cli._scan_item_warnings_detailed = orig_scan
+    finally:
+        cli.cleanup_workspace()
+
+
+def test_export_bundle_reuses_chart_exporter_and_preserves_outputs(tmp_path, monkeypatch):
+    """
+    验证 do_export_bundle 在预探测与多图表循环中复用同一个 AcousticChartExporter 实例：
+    1. 仅实例化一次 AcousticChartExporter 并复用 _speaker_data_cache；
+    2. f0 与 formant 模式切换时 available_groups 不会跨模式串味；
+    3. 导出的图表数据、警告与独立新实例提取完全一致。
+    """
+    import modules.acoustic_exporter as acoustic_exporter_mod
+    from modules.acoustic_exporter import AcousticChartExporter
+    from modules.cli_app.io_utils import AcousticChartCLIAdapter
+
+    cli = PhonTracerCLI(workspace_dir=str(tmp_path / "ws"))
+    try:
+        spk = cli.current_speaker
+        xs = np.linspace(0.0, 0.4, 41)
+        for idx, (lbl, grp, base_f0, f1_val, f2_val) in enumerate([
+            ("妈", "阴平", 180.0, 720.0, 1250.0),
+            ("麻", "阳平", 150.0, 500.0, 1800.0),
+            ("马", "上声", 130.0, 350.0, 2200.0),
+            ("骂", "去声", 210.0, 420.0, 950.0),
+        ]):
+            freqs = base_f0 + 15.0 * np.sin(np.linspace(0, np.pi, 41))
+            spk.items[f"w_{idx}"] = {
+                "label": lbl,
+                "group": grp,
+                "start": 0.05,
+                "end": 0.35,
+                "chars_bounds": [[0.05, 0.35]],
+                "pitch_data": {"xs": xs, "freqs": freqs},
+                "formant_data": {
+                    "xs": xs.tolist(),
+                    "f1": np.full(41, f1_val).tolist(),
+                    "f2": np.full(41, f2_val).tolist(),
+                    "f3": np.full(41, 2600.0).tolist(),
+                },
+                "success": True,
+                "warnings": [],
+            }
+
+        # 先用独立新实例记录基线 f0 / formant 数据与警告
+        adapter = AcousticChartCLIAdapter(cli)
+        cli.params["analysis_mode"] = "f0"
+        baseline_f0 = AcousticChartExporter(project_tree=adapter, app=cli, all_speakers=[spk])._extract_active_data([spk])
+        cli.params["analysis_mode"] = "formant"
+        baseline_fmt = AcousticChartExporter(project_tree=adapter, app=cli, all_speakers=[spk])._extract_active_data([spk])
+        cli.params["analysis_mode"] = "f0"
+
+        created_exporters = []
+        captured_datasets = {}
+        orig_init = AcousticChartExporter.__init__
+        orig_export_dataset = AcousticChartExporter._export_dataset
+
+        def tracked_init(self, *args, **kwargs):
+            orig_init(self, *args, **kwargs)
+            created_exporters.append(self)
+
+        def tracked_export_dataset(self, data, out_path, ext):
+            ctype = self.get_param("chart_type", "")
+            captured_datasets[ctype] = (
+                [(e["item_id"], e["group"], e["warnings"], e.get("speaker_f0_bounds")) for e in data],
+                list(getattr(self, "available_groups", []) or []),
+            )
+            return orig_export_dataset(self, data, out_path, ext)
+
+        monkeypatch.setattr(acoustic_exporter_mod.AcousticChartExporter, "__init__", tracked_init)
+        monkeypatch.setattr(acoustic_exporter_mod.AcousticChartExporter, "_export_dataset", tracked_export_dataset)
+
+        med_calls = [0]
+        orig_med = cli._compute_speaker_median_f0
+
+        def counted_med(s):
+            med_calls[0] += 1
+            return orig_med(s)
+
+        cli._compute_speaker_median_f0 = counted_med
+
+        out_dir = tmp_path / "bundle_out"
+        cli.do_export_bundle(f'"{out_dir}" scope=active format=png charts=contour,distribution,quality,formant_space')
+
+        # 整个 bundle 导出（预探测 + 4 张图）仅创建 1 个 AcousticChartExporter，且中位 F0 仅计算 1 次
+        assert len(created_exporters) == 1
+        assert med_calls[0] == 1
+
+        exp = created_exporters[0]
+        cache_modes = {k[1] for k in exp._speaker_data_cache.keys()}
+        assert "f0" in cache_modes
+        assert "formant" in cache_modes
+
+        expected_f0_sig = [
+            (e["item_id"], e["group"], e["warnings"], e.get("speaker_f0_bounds"))
+            for e in baseline_f0
+        ]
+        expected_fmt_sig = [
+            (e["item_id"], e["group"], e["warnings"], e.get("speaker_f0_bounds"))
+            for e in baseline_fmt
+        ]
+        for f0_chart in ("contour", "distribution", "quality"):
+            assert f0_chart in captured_datasets
+            assert captured_datasets[f0_chart][0] == expected_f0_sig
+            assert (out_dir / "charts" / f"{f0_chart}.png").exists()
+
+        assert "formant_space" in captured_datasets
+        assert captured_datasets["formant_space"][0] == expected_fmt_sig
+        assert (out_dir / "charts" / "formant_space.png").exists()
+    finally:
+        cli.cleanup_workspace()

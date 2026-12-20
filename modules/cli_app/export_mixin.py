@@ -1062,17 +1062,20 @@ class CLIExportMixin:
         adapter = AcousticChartCLIAdapter(self)
         ext = f".{img_fmt}"
         chart_scope = "integrated" if (scope != "active" and len(speakers_with_items) > 1) else "active"
+        exporter = AcousticChartExporter(project_tree=adapter, app=self, all_speakers=all_speakers)
 
         # 预探测当前数据集是否具备二字组声调组合特征（如 16 种双字调组合）
         has_disyllabic_sandhi = False
         try:
-            probe_exp = AcousticChartExporter(project_tree=adapter, app=self, all_speakers=all_speakers)
-            probe_exp.params = {"export_scope": chart_scope, "scale": "t_value"}
+            exporter.params = {"export_scope": chart_scope, "scale": "t_value"}
+            exporter.available_groups = []
+            exporter.current_group_page = 0
+            exporter.current_preview_page = 0
             old_m_probe = self.params.get("analysis_mode")
             try:
                 self.params["analysis_mode"] = "f0"
-                probe_entries = probe_exp._get_current_data_entries()
-                has_disyllabic_sandhi = bool(probe_entries and probe_exp._has_tone_effect_time_data(probe_entries))
+                probe_entries = exporter._get_current_data_entries()
+                has_disyllabic_sandhi = bool(probe_entries and exporter._has_tone_effect_time_data(probe_entries))
             finally:
                 if old_m_probe is not None:
                     self.params["analysis_mode"] = old_m_probe
@@ -1113,7 +1116,6 @@ class CLIExportMixin:
         for ctype in chart_types:
             c_out = os.path.join(charts_dir, f"{ctype}{ext}")
             try:
-                exporter = AcousticChartExporter(project_tree=adapter, app=self, all_speakers=all_speakers)
                 c_params = {
                     "chart_type": ctype,
                     "export_scope": chart_scope,
@@ -1121,6 +1123,9 @@ class CLIExportMixin:
                     "scale": "t_value",
                 }
                 exporter.params = c_params
+                exporter.available_groups = []
+                exporter.current_group_page = 0
+                exporter.current_preview_page = 0
                 old_m = self.params.get("analysis_mode")
                 written_c = []
                 try:
