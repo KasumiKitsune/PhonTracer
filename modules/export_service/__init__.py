@@ -51,6 +51,12 @@ from .unified_exporter import (
     ExportCallbacks,
     UnifiedExportService,
 )
+from .spreadsheet_security import (
+    create_safe_workbook,
+    sanitize_csv_cell,
+    sanitize_csv_row,
+    sanitize_csv_dict,
+)
 
 __all__ = [
     # item_sampling
@@ -92,4 +98,9 @@ __all__ = [
     # unified_exporter
     "ExportCallbacks",
     "UnifiedExportService",
+    # spreadsheet_security
+    "create_safe_workbook",
+    "sanitize_csv_cell",
+    "sanitize_csv_row",
+    "sanitize_csv_dict",
 ]

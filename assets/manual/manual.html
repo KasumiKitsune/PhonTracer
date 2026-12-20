@@ -16,18 +16,18 @@
 
       --ink: #191815;
       --ink-2: #524E45;
-      --ink-3: #878175;
+      --ink-3: #645F55;
       --rule: #D6CFC1;
       --rule-strong: #ABA393;
 
-      --vermilion: #C43E29;
-      --vermilion-soft: rgba(196, 62, 41, 0.10);
+      --vermilion: #A32F1D;
+      --vermilion-soft: rgba(163, 47, 29, 0.10);
       --slate: #224E73;
       --slate-soft: rgba(34, 78, 115, 0.10);
       --pine: #1D634C;
       --pine-soft: rgba(29, 99, 76, 0.10);
-      --ochre: #B87314;
-      --ochre-soft: rgba(184, 115, 20, 0.12);
+      --ochre: #7F4D08;
+      --ochre-soft: rgba(127, 77, 8, 0.12);
 
       --font-sans: "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC", "Noto Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
       --font-serif: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", Georgia, serif;
@@ -263,7 +263,10 @@
     }
     .pt-step-btn {
       appearance: none;
-      width: 22px;
+      width: 26px;
+      min-width: 26px;
+      min-height: 24px;
+      flex-shrink: 0;
       border: none;
       background-color: var(--bg-band);
       color: var(--ink-2);
@@ -523,6 +526,32 @@
     :focus-visible {
       outline: 2px solid var(--slate);
       outline-offset: 2px;
+    }
+
+    .skip-link {
+      position: fixed;
+      top: -120px;
+      left: 12px;
+      z-index: 10500;
+      padding: 8px 14px;
+      background-color: var(--ink);
+      color: var(--surface);
+      border: 2px solid var(--surface);
+      font-size: 0.86rem;
+      font-weight: 700;
+      text-decoration: none;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+      transition: top 0.14s var(--ease-out);
+    }
+    .skip-link:focus,
+    .skip-link:focus-visible {
+      top: 12px;
+      outline: 2px solid var(--slate);
+      outline-offset: 2px;
+    }
+
+    main#main-content:focus:not(:focus-visible) {
+      outline: none;
     }
 
     img {
@@ -1220,7 +1249,11 @@
       height: 100%;
       touch-action: none;
     }
-    #pt-demo-canvas:focus { outline: none; }
+    #pt-demo-canvas:focus:not(:focus-visible) { outline: none; }
+    #pt-demo-canvas:focus-visible {
+      outline: 2px solid var(--cobalt, var(--slate));
+      outline-offset: -2px;
+    }
 
     .pt-canvas-foot {
       display: flex;
@@ -1530,14 +1563,21 @@
       max-height: 540px;
     }
     .pt-tour-item {
+      list-style: none;
+    }
+    .pt-tour-item-btn {
+      appearance: none;
+      display: block;
+      width: 100%;
+      text-align: left;
       padding: 10px 12px;
       background-color: var(--bg);
       border: 1px solid var(--rule);
       border-left: 3px solid var(--rule-strong);
       cursor: pointer;
     }
-    .pt-tour-item:hover { background-color: var(--bg-band); }
-    .pt-tour-item.is-active {
+    .pt-tour-item-btn:hover { background-color: var(--bg-band); }
+    .pt-tour-item.is-active .pt-tour-item-btn {
       background-color: var(--surface);
       border-color: var(--slate);
       border-left: 4px solid var(--slate);
@@ -1568,6 +1608,7 @@
       color: var(--ink);
     }
     .pt-tour-item-desc {
+      display: block;
       font-size: 0.84rem;
       color: var(--ink-2);
       line-height: 1.54;
@@ -2526,6 +2567,7 @@
       gap: 12px;
     }
     .pt-real-img-frame {
+      appearance: none;
       position: relative;
       width: 100%;
       min-width: 0;
@@ -2950,9 +2992,12 @@
       align-items: flex-end;
     }
     .pt-field { display: flex; flex-direction: column; gap: 4px; }
+    fieldset.pt-field { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
     .pt-field.is-hidden { display: none; }
-    .pt-field label { font-size: 0.78rem; font-weight: 600; color: var(--ink-2); }
-    .pt-inline-inputs { display: inline-flex; align-items: center; gap: 4px; }
+    .pt-field label,
+    .pt-field > legend { font-size: 0.78rem; font-weight: 600; color: var(--ink-2); }
+    .pt-field > legend { padding: 0; margin-bottom: 4px; }
+    .pt-inline-inputs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
     .pt-input, .pt-select {
       height: 32px;
       padding: 4px 7px;
@@ -3793,6 +3838,10 @@
       padding: 12px;
     }
     .pt-md-img-box {
+      appearance: none;
+      width: 100%;
+      border: none;
+      padding: 0;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -3825,6 +3874,15 @@
       font-size: 0.73rem;
       color: var(--slate);
       font-weight: 600;
+    }
+    .pt-md-inline-img-btn {
+      appearance: none;
+      display: inline-block;
+      border: none;
+      background: transparent;
+      padding: 0;
+      vertical-align: middle;
+      cursor: zoom-in;
     }
     .pt-md-inline-img {
       display: inline-block;
@@ -4061,6 +4119,8 @@
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">跳至正文内容</a>
+
   <!-- 顶部阅读进度条 -->
   <div class="read-progress" aria-hidden="true">
     <div class="read-progress-fill" id="readProgress"></div>
@@ -4089,11 +4149,11 @@
   </header>
 
   <!-- 移动端抽屉目录 -->
-  <div class="mobile-drawer" id="mobileDrawer" aria-hidden="true">
+  <div class="mobile-drawer" id="mobileDrawer" role="dialog" aria-modal="true" aria-label="手册章节目录" aria-hidden="true" inert>
     <div class="mobile-drawer-panel">
       <nav id="mobileNavLinks" style="display:flex;flex-direction:column;gap:2px;"></nav>
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--rule);">
-        <button type="button" class="rail-md-btn" onclick="document.getElementById('mobileDrawer').classList.remove('is-open');window.openManualMarkdown('00_快速上手与实验全景导航.md');">
+        <button type="button" class="rail-md-btn" id="mobileDrawerMdBtn">
           <span>阅读分册详版全文</span>
           <span class="rail-md-badge">共六册</span>
         </button>
@@ -4153,7 +4213,7 @@
     </aside>
 
     <!-- 右侧主阅读流 -->
-    <main class="main">
+    <main class="main" id="main-content" tabindex="-1">
 
       <!-- ===================================================================
            第 00 节：快速了解与动手试试
@@ -4296,7 +4356,7 @@
                 </div>
               </div>
 
-              <div class="pt-table-scroll">
+              <div class="pt-table-scroll" tabindex="0" role="region" aria-label="当前音节采样点数据滚动表格">
                 <table class="pt-sample-table" aria-label="当前音节11个等分采样点数据表">
                   <thead id="pt-table-head">
                     <tr>
@@ -4369,9 +4429,9 @@
               </div>
             </div>
 
-            <div class="pt-tour-list-col">
+            <div class="pt-tour-list-col" role="region" aria-label="本窗口功能分区说明列表">
               <div class="pt-tour-list-head">本窗口功能分区说明（点击定位）</div>
-              <ol id="pt-tour-list" class="pt-tour-list"></ol>
+              <ol id="pt-tour-list" class="pt-tour-list" tabindex="0" aria-label="本窗口功能分区说明列表"></ol>
             </div>
           </div>
 
@@ -4400,13 +4460,13 @@
 
           <div class="pt-filter-bar" role="region" aria-label="按手头材料筛选导入方式">
             <div class="pt-filter-btns" role="tablist" aria-label="录音材料类型筛选">
-              <button type="button" class="pt-filter-btn is-active" data-filter="all" role="tab" aria-selected="true">全部情况</button>
-              <button type="button" class="pt-filter-btn" data-filter="long" role="tab" aria-selected="false">一条长录音</button>
-              <button type="button" class="pt-filter-btn" data-filter="short" role="tab" aria-selected="false">多个短音频</button>
-              <button type="button" class="pt-filter-btn" data-filter="textgrid" role="tab" aria-selected="false">已有 TextGrid</button>
-              <button type="button" class="pt-filter-btn" data-filter="batch" role="tab" aria-selected="false">多人对比或批量跑</button>
+              <button type="button" class="pt-filter-btn is-active" data-filter="all" role="tab" aria-selected="true" tabindex="0">全部情况</button>
+              <button type="button" class="pt-filter-btn" data-filter="long" role="tab" aria-selected="false" tabindex="-1">一条长录音</button>
+              <button type="button" class="pt-filter-btn" data-filter="short" role="tab" aria-selected="false" tabindex="-1">多个短音频</button>
+              <button type="button" class="pt-filter-btn" data-filter="textgrid" role="tab" aria-selected="false" tabindex="-1">已有 TextGrid</button>
+              <button type="button" class="pt-filter-btn" data-filter="batch" role="tab" aria-selected="false" tabindex="-1">多人对比或批量跑</button>
             </div>
-            <span class="pt-filter-count" id="pt-route-count">当前显示 6 / 6 种常见情况</span>
+            <span class="pt-filter-count" id="pt-route-count" role="status" aria-live="polite" aria-atomic="true">当前显示 6 / 6 种常见情况</span>
           </div>
 
           <div class="pt-table-wrap">
@@ -5436,7 +5496,7 @@
                 <div class="pt-dd-field">
                   <span class="pt-dd-field-label" id="lblRealSeries">选择图表类型（14 类 · 共 21 张实测图）</span>
                   <div class="pt-dropdown pt-dropdown--wide" id="ddRealSeries" data-value="mono_contour">
-                    <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblRealSeries">
+                    <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblRealSeries ddRealSeriesPrefix ddRealSeriesLabel">
                       <span class="pt-dropdown-btn-main">
                         <span class="pt-dropdown-prefix" id="ddRealSeriesPrefix">声调 01</span>
                         <span class="pt-dropdown-label" id="ddRealSeriesLabel">普通话单字调五度折线图</span>
@@ -5450,7 +5510,7 @@
                 <div class="pt-dd-field" id="fieldRealVariant">
                   <span class="pt-dd-field-label" id="lblRealVariant">同源数据版式 / 归一化对比</span>
                   <div class="pt-dropdown pt-dropdown--mid" id="ddRealVariant" data-value="0">
-                    <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblRealVariant">
+                    <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblRealVariant ddRealVariantPrefix ddRealVariantLabel">
                       <span class="pt-dropdown-btn-main">
                         <span class="pt-dropdown-prefix" id="ddRealVariantPrefix">预设 A</span>
                         <span class="pt-dropdown-label" id="ddRealVariantLabel">中文期刊规范（五度 T 值）</span>
@@ -5478,9 +5538,9 @@
 
             <div class="pt-real-stage-grid">
               <div class="pt-real-img-pane">
-                <div class="pt-real-img-frame" id="realImgFrame" title="点击打开全屏高清看图窗">
+                <button type="button" class="pt-real-img-frame" id="realImgFrame" title="点击打开全屏高清看图窗" aria-label="全屏查看当前实测图表：普通话单字调五度折线图（中文期刊规范）">
                   <img id="realChartImg" src="./images/charts/01_单字调五度折线_中文期刊.png" alt="普通话单字调五度折线图（中文期刊规范）" />
-                </div>
+                </button>
               </div>
 
               <div class="pt-real-guide-pane">
@@ -5689,32 +5749,32 @@
               <div class="pt-panel-header">
                 <h3 class="pt-panel-title">可填空的「论文研究方法」段落生成器</h3>
                 <div class="pt-mode-tabs" role="tablist" aria-label="实验类型切换">
-                  <button type="button" class="pt-mode-btn is-active" data-exp-mode="tone">声调实验 (F0 · 五度 T 值)</button>
-                  <button type="button" class="pt-mode-btn" data-exp-mode="vowel">元音实验 (F1/F2 · Lobanov)</button>
+                  <button type="button" class="pt-mode-btn is-active" data-exp-mode="tone" role="tab" aria-selected="true" tabindex="0">声调实验 (F0 · 五度 T 值)</button>
+                  <button type="button" class="pt-mode-btn" data-exp-mode="vowel" role="tab" aria-selected="false" tabindex="-1">元音实验 (F1/F2 · Lobanov)</button>
                 </div>
               </div>
 
               <div class="pt-panel-body">
                 <div class="pt-form-strip">
-                  <div class="pt-field" id="ptFieldToneMale">
-                    <label for="ptMaleF0Min">男声基频范围</label>
+                  <fieldset class="pt-field" id="ptFieldToneMale">
+                    <legend>男声基频范围</legend>
                     <div class="pt-inline-inputs">
-                      <input type="number" id="ptMaleF0Min" class="pt-input pt-input-xs" value="70" min="30" max="500" />
-                      <span>–</span>
-                      <input type="number" id="ptMaleF0Max" class="pt-input pt-input-xs" value="250" min="80" max="800" />
-                      <span class="pt-unit">Hz</span>
+                      <input type="number" id="ptMaleF0Min" class="pt-input pt-input-xs" value="70" min="30" max="500" aria-label="男声基频下限（Hz）" />
+                      <span aria-hidden="true">–</span>
+                      <input type="number" id="ptMaleF0Max" class="pt-input pt-input-xs" value="250" min="80" max="800" aria-label="男声基频上限（Hz）" />
+                      <span class="pt-unit" aria-hidden="true">Hz</span>
                     </div>
-                  </div>
+                  </fieldset>
 
-                  <div class="pt-field" id="ptFieldToneFemale">
-                    <label for="ptFemaleF0Min">女声基频范围</label>
+                  <fieldset class="pt-field" id="ptFieldToneFemale">
+                    <legend>女声基频范围</legend>
                     <div class="pt-inline-inputs">
-                      <input type="number" id="ptFemaleF0Min" class="pt-input pt-input-xs" value="120" min="50" max="600" />
-                      <span>–</span>
-                      <input type="number" id="ptFemaleF0Max" class="pt-input pt-input-xs" value="420" min="150" max="1000" />
-                      <span class="pt-unit">Hz</span>
+                      <input type="number" id="ptFemaleF0Min" class="pt-input pt-input-xs" value="120" min="50" max="600" aria-label="女声基频下限（Hz）" />
+                      <span aria-hidden="true">–</span>
+                      <input type="number" id="ptFemaleF0Max" class="pt-input pt-input-xs" value="420" min="150" max="1000" aria-label="女声基频上限（Hz）" />
+                      <span class="pt-unit" aria-hidden="true">Hz</span>
                     </div>
-                  </div>
+                  </fieldset>
 
                   <div class="pt-field is-hidden" id="ptFieldVowelMale">
                     <label for="ptMaleFormant">男声共振峰上限</label>
@@ -5756,7 +5816,7 @@
                   <div class="pt-field">
                     <label id="lblNormMethod">跨人归一化方式</label>
                     <div class="pt-dropdown pt-dropdown--compact" id="ddNormMethod" data-value="t_value">
-                      <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblNormMethod">
+                      <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblNormMethod ddNormMethodLabel">
                         <span class="pt-dropdown-btn-main">
                           <span class="pt-dropdown-label" id="ddNormMethodLabel">五度 T 值 (0–5)</span>
                         </span>
@@ -5769,7 +5829,7 @@
                   <div class="pt-field">
                     <label id="lblStatSoftware">后续统计软件</label>
                     <div class="pt-dropdown pt-dropdown--compact" id="ddStatSoftware" data-value="R">
-                      <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblStatSoftware">
+                      <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblStatSoftware ddStatSoftwareLabel">
                         <span class="pt-dropdown-btn-main">
                           <span class="pt-dropdown-label" id="ddStatSoftwareLabel">R 统计环境</span>
                         </span>
@@ -5916,11 +5976,11 @@
             </div>
 
             <div class="pt-qa-cats" id="ptQaCatBar" role="tablist" aria-label="问题分类筛选">
-              <button type="button" class="pt-qa-cat-btn is-active" data-qa-cat="all">全部 (20)</button>
-              <button type="button" class="pt-qa-cat-btn" data-qa-cat="import">录音与导入 (5)</button>
-              <button type="button" class="pt-qa-cat-btn" data-qa-cat="param">切分与调参 (5)</button>
-              <button type="button" class="pt-qa-cat-btn" data-qa-cat="fix">修线与气泡音 (5)</button>
-              <button type="button" class="pt-qa-cat-btn" data-qa-cat="export">导出与图表 (5)</button>
+              <button type="button" class="pt-qa-cat-btn is-active" data-qa-cat="all" role="tab" aria-selected="true" tabindex="0">全部 (20)</button>
+              <button type="button" class="pt-qa-cat-btn" data-qa-cat="import" role="tab" aria-selected="false" tabindex="-1">录音与导入 (5)</button>
+              <button type="button" class="pt-qa-cat-btn" data-qa-cat="param" role="tab" aria-selected="false" tabindex="-1">切分与调参 (5)</button>
+              <button type="button" class="pt-qa-cat-btn" data-qa-cat="fix" role="tab" aria-selected="false" tabindex="-1">修线与气泡音 (5)</button>
+              <button type="button" class="pt-qa-cat-btn" data-qa-cat="export" role="tab" aria-selected="false" tabindex="-1">导出与图表 (5)</button>
             </div>
           </div>
 
@@ -6206,7 +6266,7 @@
             </details>
           </div>
 
-          <div class="pt-qa-empty" id="ptQaEmpty">
+          <div class="pt-qa-empty" id="ptQaEmpty" role="status" aria-live="polite" aria-atomic="true">
             <p style="margin-bottom:10px;">没有找到包含该关键词的问答，试试换个日常词（如「红线」「气泡音」「合并」「保存进度」）。</p>
             <button type="button" class="pt-btn" id="ptQaResetEmptyBtn">清空搜索并显示全部 20 题</button>
           </div>
@@ -6270,13 +6330,15 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="pt-md-reader-tag"
+    aria-hidden="true"
+    inert
   >
     <div class="pt-md-shell">
       <div class="pt-md-topbar">
         <div class="pt-md-topbar-left">
           <span id="pt-md-reader-tag" class="pt-md-reader-tag">分册详版全文</span>
           <div class="pt-dropdown pt-dropdown--wide" id="ddMdDoc" data-value="00_快速上手与实验全景导航.md">
-            <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="切换阅读的分册">
+            <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="pt-md-reader-tag ddMdDocPrefix ddMdDocLabel">
               <span class="pt-dropdown-btn-main">
                 <span class="pt-dropdown-prefix" id="ddMdDocPrefix">第 00 册</span>
                 <span class="pt-dropdown-label" id="ddMdDocLabel">00 · 快速上手与实验全景导航</span>
@@ -6290,7 +6352,7 @@
         <div class="pt-md-topbar-right">
           <div class="pt-md-search-box">
             <input type="search" id="ptMdSearchInput" class="pt-md-search-input" placeholder="在当前分册内查找字词…" aria-label="在当前章节内查找" />
-            <span class="pt-md-search-count" id="ptMdSearchCount"></span>
+            <span class="pt-md-search-count" id="ptMdSearchCount" role="status" aria-live="polite" aria-atomic="true"></span>
           </div>
           <button type="button" class="pt-btn pt-btn-primary" id="btnMdClose" style="background-color:var(--vermilion);border-color:var(--vermilion);">关闭阅读器 (Esc)</button>
         </div>
@@ -6325,6 +6387,8 @@
     role="dialog"
     aria-modal="true"
     aria-labelledby="pt-lb-title"
+    aria-hidden="true"
+    inert
   >
     <div class="pt-lb-topbar">
       <div class="pt-lb-info">
@@ -6370,10 +6434,164 @@
       var mobileNav = document.getElementById('mobileNavLinks');
       var mobileMenuBtn = document.getElementById('mobileMenuBtn');
       var mobileDrawer = document.getElementById('mobileDrawer');
+      var mobileDrawerMdBtn = document.getElementById('mobileDrawerMdBtn');
       var mobileCurrentTitle = document.getElementById('mobileCurrentTitle');
       var densityToggles = Array.prototype.slice.call(document.querySelectorAll('.js-density-toggle'));
       var toastEl = document.getElementById('ptToast');
       var toastTimer = null;
+
+      function getScrollBehavior() {
+        try {
+          if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            return 'auto';
+          }
+        } catch (err) { /* ignore */ }
+        return 'smooth';
+      }
+
+      /* 共享惰性弹层焦点栈控制器（管理 #mobileDrawer、#pt-md-modal、#pt-lightbox） */
+      var overlayStack = [];
+      var bgLandmarks = [
+        document.querySelector('.skip-link'),
+        document.querySelector('.mobile-bar'),
+        document.querySelector('.shell')
+      ].filter(Boolean);
+      var managedOverlays = [
+        mobileDrawer,
+        document.getElementById('pt-md-modal'),
+        document.getElementById('pt-lightbox')
+      ].filter(Boolean);
+
+      var FOCUSABLE_SELECTOR = [
+        'a[href]',
+        'area[href]',
+        'button:not([disabled])',
+        'input:not([disabled]):not([type="hidden"])',
+        'select:not([disabled])',
+        'textarea:not([disabled])',
+        'summary',
+        '[tabindex]:not([tabindex="-1"])'
+      ].join(',');
+
+      function isElementFocusable(el) {
+        if (!el || el.hasAttribute('disabled') || el.hasAttribute('inert')) return false;
+        if (el.closest('[inert], [hidden], [aria-hidden="true"]')) return false;
+        var style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        return el.getClientRects().length > 0;
+      }
+
+      function getFocusableElements(container) {
+        if (!container) return [];
+        return Array.prototype.slice.call(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(isElementFocusable);
+      }
+
+      function syncOverlayInert() {
+        var topEntry = overlayStack.length ? overlayStack[overlayStack.length - 1] : null;
+        var hasOverlay = Boolean(topEntry);
+        bgLandmarks.forEach(function (el) {
+          el.inert = hasOverlay;
+        });
+        managedOverlays.forEach(function (ov) {
+          var isTop = Boolean(topEntry && topEntry.el === ov);
+          ov.inert = !isTop;
+          ov.setAttribute('aria-hidden', isTop ? 'false' : 'true');
+        });
+      }
+
+      function focusOverlayEntry(el, initialFocus) {
+        if (!el) return;
+        var target = null;
+        if (typeof initialFocus === 'function') {
+          target = initialFocus();
+        } else if (typeof initialFocus === 'string') {
+          target = el.querySelector(initialFocus);
+        } else if (initialFocus && initialFocus.nodeType === 1) {
+          target = initialFocus;
+        }
+        if (!target || !isElementFocusable(target)) {
+          var focusables = getFocusableElements(el);
+          target = focusables.length ? focusables[0] : null;
+        }
+        if (target) {
+          target.focus({ preventScroll: true });
+        } else {
+          if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+          el.focus({ preventScroll: true });
+        }
+      }
+
+      function pushOverlay(id, el, options) {
+        if (!el) return;
+        var opts = options || {};
+        var existingIdx = overlayStack.findIndex(function (item) { return item.id === id; });
+        if (existingIdx !== -1) {
+          var existing = overlayStack.splice(existingIdx, 1)[0];
+          if (opts.onClose) existing.onClose = opts.onClose;
+          overlayStack.push(existing);
+          syncOverlayInert();
+          return;
+        }
+        var activeEl = document.activeElement;
+        var triggerEl = opts.triggerEl || (activeEl && activeEl !== document.body && activeEl.nodeType === 1 ? activeEl : null);
+        overlayStack.push({
+          id: id,
+          el: el,
+          triggerEl: triggerEl,
+          onClose: opts.onClose || null
+        });
+        syncOverlayInert();
+        focusOverlayEntry(el, opts.initialFocus);
+      }
+
+      function popOverlay(id, options) {
+        var opts = options || {};
+        var idx = overlayStack.findIndex(function (item) { return item.id === id; });
+        var removed = idx !== -1 ? overlayStack.splice(idx, 1)[0] : null;
+        syncOverlayInert();
+        if (opts.restoreFocus === false) return;
+        var trigger = removed && removed.triggerEl;
+        if (trigger && document.contains(trigger) && isElementFocusable(trigger)) {
+          trigger.focus({ preventScroll: true });
+        } else if (overlayStack.length) {
+          focusOverlayEntry(overlayStack[overlayStack.length - 1].el);
+        }
+      }
+
+      syncOverlayInert();
+
+      document.addEventListener('keydown', function (e) {
+        if (!overlayStack.length) return;
+        if (e.key === 'Tab') {
+          var topEl = overlayStack[overlayStack.length - 1].el;
+          var focusables = getFocusableElements(topEl);
+          if (!focusables.length) {
+            e.preventDefault();
+            if (!topEl.hasAttribute('tabindex')) topEl.setAttribute('tabindex', '-1');
+            topEl.focus({ preventScroll: true });
+            return;
+          }
+          var first = focusables[0];
+          var last = focusables[focusables.length - 1];
+          var active = document.activeElement;
+          if (!topEl.contains(active)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus({ preventScroll: true });
+          } else if (e.shiftKey && active === first) {
+            e.preventDefault();
+            last.focus({ preventScroll: true });
+          } else if (!e.shiftKey && active === last) {
+            e.preventDefault();
+            first.focus({ preventScroll: true });
+          }
+        } else if (e.key === 'Escape' && !e.defaultPrevented && !openDropdownEl) {
+          var topEntry = overlayStack[overlayStack.length - 1];
+          if (topEntry && typeof topEntry.onClose === 'function') {
+            e.preventDefault();
+            topEntry.onClose();
+          }
+        }
+      });
 
       function showToast(msg) {
         if (!toastEl) return;
@@ -6420,25 +6638,51 @@
         mobileNav.innerHTML = desktopNav.innerHTML;
       }
 
-      function closeMobileDrawer() {
+      function openMobileDrawer() {
+        if (!mobileDrawer || !mobileMenuBtn) return;
+        mobileDrawer.classList.add('is-open');
+        mobileMenuBtn.setAttribute('aria-expanded', 'true');
+        pushOverlay('mobile-drawer', mobileDrawer, {
+          triggerEl: mobileMenuBtn,
+          onClose: function () { closeMobileDrawer(); }
+        });
+      }
+
+      function closeMobileDrawer(opts) {
         if (!mobileDrawer || !mobileMenuBtn) return;
         mobileDrawer.classList.remove('is-open');
-        mobileDrawer.setAttribute('aria-hidden', 'true');
         mobileMenuBtn.setAttribute('aria-expanded', 'false');
+        popOverlay('mobile-drawer', opts);
       }
 
       if (mobileMenuBtn && mobileDrawer) {
         mobileMenuBtn.addEventListener('click', function () {
-          var willOpen = !mobileDrawer.classList.contains('is-open');
-          mobileDrawer.classList.toggle('is-open', willOpen);
-          mobileDrawer.setAttribute('aria-hidden', String(!willOpen));
-          mobileMenuBtn.setAttribute('aria-expanded', String(willOpen));
+          if (mobileDrawer.classList.contains('is-open')) {
+            closeMobileDrawer();
+          } else {
+            openMobileDrawer();
+          }
         });
         mobileDrawer.addEventListener('click', function (e) {
           if (e.target === mobileDrawer || e.target.closest('.rail-link')) {
             closeMobileDrawer();
           }
         });
+        if (mobileDrawerMdBtn) {
+          mobileDrawerMdBtn.addEventListener('click', function () {
+            closeMobileDrawer({ restoreFocus: false });
+            openManualMarkdown('00_快速上手与实验全景导航.md', '', { triggerEl: mobileMenuBtn });
+          });
+        }
+        try {
+          var desktopMq = window.matchMedia('(min-width: 1025px)');
+          var onDesktopChange = function (ev) {
+            if (ev.matches && mobileDrawer.classList.contains('is-open')) {
+              closeMobileDrawer({ restoreFocus: false });
+            }
+          };
+          if (desktopMq.addEventListener) desktopMq.addEventListener('change', onDesktopChange);
+        } catch (err) { /* ignore */ }
       }
 
       // 大字号阅读开关（本地记忆）
@@ -6866,7 +7110,7 @@
             var titleEl = chosen.querySelector('.pt-dropdown-opt-title');
             if (labelEl && titleEl) labelEl.textContent = titleEl.textContent;
             var pfx = chosen.getAttribute('data-prefix');
-            if (prefixEl && pfx) prefixEl.textContent = pfx;
+            if (prefixEl && pfx !== null) prefixEl.textContent = pfx;
             if (!silent && typeof onSelect === 'function') onSelect(strVal, chosen);
           }
         }
@@ -6945,9 +7189,62 @@
       });
       document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape' && openDropdownEl) {
+          e.preventDefault();
+          var triggerBtn = openDropdownEl.querySelector('.pt-dropdown-btn');
           closeAllDropdowns();
+          if (triggerBtn) triggerBtn.focus({ preventScroll: true });
         }
-      });
+      }, true);
+
+      function bindTablist(container, onSelect) {
+        if (!container) return null;
+        var tabs = Array.prototype.slice.call(container.querySelectorAll('[role="tab"]'));
+        if (!tabs.length) return null;
+
+        function setActive(targetTab, shouldFocus, notify) {
+          if (!targetTab) return;
+          tabs.forEach(function (t) {
+            var active = t === targetTab;
+            t.classList.toggle('is-active', active);
+            t.setAttribute('aria-selected', active ? 'true' : 'false');
+            t.setAttribute('tabindex', active ? '0' : '-1');
+          });
+          if (shouldFocus) targetTab.focus();
+          if (notify && typeof onSelect === 'function') onSelect(targetTab);
+        }
+
+        var initialTab = tabs.filter(function (t) { return t.classList.contains('is-active'); })[0] || tabs[0];
+        setActive(initialTab, false, false);
+
+        tabs.forEach(function (tab, idx) {
+          tab.addEventListener('click', function () {
+            setActive(tab, false, true);
+          });
+          tab.addEventListener('keydown', function (e) {
+            var nextIdx = -1;
+            if (e.key === 'ArrowRight' || e.key === 'Right') {
+              nextIdx = (idx + 1) % tabs.length;
+            } else if (e.key === 'ArrowLeft' || e.key === 'Left') {
+              nextIdx = (idx - 1 + tabs.length) % tabs.length;
+            } else if (e.key === 'Home') {
+              nextIdx = 0;
+            } else if (e.key === 'End') {
+              nextIdx = tabs.length - 1;
+            }
+            if (nextIdx !== -1) {
+              e.preventDefault();
+              setActive(tabs[nextIdx], true, true);
+            }
+          });
+        });
+
+        return {
+          tabs: tabs,
+          setActive: function (targetTab, shouldFocus, notify) {
+            setActive(targetTab, !!shouldFocus, !!notify);
+          }
+        };
+      }
 
       /* 为所有数字输入框挂载无原生微调箭头的档案风 - / + 步进按钮 */
       document.querySelectorAll('input[type="number"].pt-input').forEach(function (numInp) {
@@ -7088,13 +7385,19 @@
         elLb.classList.add('is-open');
         document.body.style.overflow = 'hidden';
         loadLightboxSlide(matchedIdx);
+        pushOverlay('lightbox', elLb, {
+          onClose: closeLightbox,
+          initialFocus: '#pt-lb-close'
+        });
       }
 
-      function closeLightbox() {
+      function closeLightbox(opts) {
+        if (!lbState.isOpen) return;
         lbState.isOpen = false;
         elLb.classList.remove('is-open');
         var mdOpen = document.getElementById('pt-md-modal') && document.getElementById('pt-md-modal').classList.contains('is-open');
         document.body.style.overflow = mdOpen ? 'hidden' : '';
+        popOverlay('lightbox', opts);
       }
 
       window.openManualLightbox = openLightbox;
@@ -7154,8 +7457,7 @@
 
       window.addEventListener('keydown', function (e) {
         if (!lbState.isOpen) return;
-        if (e.key === 'Escape') { e.preventDefault(); closeLightbox(); }
-        else if (e.key === 'ArrowLeft') { e.preventDefault(); loadLightboxSlide(lbState.index - 1); }
+        if (e.key === 'ArrowLeft') { e.preventDefault(); loadLightboxSlide(lbState.index - 1); }
         else if (e.key === 'ArrowRight') { e.preventDefault(); loadLightboxSlide(lbState.index + 1); }
         else if (e.key === '+' || e.key === '=') { e.preventDefault(); applyLightboxZoom(lbState.scale * 1.2); }
         else if (e.key === '-') { e.preventDefault(); applyLightboxZoom(lbState.scale / 1.2); }
@@ -7980,7 +8282,12 @@
         elTourList.querySelectorAll('.pt-tour-item').forEach(function (li, idx) {
           var active = idx === tourState.spotIdx;
           li.classList.toggle('is-active', active);
-          if (active && scrollIntoList) li.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+          var btn = li.querySelector('.pt-tour-item-btn');
+          if (btn) {
+            if (active) btn.setAttribute('aria-current', 'true');
+            else btn.removeAttribute('aria-current');
+          }
+          if (active && scrollIntoList) li.scrollIntoView({ block: 'nearest', behavior: getScrollBehavior() });
         });
         var cur = scr.spots[tourState.spotIdx];
         elTourActiveDetail.innerHTML = '<span class="pt-tour-active-num">分区 ' + (tourState.spotIdx + 1) + ' / ' + scr.spots.length + '</span><strong>' + cur.title + '：</strong>' + cur.desc;
@@ -8000,7 +8307,7 @@
         }).join('');
 
         elTourList.innerHTML = scr.spots.map(function (sp, idx) {
-          return '<li class="pt-tour-item" data-spot-idx="' + idx + '"><div class="pt-tour-item-head"><span class="pt-tour-item-num">' + (idx + 1) + '</span><span class="pt-tour-item-title">' + sp.title + '</span></div><p class="pt-tour-item-desc">' + sp.desc + '</p></li>';
+          return '<li class="pt-tour-item" data-spot-idx="' + idx + '"><button type="button" class="pt-tour-item-btn" data-spot-idx="' + idx + '"><span class="pt-tour-item-head"><span class="pt-tour-item-num">' + (idx + 1) + '</span><span class="pt-tour-item-title">' + sp.title + '</span></span><span class="pt-tour-item-desc">' + sp.desc + '</span></button></li>';
         }).join('');
 
         highlightSpot(0, false);
@@ -8041,26 +8348,19 @@
       /* =====================================================================
          4. 第 02 节：材料导入筛选栏 + 七步标准流程
          ===================================================================== */
-      var filterBtns = Array.prototype.slice.call(document.querySelectorAll('.pt-filter-btn[data-filter]'));
+      var filterTablistEl = document.querySelector('.pt-filter-btns');
       var routeRows = Array.prototype.slice.call(document.querySelectorAll('#pt-route-tbody tr[data-category]'));
       var routeCountEl = document.getElementById('pt-route-count');
 
-      filterBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var category = btn.getAttribute('data-filter');
-          var shown = 0;
-          routeRows.forEach(function (row) {
-            var match = category === 'all' || row.getAttribute('data-category') === category;
-            row.hidden = !match;
-            if (match) shown += 1;
-          });
-          filterBtns.forEach(function (b) {
-            var active = b === btn;
-            b.classList.toggle('is-active', active);
-            b.setAttribute('aria-selected', active ? 'true' : 'false');
-          });
-          if (routeCountEl) routeCountEl.textContent = '当前显示 ' + shown + ' / ' + routeRows.length + ' 种常见情况';
+      bindTablist(filterTablistEl, function (btn) {
+        var category = btn.getAttribute('data-filter');
+        var shown = 0;
+        routeRows.forEach(function (row) {
+          var match = category === 'all' || row.getAttribute('data-category') === category;
+          row.hidden = !match;
+          if (match) shown += 1;
         });
+        if (routeCountEl) routeCountEl.textContent = '当前显示 ' + shown + ' / ' + routeRows.length + ' 种常见情况';
       });
 
       var workflowSteps = [
@@ -8948,6 +9248,7 @@
         elRealSpec.textContent = '输出规格：' + item.spec;
         elRealImg.src = item.src;
         elRealImg.alt = item.title;
+        if (elRealFrame) elRealFrame.setAttribute('aria-label', '全屏查看当前实测图表：' + item.title);
         elRealCatTag.textContent = '实测图 ' + item.idx + ' · ' + item.catName;
         elRealTitle.textContent = item.title;
         elRealHow.innerHTML = item.howToRead;
@@ -8960,13 +9261,13 @@
           fb.classList.toggle('is-active', act);
           if (act) {
             var leftPos = fb.offsetLeft - Math.round(elFilmstrip.clientWidth / 2) + Math.round(fb.offsetWidth / 2);
-            elFilmstrip.scrollTo({ left: Math.max(0, leftPos), behavior: 'smooth' });
+            elFilmstrip.scrollTo({ left: Math.max(0, leftPos), behavior: getScrollBehavior() });
           }
         });
 
         if (scrollWorkbench) {
           var wb = document.getElementById('ptRealChartWorkbench');
-          if (wb) wb.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (wb) wb.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
         }
       }
 
@@ -9117,21 +9418,17 @@
         }
       }
 
-      document.querySelectorAll('[data-exp-mode]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          document.querySelectorAll('[data-exp-mode]').forEach(function (b) { b.classList.remove('is-active'); });
-          btn.classList.add('is-active');
-          expMode = btn.getAttribute('data-exp-mode') || 'tone';
-          var isTone = expMode === 'tone';
-          fieldToneMale.classList.toggle('is-hidden', !isTone);
-          fieldToneFemale.classList.toggle('is-hidden', !isTone);
-          fieldVowelMale.classList.toggle('is-hidden', isTone);
-          fieldVowelFemale.classList.toggle('is-hidden', isTone);
-          if (ddNormCtrl) {
-            ddNormCtrl.setOptions(isTone ? TONE_NORM_OPTS : VOWEL_NORM_OPTS, isTone ? 't_value' : 'lobanov');
-          }
-          updateMethodParagraph();
-        });
+      bindTablist(document.querySelector('.pt-mode-tabs'), function (btn) {
+        expMode = btn.getAttribute('data-exp-mode') || 'tone';
+        var isTone = expMode === 'tone';
+        fieldToneMale.classList.toggle('is-hidden', !isTone);
+        fieldToneFemale.classList.toggle('is-hidden', !isTone);
+        fieldVowelMale.classList.toggle('is-hidden', isTone);
+        fieldVowelFemale.classList.toggle('is-hidden', isTone);
+        if (ddNormCtrl) {
+          ddNormCtrl.setOptions(isTone ? TONE_NORM_OPTS : VOWEL_NORM_OPTS, isTone ? 't_value' : 'lobanov');
+        }
+        updateMethodParagraph();
       });
 
       var ddNormCtrl = bindDropdownElement(ddNormEl, function () { updateMethodParagraph(); });
@@ -9290,13 +9587,9 @@
 
       qaSearchInput.addEventListener('input', applyQaFilter);
       qaClearBtn.addEventListener('click', function () { qaSearchInput.value = ''; qaSearchInput.focus(); applyQaFilter(); });
-      qaCatBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          qaCatBtns.forEach(function (b) { b.classList.remove('is-active'); });
-          btn.classList.add('is-active');
-          currentQaCat = btn.getAttribute('data-qa-cat') || 'all';
-          applyQaFilter();
-        });
+      var qaCatTablist = bindTablist(document.getElementById('ptQaCatBar'), function (btn) {
+        currentQaCat = btn.getAttribute('data-qa-cat') || 'all';
+        applyQaFilter();
       });
       qaToggleAllBtn.addEventListener('click', function () {
         var visibleItems = qaItems.filter(function (it) { return !it.classList.contains('is-hidden'); });
@@ -9308,7 +9601,10 @@
       document.getElementById('ptQaResetEmptyBtn').addEventListener('click', function () {
         qaSearchInput.value = '';
         currentQaCat = 'all';
-        qaCatBtns.forEach(function (b) { b.classList.toggle('is-active', b.getAttribute('data-qa-cat') === 'all'); });
+        var allTab = document.querySelector('#ptQaCatBar [data-qa-cat="all"]');
+        if (qaCatTablist && allTab) {
+          qaCatTablist.setActive(allTab, false, false);
+        }
         qaItems.forEach(function (it, idx) { it.open = idx === 0; });
         applyQaFilter();
       });
@@ -9477,7 +9773,8 @@
             var normSrc = normalizeMdImgSrc(href);
             ctx.imageCount = (ctx.imageCount || 0) + 1;
             var altClean = escapeHtmlStr(labelText.replace(/\x00TOK_\d+\x00/g, ''));
-            var imgHtml = '<img class="pt-md-inline-img" src="' + escapeHtmlStr(normSrc) + '" alt="' + altClean + '" title="' + escapeHtmlStr(title || labelText) + '" data-md-zoom-src="' + escapeHtmlStr(normSrc) + '" data-md-zoom-title="' + altClean + '" loading="lazy" />';
+            var imgTitle = escapeHtmlStr(title || labelText || normalizeFileName(normSrc));
+            var imgHtml = '<button type="button" class="pt-md-inline-img-btn" data-md-zoom-src="' + escapeHtmlStr(normSrc) + '" data-md-zoom-title="' + (altClean || imgTitle) + '" title="' + imgTitle + '" aria-label="放大查看图片：' + (altClean || imgTitle) + '"><img class="pt-md-inline-img" src="' + escapeHtmlStr(normSrc) + '" alt="' + altClean + '" loading="lazy" /></button>';
             out += putToken(imgHtml);
           } else {
             var innerRendered = parseInlineMarkdown(labelText, ctx);
@@ -9874,9 +10171,9 @@
             var plainCap = soloImg.alt || normalizeFileName(soloImg.src);
             htmlOut.push(
               '<figure class="pt-md-figure">' +
-                '<div class="pt-md-img-box" data-md-zoom-src="' + escapeHtmlStr(soloImg.src) + '" data-md-zoom-title="' + escapeHtmlStr(plainCap) + '" title="点击打开全屏 1:1 看图窗">' +
+                '<button type="button" class="pt-md-img-box" data-md-zoom-src="' + escapeHtmlStr(soloImg.src) + '" data-md-zoom-title="' + escapeHtmlStr(plainCap) + '" title="点击打开全屏 1:1 看图窗" aria-label="放大查看图片：' + escapeHtmlStr(plainCap) + '">' +
                   '<img src="' + escapeHtmlStr(soloImg.src) + '" alt="' + escapeHtmlStr(plainCap) + '" loading="lazy" />' +
-                '</div>' +
+                '</button>' +
                 '<figcaption class="pt-md-figcaption">' +
                   '<span>' + (capInline || escapeHtmlStr(plainCap)) + '</span>' +
                   '<span class="pt-md-fig-hint">点击放大查看 1:1 原图</span>' +
@@ -10086,18 +10383,29 @@
         }
       }
 
-      function openManualMarkdown(docKey, targetHash) {
+      function openManualMarkdown(docKey, targetHash, opts) {
         var key = resolveDocFileName(docKey || '00_快速上手与实验全景导航.md') || docKey || '00_快速上手与实验全景导航.md';
+        var wasOpen = mdState.isOpen;
         mdState.isOpen = true;
         elMdModal.classList.add('is-open');
         document.body.style.overflow = 'hidden';
         loadMarkdownDocument(key, targetHash || '');
+        if (!wasOpen) {
+          pushOverlay('md-modal', elMdModal, {
+            triggerEl: opts && opts.triggerEl ? opts.triggerEl : undefined,
+            onClose: closeManualMarkdown,
+            initialFocus: '#btnMdClose'
+          });
+        }
       }
 
-      function closeManualMarkdown() {
+      function closeManualMarkdown(opts) {
+        if (!mdState.isOpen) return;
+        closeAllDropdowns();
         mdState.isOpen = false;
         elMdModal.classList.remove('is-open');
         if (!lbState.isOpen) document.body.style.overflow = '';
+        popOverlay('md-modal', opts);
       }
 
       window.openManualMarkdown = openManualMarkdown;
@@ -10117,7 +10425,7 @@
           Array.prototype.slice.call(elMdTocList.querySelectorAll('.pt-md-toc-link')).forEach(function (b) {
             b.classList.toggle('is-active', b === btn);
           });
-          hEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          hEl.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
         }
       });
 
@@ -10175,7 +10483,7 @@
             var hName = hashLink.getAttribute('data-md-hash') || '';
             try { hName = decodeURIComponent(hName); } catch (err) { /* ignore */ }
             var dest = document.getElementById(hName) || document.getElementById('md-h-' + hName);
-            if (dest) dest.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            if (dest) dest.scrollIntoView({ behavior: getScrollBehavior(), block: 'start' });
           }
         });
       }
@@ -10217,7 +10525,7 @@
         });
         elMdSearchCount.textContent = hitTotal + ' 处';
         var firstHit = elMdArticle.querySelector('.pt-md-hit');
-        if (firstHit) firstHit.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (firstHit) firstHit.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
       });
 
       /* 拦截全页面所有指向同目录 .md 分册的 <a> 链接，直接用内置阅读器打开！ */
@@ -10233,13 +10541,7 @@
         }
       });
 
-      /* 按层级处理 Escape：下拉选单 -> 全屏看图窗 -> 内置 MD 阅读器 */
-      window.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && mdState.isOpen && !lbState.isOpen && !openDropdownEl) {
-          e.preventDefault();
-          closeManualMarkdown();
-        }
-      });
+      /* Escape 按层级由共享焦点栈控制器统一处理：下拉选单 -> 全屏看图窗 -> 内置 MD 阅读器 -> 移动端抽屉 */
 
     })();
   </script>
