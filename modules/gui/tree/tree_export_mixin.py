@@ -67,6 +67,8 @@ from modules.ui_widgets import (
     CTkReleaseButton,
     AutoScrollbar,
     configure_accessible_dialog,
+    configure_dialog_shell,
+    fit_and_center_dialog,
     make_context_menu,
     post_context_menu,
 )
@@ -476,11 +478,14 @@ class TreeExportMixin:
 
     def _show_multi_speaker_export_dialog(self, sm):
         dlg = ctk.CTkToplevel(self.parent)
-        dlg.title("PhonTracer语音学标注与声学分析系统 V1.0 - 导出范围选择")
-        dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        configure_accessible_dialog(dlg, 420, 430, center_on=self.parent)
-        dlg.transient(self.parent)
-        dlg.grab_set()
+        configure_dialog_shell(
+            dlg,
+            self.parent,
+            subtitle="导出范围选择",
+            resizable=(True, True),
+            fg_color=PHONTRACER_THEME["surface_card"],
+            accent_color=PHONTRACER_THEME["primary"],
+        )
 
         font_small = ctk.CTkFont(family="Microsoft YaHei", size=11)
 
@@ -562,6 +567,16 @@ class TreeExportMixin:
         ctk.CTkButton(btn_frame, text="下一步 ➔", width=95, height=36, corner_radius=18,
                       fg_color=PHONTRACER_THEME["primary"], text_color=PHONTRACER_THEME["text_on_accent"][0], hover_color=PHONTRACER_THEME["primary_hover"], font=self.font_main, command=on_confirm).pack(side=tk.RIGHT)
 
+        fit_and_center_dialog(
+            dlg,
+            self.parent,
+            preferred_width=420,
+            preferred_height=430,
+            min_width=380,
+            min_height=360,
+            pad_y=12,
+        )
+
     def _do_custom_export_preparation(self, selected_speakers, do_integrate):
         anomalous_labels = []
         for s in selected_speakers:
@@ -626,17 +641,84 @@ class TreeExportMixin:
                 return
         self._show_export_menu(tree_structure=tree_structure, mode=mode, all_speakers=all_speakers)
 
-    def _show_export_menu(self, tree_structure=None, mode='single', all_speakers=None):
+    def _build_export_choice_dialog(self, *, subtitle, heading, options, preferred_width=360):
+        """Shared builder for F0 and Formant export menus with unified dual-mode styling."""
         dlg = ctk.CTkToplevel(self.parent)
-        dlg.title("PhonTracer语音学标注与声学分析系统 V1.0 - 选择导出格式")
-        dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        configure_accessible_dialog(dlg, 340, 438, center_on=self.parent)
-        dlg.transient(self.parent)
-        dlg.grab_set()
-        ctk.CTkLabel(dlg, text="请选择导出格式", font=self.font_title, text_color=("#111827", "#F9FAFB")).pack(pady=(20, 15))
-        btn_kwargs = {"corner_radius": 8, "height": 44, "font": self.font_main, "anchor": "w", "compound": "left", "border_width": 1.5}
+        configure_dialog_shell(
+            dlg,
+            self.parent,
+            subtitle=subtitle,
+            resizable=(True, True),
+            fg_color=PHONTRACER_THEME["surface_card"],
+            accent_color=PHONTRACER_THEME["primary"],
+        )
 
-        def do_export(format_mode):
+        # Anchor cancel button at bottom first so it never clips under high DPI
+        footer_frame = ctk.CTkFrame(dlg, fg_color="transparent")
+        footer_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=25, pady=(10, 18))
+        btn_cancel = ctk.CTkButton(
+            footer_frame,
+            text="取消",
+            height=36,
+            corner_radius=18,
+            fg_color=("#F3F4F6", "#374151"),
+            text_color=("#4B5563", "#D1D5DB"),
+            hover_color=("#E5E7EB", "#4B5563"),
+            border_width=1,
+            border_color=("#D1D5DB", "#475569"),
+            font=self.font_main,
+            command=dlg.destroy,
+        )
+        btn_cancel.pack(fill=tk.X)
+
+        content_frame = ctk.CTkFrame(dlg, fg_color="transparent")
+        content_frame.pack(fill=tk.BOTH, expand=True, padx=25, pady=(14, 4))
+
+        ctk.CTkLabel(
+            content_frame,
+            text=heading,
+            font=self.font_title,
+            text_color=("#111827", "#F9FAFB"),
+        ).pack(pady=(4, 14))
+
+        btn_kwargs = {
+            "corner_radius": 8,
+            "height": 44,
+            "font": self.font_main,
+            "anchor": "w",
+            "compound": "left",
+            "border_width": 1.5,
+        }
+
+        created_buttons = []
+        for opt in options:
+            btn = CTkReleaseButton(
+                content_frame,
+                text=opt["text"],
+                command=lambda cb=opt["command"]: cb(dlg),
+                fg_color=opt["fg_color"],
+                text_color=opt["text_color"],
+                hover_color=opt["hover_color"],
+                border_color=opt["border_color"],
+                **btn_kwargs,
+            )
+            btn.pack(fill=tk.X, pady=4)
+            created_buttons.append(btn)
+
+        dlg._menu_buttons = created_buttons
+        dlg._btn_cancel = btn_cancel
+
+        fit_and_center_dialog(
+            dlg,
+            self.parent,
+            preferred_width=preferred_width,
+            min_width=min(preferred_width, 320),
+            pad_y=12,
+        )
+        return dlg
+
+    def _show_export_menu(self, tree_structure=None, mode='single', all_speakers=None):
+        def do_export(dlg, format_mode):
             if format_mode == 'line_chart':
                 existing_dialog = getattr(self.app, 'active_chart_dialog', None)
                 if existing_dialog is not None:
@@ -719,31 +801,54 @@ class TreeExportMixin:
                 if out:
                     start_export(out, success_msg=f"热力图已导出至：\n{out}")
 
-        ctk.CTkButton(dlg, text="  📄  文本文件 (.txt)", command=lambda: do_export('txt'),
-                      fg_color=("#F3F4F6", "#374151"), text_color=("#374151", "#E5E7EB"), hover_color=("#E5E7EB", "#4B5563"), border_color=("#D1D5DB", "#475569"), **btn_kwargs).pack(fill=tk.X, padx=25, pady=4)
-        ctk.CTkButton(dlg, text="  🏷  TextGrid 标注文件 (.TextGrid)", command=lambda: do_export('textgrid'),
-                      fg_color=("#F3E8FF", "#3B0764"), text_color=("#6B21A8", "#E9D5FF"), hover_color=("#E9D5FF", "#5B21B6"), border_color=("#C084FC", "#A855F7"), **btn_kwargs).pack(fill=tk.X, padx=25, pady=4)
-        ctk.CTkButton(dlg, text="  📦  Praat 工程集合 (.Collection)", command=lambda: do_export('collection'),
-                      fg_color=("#FFF7ED", "#431407"), text_color=("#C2410C", "#FFEDD5"), hover_color=("#FFEDD5", "#7C2D12"), border_color=("#FB923C", "#F97316"), **btn_kwargs).pack(fill=tk.X, padx=25, pady=4)
-        ctk.CTkButton(dlg, text="  📊  Excel 表格 (.xlsx)", command=lambda: do_export('xlsx'),
-                      fg_color=("#ECFDF5", "#022C22"), text_color=("#047857", "#D1FAE5"), hover_color=("#D1FAE5", "#065F46"), border_color=("#34D399", "#10B981"), **btn_kwargs).pack(fill=tk.X, padx=25, pady=4)
-        ctk.CTkButton(dlg, text="  📈  声学图表可视化导出", command=lambda: do_export('line_chart'),
-                      fg_color=("#EFF6FF", "#172554"), text_color=("#1E40AF", "#DBEAFE"), hover_color=("#DBEAFE", "#1E40AF"), border_color=("#60A5FA", "#3B82F6"), **btn_kwargs).pack(fill=tk.X, padx=25, pady=4)
-
-        btn_cancel = ctk.CTkButton(
-            dlg,
-            text="取消",
-            height=36,
-            corner_radius=18,
-            fg_color=("#F3F4F6", "#374151"),
-            text_color=("#4B5563", "#D1D5DB"),
-            hover_color=("#E5E7EB", "#4B5563"),
-            border_width=1,
-            border_color=("#D1D5DB", "#475569"),
-            font=self.font_main,
-            command=dlg.destroy
+        options = [
+            {
+                "text": "  📄  文本文件 (.txt)",
+                "command": lambda d: do_export(d, "txt"),
+                "fg_color": ("#F3F4F6", "#374151"),
+                "text_color": ("#374151", "#E5E7EB"),
+                "hover_color": ("#E5E7EB", "#4B5563"),
+                "border_color": ("#D1D5DB", "#475569"),
+            },
+            {
+                "text": "  🏷  TextGrid 标注文件 (.TextGrid)",
+                "command": lambda d: do_export(d, "textgrid"),
+                "fg_color": ("#F3E8FF", "#3B0764"),
+                "text_color": ("#6B21A8", "#E9D5FF"),
+                "hover_color": ("#E9D5FF", "#5B21B6"),
+                "border_color": ("#C084FC", "#A855F7"),
+            },
+            {
+                "text": "  📦  Praat 工程集合 (.Collection)",
+                "command": lambda d: do_export(d, "collection"),
+                "fg_color": ("#FFF7ED", "#431407"),
+                "text_color": ("#C2410C", "#FFEDD5"),
+                "hover_color": ("#FFEDD5", "#7C2D12"),
+                "border_color": ("#FB923C", "#F97316"),
+            },
+            {
+                "text": "  📊  Excel 表格 (.xlsx)",
+                "command": lambda d: do_export(d, "xlsx"),
+                "fg_color": ("#ECFDF5", "#022C22"),
+                "text_color": ("#047857", "#D1FAE5"),
+                "hover_color": ("#D1FAE5", "#065F46"),
+                "border_color": ("#34D399", "#10B981"),
+            },
+            {
+                "text": "  📈  声学图表可视化导出",
+                "command": lambda d: do_export(d, "line_chart"),
+                "fg_color": ("#EFF6FF", "#172554"),
+                "text_color": ("#1E40AF", "#DBEAFE"),
+                "hover_color": ("#DBEAFE", "#1E40AF"),
+                "border_color": ("#60A5FA", "#3B82F6"),
+            },
+        ]
+        return self._build_export_choice_dialog(
+            subtitle="选择导出格式",
+            heading="请选择导出格式",
+            options=options,
+            preferred_width=360,
         )
-        btn_cancel.pack(fill=tk.X, padx=25, pady=(10, 20))
         # 时序密度热力图已整合至声学图表导出中
 
     def _run_project_export_job(
@@ -2003,11 +2108,14 @@ class TreeExportMixin:
 
     def _show_kde_params_dialog(self, mode='single', tree_structure=None, all_speakers=None):
         param_dlg = ctk.CTkToplevel(self.parent)
-        param_dlg.title("PhonTracer语音学标注与声学分析系统 V1.0 - 时序密度图参数设置")
-        param_dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        configure_accessible_dialog(param_dlg, 450, 380, center_on=self.parent)
-        param_dlg.transient(self.parent)
-        param_dlg.grab_set()
+        configure_dialog_shell(
+            param_dlg,
+            self.parent,
+            subtitle="时序密度图参数设置",
+            resizable=(True, True),
+            fg_color=PHONTRACER_THEME["surface_card"],
+            accent_color=PHONTRACER_THEME["primary"],
+        )
 
         ctk.CTkLabel(param_dlg, text="词语时序密度热力图参数设置", font=self.font_title, text_color=("#111827", "#F9FAFB")).pack(pady=(15, 10))
 
@@ -2146,6 +2254,16 @@ class TreeExportMixin:
 
         ctk.CTkButton(btn_frame, text="取消", width=90, corner_radius=14, fg_color=("#E5E7EB", "#374151"), text_color=("#374151", "#D1D5DB"), hover_color=("#D1D5DB", "#4B5563"), command=param_dlg.destroy).pack(side=tk.LEFT, padx=10)
         ctk.CTkButton(btn_frame, text="确定并选择路径", width=120, corner_radius=14, command=on_confirm).pack(side=tk.LEFT, padx=10)
+
+        fit_and_center_dialog(
+            param_dlg,
+            self.parent,
+            preferred_width=450,
+            preferred_height=390,
+            min_width=400,
+            min_height=340,
+            pad_y=12,
+        )
 
     def _draw_kde_heatmap(self, group_norm_points, max_syls, out_file, prog_dlg=None, pbar=None, lbl_status=None, bw_method=0.15, cancel_event=None, progress_callback=None):
         import math
@@ -2936,56 +3054,30 @@ class TreeExportMixin:
         )
 
     def _show_formant_export_menu(self, mode='single', all_speakers=None):
-        dlg = ctk.CTkToplevel(self.parent)
-        dlg.title("PhonTracer语音学标注与声学分析系统 V1.0 - 选择共振峰导出内容")
-        dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        configure_accessible_dialog(dlg, 320, 300, center_on=self.parent)
-        dlg.transient(self.parent)
-        dlg.grab_set()
-
-        ctk.CTkLabel(dlg, text="请选择共振峰导出内容", font=self.font_title, text_color=("#111827", "#F9FAFB")).pack(pady=(20, 15))
-        btn_kwargs = {"corner_radius": 8, "height": 44, "font": self.font_main, "anchor": "w", "compound": "left", "border_width": 1.5}
-
-        btn_table = CTkReleaseButton(
-            dlg,
-            text=" 导出共振峰数据表 (.xlsx)",
-            image=self.icons.get("excel"),
-            command=lambda: [dlg.destroy(), self._export_formant_table_dialog(all_speakers)],
-            fg_color=PHONTRACER_THEME["surface_card"][0],
-            text_color=PHONTRACER_THEME["success_text"][0],
-            hover_color="#F0FDF4",
-            border_color=PHONTRACER_THEME["success_text"][0],
-            **btn_kwargs
+        options = [
+            {
+                "text": "  📊  导出共振峰数据表 (.xlsx)",
+                "command": lambda d: [d.destroy(), self._export_formant_table_dialog(all_speakers)],
+                "fg_color": PHONTRACER_THEME["success_soft"],
+                "text_color": PHONTRACER_THEME["success_text"],
+                "hover_color": PHONTRACER_THEME["success_soft"],
+                "border_color": PHONTRACER_THEME["success"],
+            },
+            {
+                "text": "  📈  共振峰可视化工具箱...",
+                "command": lambda d: [d.destroy(), self._open_formant_visualization_dialog(mode, all_speakers)],
+                "fg_color": PHONTRACER_THEME["primary_soft"],
+                "text_color": PHONTRACER_THEME["primary_text"],
+                "hover_color": PHONTRACER_THEME["primary_soft"],
+                "border_color": PHONTRACER_THEME["primary"],
+            },
+        ]
+        return self._build_export_choice_dialog(
+            subtitle="选择共振峰导出内容",
+            heading="请选择共振峰导出内容",
+            options=options,
+            preferred_width=360,
         )
-        btn_table.pack(fill=tk.X, padx=30, pady=8)
-
-        btn_space = CTkReleaseButton(
-            dlg,
-            text=" 共振峰可视化工具箱...",
-            image=self.icons.get("chart"),
-            command=lambda: [dlg.destroy(), self._open_formant_visualization_dialog(mode, all_speakers)],
-            fg_color=PHONTRACER_THEME["surface_card"][0],
-            text_color=PHONTRACER_THEME["primary"][0],
-            hover_color="#EFF6FF",
-            border_color=PHONTRACER_THEME["primary"][0],
-            **btn_kwargs
-        )
-        btn_space.pack(fill=tk.X, padx=30, pady=8)
-
-        btn_cancel = ctk.CTkButton(
-            dlg,
-            text="取消",
-            height=36,
-            corner_radius=18,
-            fg_color=("#F3F4F6", "#374151"),
-            text_color=("#4B5563", "#D1D5DB"),
-            hover_color=("#E5E7EB", "#4B5563"),
-            border_width=1,
-            border_color=("#D1D5DB", "#475569"),
-            font=self.font_main,
-            command=dlg.destroy
-        )
-        btn_cancel.pack(fill=tk.X, padx=30, pady=(15, 30))
 
     def _export_formant_table_dialog(self, all_speakers):
         if self._is_project_export_running():

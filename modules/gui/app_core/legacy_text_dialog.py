@@ -11,7 +11,9 @@ from modules.ui_widgets import (
     ToolTip,
     bind_text_context_menu,
     configure_accessible_dialog,
+    configure_dialog_shell,
     create_icon_button,
+    fit_and_center_dialog,
     show_error_dialog,
 )
 from modules.version import APP_NAME, __version__
@@ -448,16 +450,14 @@ class RenameSpeakerDialog(ctk.CTkToplevel):
         self.result = None
         self.current_name = current_name or ""
 
-        self.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__} - 重命名发音人")
-        self.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        configure_accessible_dialog(self, 360, 120, center_on=parent)
-
-        self.transient(parent)
-        self.grab_set()
-
-        # Top stripe
-        accent_strip = ctk.CTkFrame(self, height=4, fg_color="#2563EB", corner_radius=0)
-        accent_strip.pack(fill="x", side="top")
+        configure_dialog_shell(
+            self,
+            parent,
+            subtitle="重命名发音人",
+            resizable=(True, True),
+            fg_color=PHONTRACER_THEME["surface_card"],
+            accent_color=PHONTRACER_THEME["primary"],
+        )
 
         # Content frame
         content_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -545,6 +545,16 @@ class RenameSpeakerDialog(ctk.CTkToplevel):
         # Bind Enter and Escape
         self.bind("<Return>", lambda e: self.on_ok())
         self.bind("<Escape>", lambda e: self.on_cancel())
+
+        fit_and_center_dialog(
+            self,
+            parent,
+            preferred_width=380,
+            preferred_height=130,
+            min_width=340,
+            min_height=115,
+            pad_y=12,
+        )
 
         self.parent.wait_window(self)
 

@@ -20,6 +20,7 @@ from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.ui_widgets import (
     CTkReleaseButton,
     ask_yes_no_dialog,
+    format_window_title,
     make_context_menu,
     post_context_menu,
     show_error_dialog,
@@ -49,10 +50,10 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         super().__init__(master)
         is_tg_import = (mode == 'textgrid_import') or (textgrid_doc is not None)
         if is_tg_import:
-            self.title("PhonTracer - 导入标注预览（段落编辑器）")
+            self.title(format_window_title("导入标注预览（段落编辑器）"))
             w, h = 1020, 620
         else:
-            self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 段落编辑器")
+            self.title(format_window_title("段落编辑器"))
             w, h = 950, 550
 
         sw = self.winfo_screenwidth()

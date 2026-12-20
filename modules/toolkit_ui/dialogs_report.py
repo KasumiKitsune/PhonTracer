@@ -4,9 +4,13 @@ modules.toolkit_ui.dialogs_report: 导出研究方法报告与数据档案配置
 import tkinter as tk
 from tkinter import ttk
 import customtkinter as ctk
-from modules.ui_widgets import configure_accessible_dialog
-
 from modules.gui.theme_tokens import PHONTRACER_THEME
+from modules.ui_widgets import (
+    configure_accessible_dialog,
+    configure_dialog_shell,
+    build_dialog_footer,
+    fit_and_center_dialog,
+)
 
 class ExportReportDialog(ctk.CTkToplevel):
     def __init__(self, parent, callback):
@@ -14,17 +18,15 @@ class ExportReportDialog(ctk.CTkToplevel):
         self.parent = parent
         self.callback = callback
 
-        self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 导出研究方法报告与数据档案")
-        self.configure(fg_color=("#FFFFFF", "#1A1D24"))
-
-        # Modal configuration
-        self.transient(parent)
-        self.grab_set()
-        self.focus_set()
-
-        # Accent strip
-        accent_strip = ctk.CTkFrame(self, height=4, fg_color="#10B981", corner_radius=0)
-        accent_strip.pack(fill="x", side="top")
+        configure_dialog_shell(
+            self,
+            parent,
+            subtitle="导出研究方法报告与数据档案",
+            app_role="toolkit",
+            resizable=(True, True),
+            fg_color=PHONTRACER_THEME["surface_card"],
+            accent_color=PHONTRACER_THEME["success"],
+        )
 
         self._scroll_container = configure_accessible_dialog(self, 450, 340, scrollable=True, center_on=parent)
 
@@ -112,37 +114,37 @@ class ExportReportDialog(ctk.CTkToplevel):
 
         self.export_format_var.trace_add("write", on_format_change)
 
-        # Buttons frame
-        buttons_frame = ctk.CTkFrame(card, fg_color="transparent")
-        buttons_frame.pack(fill="x", side="bottom", padx=20, pady=15)
-
-        btn_cancel = ctk.CTkButton(
-            buttons_frame,
-            text="取消",
-            width=100,
-            height=32,
-            corner_radius=16,
-            fg_color=("#F3F4F6", "#374151"),
-            text_color=("#1F2937", "#E5E7EB"),
-            hover_color=("#E5E7EB", "#4B5563"),
+        # Buttons frame (bottom-anchored, left cancel, right confirm)
+        footer = build_dialog_footer(
+            card,
+            secondary_text="取消",
+            secondary_command=self.destroy,
+            primary_text="确定",
+            primary_command=self.on_confirm,
+            secondary_width=100,
+            primary_width=100,
+            height=34,
+            corner_radius=17,
             font=ctk.CTkFont(family="Microsoft YaHei", size=12),
-            command=self.destroy
+            primary_font=ctk.CTkFont(family="Microsoft YaHei", size=12, weight="bold"),
+            padx=20,
+            pady=(10, 14),
+            show_divider=True,
+            primary_fg_color=("#10B981", "#059669"),
+            primary_hover_color=("#059669", "#047857"),
         )
-        btn_cancel.pack(side="left")
+        self.btn_cancel = footer["secondary_button"]
+        self.btn_ok = footer["primary_button"]
 
-        btn_ok = ctk.CTkButton(
-            buttons_frame,
-            text="确定",
-            width=100,
-            height=32,
-            corner_radius=16,
-            fg_color=PHONTRACER_THEME["success"],
-            hover_color=PHONTRACER_THEME["success_hover"],
-            text_color=PHONTRACER_THEME["text_on_accent"][0],
-            font=ctk.CTkFont(family="Microsoft YaHei", size=12, weight="bold"),
-            command=self.on_confirm
+        fit_and_center_dialog(
+            self,
+            self.parent,
+            preferred_width=460,
+            preferred_height=340,
+            min_width=400,
+            min_height=300,
+            pad_y=12,
         )
-        btn_ok.pack(side="right")
 
     def on_confirm(self):
         fmt = self.export_format_var.get()

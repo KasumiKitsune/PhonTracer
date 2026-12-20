@@ -25,6 +25,7 @@ from modules.ui_widgets import (
     CTkReleaseButton,
     _apply_custom_arrow,
     install_dynamic_checkbox_patch,
+    format_window_title,
     show_error_dialog,
 )
 from modules.wordlist_v2 import load_wordlist_document
@@ -51,7 +52,7 @@ class ToolkitShellMixin:
         except Exception:
             pass
 
-        self.title("PhonTracer语音学标注与声学分析系统 V1.0")
+        self.title(format_window_title(app_role="toolkit"))
         self.geometry("1180x780")
         self.minsize(1080, 720)
 
