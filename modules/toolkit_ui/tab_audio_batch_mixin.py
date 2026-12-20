@@ -28,6 +28,7 @@ from modules.core.ui_copy import (
     FILETYPES_WORDLIST_IMPORT,
     TERM_ITEM,
 )
+from modules.gui.widgets import show_error_dialog, ask_yes_no_dialog
 from modules.wordlist_v2 import (
     build_document_from_csv_text,
     build_document_from_messy_text,
@@ -301,9 +302,21 @@ class AudioBatchTabMixin:
 
 
     def clear_merge_list(self):
+        tree_items = self.tree_merge.get_children() if hasattr(self, "tree_merge") and self.tree_merge else ()
+        if not self.merge_files and not tree_items:
+            return False
+        count = len(self.merge_files) or len(tree_items)
+        if not ask_yes_no_dialog(
+            "确认清空合并列表",
+            f"当前合并列表中共有 {count} 个音频文件，清空后需要重新添加。\n\n确定要清空吗？",
+            parent=self,
+        ):
+            return False
         self.merge_files.clear()
-        self.tree_merge.delete(*self.tree_merge.get_children())
+        if tree_items:
+            self.tree_merge.delete(*tree_items)
         self._refresh_merge_ui()
+        return True
 
 
     def on_tree_drag_start(self, event):
@@ -404,7 +417,7 @@ class AudioBatchTabMixin:
             loaded = self._load_wordlist_source(path)
             flat_words = loaded["flat_words"]
         except Exception as e:
-            return messagebox.showerror("错误", f"读取字表失败：{e}")
+            return show_error_dialog("读取字表", e, parent=self, logger_name=__name__)
 
         if not flat_words:
             return messagebox.showwarning("提示", "字表解析结果为空")
@@ -450,7 +463,7 @@ class AudioBatchTabMixin:
                 self.wordlist_editor.set_document(doc, path=path if path.lower().endswith(".ptwl") else None)
             self._set_split_wordlist_document(doc, text)
         except Exception as e:
-            return messagebox.showerror("错误", f"读取字表失败：{e}")
+            return show_error_dialog("读取字表", e, parent=self, logger_name=__name__)
         self.txt_wordlist.delete("1.0", tk.END)
         self.txt_wordlist.insert("1.0", text)
         self.validate_wordlist()

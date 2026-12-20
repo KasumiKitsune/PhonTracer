@@ -6,6 +6,7 @@ import customtkinter as ctk
 from modules.version import APP_NAME, __version__
 from modules.project_manager import read_project_metadata_from_archive
 from modules.core.ui_copy import TERM_ITEM
+from modules.gui.widgets import show_error_dialog
 
 class ProjectImportPreviewDialog(ctk.CTkToplevel):
     def __init__(self, parent, app, zip_path):
@@ -65,7 +66,7 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
             metadata = self.read_metadata(self.zip_path)
             self._metadata_queue.put(("ok", metadata))
         except Exception as e:
-            self._metadata_queue.put(("error", str(e)))
+            self._metadata_queue.put(("error", e))
 
     def _poll_metadata_result(self):
         if not self.winfo_exists():
@@ -77,8 +78,13 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
             return
 
         if status == "error":
-            from tkinter import messagebox
-            messagebox.showerror("解析工程失败", f"解析工程文件失败:\n{payload}", parent=self.parent)
+            show_error_dialog(
+                "解析工程文件",
+                payload if isinstance(payload, BaseException) else None,
+                title="解析工程失败",
+                parent=self.parent,
+                logger_name=__name__,
+            )
             self.destroy()
             return
 

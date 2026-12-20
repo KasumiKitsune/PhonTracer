@@ -18,6 +18,12 @@ from modules.core.ui_copy import (
     TERM_ITEM,
     TERM_ITEM_TAG,
 )
+from modules.gui.widgets import (
+    ask_yes_no_dialog,
+    format_user_error_summary,
+    show_error_dialog,
+    show_warning_dialog,
+)
 
 for _t_name in ("Optional", "Dict", "List", "Any", "Union", "Tuple", "Callable"):
     if not hasattr(builtins, _t_name):
@@ -523,7 +529,7 @@ class TextGridWordlistTabMixin:
         try:
             summary = inspect_textgrid(path)
         except Exception as e:
-            messagebox.showerror("读取失败", f"无法读取 TextGrid：\n{e}")
+            show_error_dialog("读取 TextGrid", e, title="读取失败", parent=self, logger_name=__name__)
             return
 
         if update_sources:
@@ -604,7 +610,7 @@ class TextGridWordlistTabMixin:
         try:
             records, groups_count = self._load_textgrid_aux_wordlist_records(path)
         except Exception as e:
-            messagebox.showerror("读取失败", f"无法读取辅助字表：\n{e}")
+            show_error_dialog("读取辅助字表", e, title="读取失败", parent=self, logger_name=__name__)
             return
         if not records:
             messagebox.showwarning("提示", f"辅助字表中没有可用{TERM_ITEM}。")
@@ -621,6 +627,15 @@ class TextGridWordlistTabMixin:
 
 
     def clear_textgrid_aux_wordlist(self):
+        records = getattr(self, "textgrid_wordlist_records", None) or []
+        path = getattr(self, "textgrid_wordlist_path", None)
+        if records or path:
+            if not ask_yes_no_dialog(
+                "确认清空辅助字表",
+                f"当前已导入 {len(records)} 条辅助字表记录，清空后二字组将恢复按时间顺序判断。\n\n确定要清空吗？",
+                parent=self,
+            ):
+                return False
         self.textgrid_wordlist_records = []
         self.textgrid_wordlist_path = None
         if hasattr(self, "lbl_textgrid_wordlist"):
@@ -629,6 +644,7 @@ class TextGridWordlistTabMixin:
                 text_color=self.colors["muted"],
             )
         self.refresh_textgrid_preview()
+        return True
 
 
     def _load_textgrid_aux_wordlist_records(self, path):
@@ -814,8 +830,8 @@ class TextGridWordlistTabMixin:
             return
         try:
             mapping = self._selected_textgrid_mapping()
-        except ValueError as e:
-            messagebox.showwarning("提示", str(e))
+        except ValueError:
+            show_warning_dialog("请先选择有效的条目层和核心层。", parent=self)
             return
 
         source_dir = os.path.dirname(self.textgrid_source_path)
@@ -842,8 +858,8 @@ class TextGridWordlistTabMixin:
             self._textgrid_status(f"已导出：{self._short_path(out_path, max_parts=3)}", "success")
             messagebox.showinfo("导出完成", f"已导出标准 TextGrid：\n{out_path}")
         except Exception as e:
-            self._textgrid_status(f"导出失败：{e}", "danger")
-            messagebox.showerror("导出失败", f"无法导出 TextGrid：\n{e}")
+            self._textgrid_status(format_user_error_summary("导出 TextGrid", e), "danger")
+            show_error_dialog("导出 TextGrid", e, title="导出失败", parent=self, logger_name=__name__)
 
 
     def export_converted_textgrids_batch(self):
@@ -855,8 +871,8 @@ class TextGridWordlistTabMixin:
             return
         try:
             mapping = self._selected_textgrid_mapping()
-        except ValueError as e:
-            messagebox.showwarning("提示", str(e))
+        except ValueError:
+            show_warning_dialog("请先选择有效的条目层和核心层。", parent=self)
             return
 
         initialdir = os.path.dirname(paths[0]) if paths else os.getcwd()
@@ -1009,7 +1025,7 @@ class TextGridWordlistTabMixin:
             self.clipboard_append(prompt)
             messagebox.showinfo("成功", f"高级字表 {TERM_AI_PROMPT}已复制。")
         except Exception as e:
-            messagebox.showerror("错误", f"复制失败：{e}")
+            show_error_dialog("复制高级字表提示词", e, parent=self, logger_name=__name__)
 
 
     def open_wordlist_editor_ptwl(self):
@@ -1032,7 +1048,7 @@ class TextGridWordlistTabMixin:
             self.wordlist_editor.import_v1_text(text)
             self.tabview.set(self.tab_wordlist_name)
         except Exception as e:
-            messagebox.showerror("错误", f"导入普通字表失败：{e}")
+            show_error_dialog("导入普通字表", e, parent=self, logger_name=__name__)
 
 
     def import_csv_into_wordlist_editor(self):
@@ -1040,7 +1056,7 @@ class TextGridWordlistTabMixin:
             self.wordlist_editor.import_csv_dialog()
             self.tabview.set(self.tab_wordlist_name)
         except Exception as e:
-            messagebox.showerror("错误", f"导入文本失败：{e}")
+            show_error_dialog("导入字表文本", e, parent=self, logger_name=__name__)
 
 
     def export_wordlist_editor_v1(self):

@@ -20,6 +20,7 @@ from modules.report_generator import get_pitch_floor, get_pitch_ceiling
 from modules.toolkit_ui.dialogs_report import ExportReportDialog
 from modules.toolkit_ui.tk_utils import start_safe_thread
 from modules.core.ui_copy import TERM_ITEM
+from modules.gui.widgets import show_error_dialog
 
 
 class ProjectToolsTabMixin:
@@ -739,7 +740,7 @@ class ProjectToolsTabMixin:
                     shutil.rmtree(target_dir, ignore_errors=True)
                 except Exception:
                     pass
-                self.after(0, lambda err=str(e): messagebox.showerror("错误", f"提取工程文件失败：\n{err}"))
+                self.after(0, lambda exc=e: show_error_dialog("提取工程文件", exc, parent=self, logger_name=__name__))
             finally:
                 self.after(0, lambda: self.set_loading(False))
 

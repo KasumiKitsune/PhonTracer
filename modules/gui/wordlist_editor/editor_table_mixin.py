@@ -27,7 +27,7 @@ from modules.wordlist_v2 import (
     looks_like_csv_wordlist_text,
     looks_like_structured_wordlist_text,
 )
-from modules.ui_widgets import EmptyStateOverlay, make_context_menu, post_context_menu
+from modules.ui_widgets import EmptyStateOverlay, ask_yes_no_dialog, make_context_menu, post_context_menu
 from modules.core.ui_copy import (
     TERM_COPY_AI_PROMPT,
     TERM_GROUP_TAG,
@@ -231,7 +231,7 @@ class EditorTableMixin:
         grid.grid_columnconfigure((0, 1), weight=1)
 
         actions = [
-            ("新建字表", lambda: self.set_document({}), "secondary"),
+            ("新建字表", self.new_document_with_confirm, "secondary"),
             ("另存为", lambda: self.save_ptwl_dialog(save_as=True), "success"),
             ("检查字表", self.check_document, "warning"),
             ("导出为普通字表", self.export_v1_dialog, "secondary"),
@@ -531,6 +531,32 @@ class EditorTableMixin:
         if self.current_item_index is None or self.current_item_index < 0 or self.current_item_index >= len(items):
             return None
         return items[self.current_item_index]
+
+    def _has_nonempty_document(self) -> bool:
+        try:
+            doc = self.get_document()
+        except Exception:
+            doc = getattr(self, "document", None) or {}
+        groups = doc.get("groups", []) if isinstance(doc, dict) else []
+        if any(bool(g.get("items")) for g in groups if isinstance(g, dict)):
+            return True
+        if len(groups) > 1:
+            return True
+        title = str(doc.get("title", "") or "").strip() if isinstance(doc, dict) else ""
+        if title and title != "未命名字表":
+            return True
+        return False
+
+    def new_document_with_confirm(self):
+        if self._has_nonempty_document():
+            if not ask_yes_no_dialog(
+                "确认新建字表",
+                "当前字表包含未清空的编辑内容，新建字表将覆盖并清空当前内容。\n\n确定要继续新建吗？",
+                parent=self,
+            ):
+                return False
+        self.set_document({})
+        return True
 
     def set_document(self, doc: Dict[str, Any], path: Optional[str] = None):
         self._refreshing = True

@@ -14,6 +14,7 @@ except ImportError:
 import numpy as np
 
 from modules.audio_core import load_compatible_sound
+from modules.gui.widgets import show_error_dialog
 
 
 class AppAcousticProbeMixin:
@@ -39,7 +40,7 @@ class AppAcousticProbeMixin:
                     import parselmouth
                     snd = load_compatible_sound(curr_item['path'])
                 except Exception as e:
-                    messagebox.showerror("错误", f"加载当前项音频失败: {e}")
+                    show_error_dialog("加载当前项音频", e, parent=getattr(self, "root", None), logger_name=__name__)
                     return
             if snd is None:
                 messagebox.showwarning("提示", "未找到已加载的音频。")
@@ -714,7 +715,7 @@ class AppAcousticProbeMixin:
                     import parselmouth
                     snd = load_compatible_sound(curr_item['path'])
                 except Exception as e:
-                    messagebox.showerror("错误", f"加载当前项音频失败: {e}")
+                    show_error_dialog("加载当前项音频", e, parent=getattr(self, "root", None), logger_name=__name__)
                     return
             if snd is None:
                 messagebox.showwarning("提示", "未找到已加载的音频。")

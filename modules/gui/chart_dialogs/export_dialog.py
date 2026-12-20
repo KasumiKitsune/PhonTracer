@@ -24,6 +24,7 @@ try:
     import customtkinter as ctk
     from tkinter import messagebox, filedialog
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+    from modules.gui.widgets import PHONTRACER_THEME, format_user_error_summary, show_error_dialog
 except ImportError as exc:
     _GUI_IMPORT_ERROR = exc
 
@@ -47,6 +48,14 @@ except ImportError as exc:
     messagebox = None
     filedialog = None
     FigureCanvasTkAgg = None
+    PHONTRACER_THEME = {"danger": ("#EF4444", "#DC2626")}
+
+    def format_user_error_summary(action: str, exc=None) -> str:
+        return f"{(action or '执行操作').strip()}失败，请检查后重试。"
+
+    def show_error_dialog(action: str, exc=None, *, title: str = "错误", parent=None, logger_name=None, extra_message=None):
+        logging.getLogger(logger_name or __name__).error("%s失败: %s", action, exc, exc_info=True)
+        return None
 
 try:
     from modules.chart_engine.presets import PUBLICATION_PRESETS, ExportCancelled
@@ -1902,7 +1911,8 @@ class AcousticChartExportDialog(
             self._clear_preview_loading_controls()
             self.group_pagination_frame.grid_forget()
             if hasattr(self, "preview_lbl"):
-                self.preview_lbl.configure(text=f"图表渲染发生错误: {done_payload.get('message', '')[:35]}", text_color="#EF4444")
+                err_msg = done_payload.get("message") or format_user_error_summary("图表渲染")
+                self.preview_lbl.configure(text=err_msg, text_color=PHONTRACER_THEME["danger"])
 
 
     def update_preview(self):
@@ -2107,7 +2117,7 @@ class AcousticChartExportDialog(
                 except ExportCancelled:
                     progress_queue.put(("done", {"status": "cancelled"}))
                 except Exception as e:
-                    progress_queue.put(("done", {"status": "error", "message": str(e)}))
+                    progress_queue.put(("done", {"status": "error", "message": format_user_error_summary("图表渲染", e)}))
                     import logging
                     logging.getLogger(__name__).error(f"Render chart error: {e}", exc_info=True)
                 finally:
@@ -2119,7 +2129,7 @@ class AcousticChartExportDialog(
         except Exception as e:
             self._clear_preview_loading_controls()
             self.group_pagination_frame.grid_forget()
-            self.preview_lbl.configure(text=f"图表渲染发生错误: {str(e)[:35]}", text_color="#EF4444")
+            self.preview_lbl.configure(text=format_user_error_summary("图表渲染", e), text_color=PHONTRACER_THEME["danger"])
             import logging
             logging.getLogger(__name__).error(f"Render chart error: {e}", exc_info=True)
 
@@ -2243,6 +2253,7 @@ class AcousticChartExportDialog(
         if filedialog is None:
             return
         out_csv = filedialog.asksaveasfilename(
+            parent=self,
             title="导出当前图表统计数据表",
             defaultextension=".csv",
             initialfile="acoustic_chart_data.csv",
@@ -2250,19 +2261,22 @@ class AcousticChartExportDialog(
         )
         if not out_csv:
             return
-        import csv
         from modules.export_service.spreadsheet_security import sanitize_csv_row
-        with open(out_csv, "w", encoding="utf-8-sig", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow(["发音人", "组别", "词条", "时长(s)", "有效检出率"])
-            for e in data:
-                writer.writerow(sanitize_csv_row([
-                    e.get("speaker_name", ""),
-                    e.get("group", ""),
-                    e.get("label", ""),
-                    f"{float(e.get('total_dur', 0.0)):.4f}",
-                    f"{float(e.get('active_ratio', 1.0)):.4f}",
-                ]))
+        try:
+            with open(out_csv, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["发音人", "组别", "词条", "时长(s)", "有效检出率"])
+                for e in data:
+                    writer.writerow(sanitize_csv_row([
+                        e.get("speaker_name", ""),
+                        e.get("group", ""),
+                        e.get("label", ""),
+                        f"{float(e.get('total_dur', 0.0)):.4f}",
+                        f"{float(e.get('active_ratio', 1.0)):.4f}",
+                    ]))
+        except Exception as e:
+            show_error_dialog("导出图表数据表", e, parent=self, logger_name=__name__)
+            return
         if messagebox:
             messagebox.showinfo("导出成功", f"图表关联数据已导出至:\n{out_csv}", parent=self)
 

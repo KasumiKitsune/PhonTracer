@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import messagebox
 import customtkinter as ctk
 
-from modules.ui_widgets import _apply_custom_arrow, bind_text_context_menu
+from modules.ui_widgets import _apply_custom_arrow, bind_text_context_menu, show_error_dialog
 
 class AIPromptDialog(ctk.CTkToplevel):
     """
@@ -802,7 +802,7 @@ class AIPromptDialog(ctk.CTkToplevel):
                         pass
                 self.after(1000, reset)
         except Exception as e:
-            messagebox.showerror("错误", f"复制失败：{e}")
+            show_error_dialog("复制 AI 提示词", e, parent=self, logger_name=__name__)
 
     def generate_preview(self):
         from modules.script_prompt import generate_ai_prompt

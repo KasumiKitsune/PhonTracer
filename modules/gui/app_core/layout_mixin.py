@@ -6,7 +6,7 @@ from PIL import Image
 import tkinter as tk
 import customtkinter as ctk
 
-from modules.ui_widgets import CTkReleaseButton, ToolTip
+from modules.ui_widgets import CTkReleaseButton, PHONTRACER_THEME, ToolTip
 from modules.project_tree import ProjectTreePanel
 from modules.spectrogram_panel import SpectrogramPanel
 from modules.core.paths import get_asset_path
@@ -585,6 +585,16 @@ class AppLayoutMixin:
         )
         self.switch_show_f3.pack(side=tk.RIGHT)
 
+        self.lbl_param_validation_hint = ctk.CTkLabel(
+            self.params_content_frame,
+            text="",
+            text_color=PHONTRACER_THEME["danger_text"],
+            font=ctk.CTkFont(family=self.font_family, size=11),
+            anchor="w",
+            justify="left",
+            wraplength=240,
+        )
+
         self.row_trim = ctk.CTkFrame(self.params_content_frame, fg_color="transparent")
         self.row_trim.pack(fill=tk.X, padx=15, pady=(10, 15))
         self.lbl_trim_icon = ctk.CTkLabel(self.row_trim, text="", image=self.icons.get("trim"))
@@ -773,7 +783,11 @@ class AppLayoutMixin:
 
 
     def setup_entry_behavior(self, entry, param_key):
-        def on_enter(e): entry.configure(border_color="#2563EB", border_width=2)
+        def on_enter(e):
+            if getattr(entry, "_validation_invalid", False):
+                entry.configure(border_color=PHONTRACER_THEME["danger"], border_width=2)
+            else:
+                entry.configure(border_color=PHONTRACER_THEME["primary"], border_width=2)
         def on_leave(e):
             try:
                 focused = self.root.focus_get()
@@ -781,15 +795,29 @@ class AppLayoutMixin:
                 focused = None
             inner = getattr(entry, "_entry", None)
             if focused is None or focused not in (entry, inner):
-                entry.configure(border_color=["#979DA2", "#565B5E"], border_width=1)
+                if getattr(entry, "_validation_invalid", False):
+                    entry.configure(border_color=PHONTRACER_THEME["danger"], border_width=2)
+                else:
+                    entry.configure(border_color=PHONTRACER_THEME["border_strong"], border_width=1)
         def on_focus_in(e):
-            entry.configure(border_color="#2563EB", border_width=2)
+            if hasattr(self, "_cancel_param_rollback_timer"):
+                self._cancel_param_rollback_timer(param_key)
+            if getattr(entry, "_validation_invalid", False):
+                entry.configure(border_color=PHONTRACER_THEME["danger"], border_width=2)
+            else:
+                entry.configure(border_color=PHONTRACER_THEME["primary"], border_width=2)
             entry._last_val = entry.get()
         def on_focus_out(e):
-            entry.configure(border_color=["#979DA2", "#565B5E"], border_width=1)
             current_val = entry.get()
-            if hasattr(entry, '_last_val') and current_val == entry._last_val: return
-            if param_key in ['pts', 'db', 'skip_front', 'pitch_floor', 'pitch_ceiling', 'voicing_threshold', 'formant_max_hz', 'formant_count', 'formant_window_length', 'formant_pre_emphasis']: self.on_param_change()
+            if hasattr(entry, '_last_val') and current_val == entry._last_val and not getattr(entry, "_validation_invalid", False):
+                entry.configure(border_color=PHONTRACER_THEME["border_strong"], border_width=1)
+                return
+            if param_key in ['pts', 'db', 'skip_front', 'pitch_floor', 'pitch_ceiling', 'voicing_threshold', 'formant_max_hz', 'formant_count', 'formant_window_length', 'formant_pre_emphasis']:
+                self.on_param_change()
+            if getattr(entry, "_validation_invalid", False):
+                entry.configure(border_color=PHONTRACER_THEME["danger"], border_width=2)
+            else:
+                entry.configure(border_color=PHONTRACER_THEME["border_strong"], border_width=1)
 
         entry.bind("<Enter>", on_enter)
         entry.bind("<Leave>", on_leave)

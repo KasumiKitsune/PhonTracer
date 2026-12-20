@@ -285,7 +285,7 @@ class ScriptEditorDialog(ctk.CTkToplevel):
         code = strip_markdown_code_fence(self.txt_code.get("1.0", tk.END))
 
         if not name:
-            return messagebox.showwarning("提示", "请输入脚本名称")
+            return messagebox.showwarning("提示", "请输入脚本名称", parent=self)
 
         from modules.script_manager import save_script, load_all_scripts
         self.script_type = "data_process" if self.var_script_type.get() == "数据处理脚本" else "chart"
@@ -297,7 +297,7 @@ class ScriptEditorDialog(ctk.CTkToplevel):
         if hasattr(self.parent, "on_script_selected"):
             self.parent.on_script_selected()
 
-        messagebox.showinfo("成功", "脚本保存成功！")
+        messagebox.showinfo("成功", "脚本保存成功！", parent=self)
         self.destroy()
 
     def goto_line(self, line_no):

@@ -10,6 +10,7 @@ from tkinter import messagebox, filedialog
 
 from modules.visual_splitter import VisualSplitter
 from modules.core.ui_copy import FILETYPES_AUDIO
+from modules.gui.widgets import show_error_dialog
 from modules.data_utils import parse_wordlist, fuzzy_match_word_to_path, split_into_syllables
 from modules.audio_core import (
     batch_process_worker,
@@ -918,7 +919,7 @@ class AppBatchWorkflowMixin:
             audio_duration = float(self.pending_long_snd.get_total_duration())
             doc = load_textgrid_document(tg_path, audio_duration=audio_duration)
         except Exception as e:
-            messagebox.showerror("错误", f"读取标注文件失败：{e}", parent=parent or self.root)
+            show_error_dialog("读取标注文件", e, parent=parent or self.root, logger_name=__name__)
             return False
 
         if not getattr(doc, 'tiers', None):

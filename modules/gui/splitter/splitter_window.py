@@ -16,7 +16,13 @@ except ImportError:
 import sounddevice as sd
 import platform
 import time
-from modules.ui_widgets import CTkReleaseButton, make_context_menu, post_context_menu
+from modules.ui_widgets import (
+    CTkReleaseButton,
+    ask_yes_no_dialog,
+    make_context_menu,
+    post_context_menu,
+    show_error_dialog,
+)
 from modules.data_utils import split_into_syllables
 from .canvas_minimap_mixin import CanvasMinimapMixin
 
@@ -117,6 +123,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         # 撤销/重做栈 (VS-UX-02)
         self.undo_stack = []
         self.redo_stack = []
+        self._applied = False
 
         # 播放状态追踪 (VS-UX-05, VS-BUG-06)
         self.is_playing = False
@@ -1538,8 +1545,27 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         if hasattr(self, 'canvas'):
             self.canvas.delete("play_cursor")
 
+    def _has_unsaved_changes(self):
+        if getattr(self, "_applied", False):
+            return False
+        if getattr(self, "undo_stack", None) or getattr(self, "_undo_stack", None):
+            return True
+        if getattr(self, "deleted_indices", None):
+            return True
+        for seg in getattr(self, "segments", None) or []:
+            if isinstance(seg, dict) and seg.get("_user_modified"):
+                return True
+        return False
+
     def on_close(self):
-        """VS-BUG-06: 窗口销毁时清理幽灵播放"""
+        """VS-BUG-06: 窗口销毁时检查未保存修改并清理幽灵播放"""
+        if self._has_unsaved_changes():
+            if not ask_yes_no_dialog(
+                "未保存的切分修改",
+                "当前存在尚未应用的切分边界修改，关闭窗口将丢弃这些修改。\n\n确定要放弃修改并关闭吗？",
+                parent=self,
+            ):
+                return
         self.stop_playback()
         self.destroy()
 
@@ -1560,7 +1586,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
             self.play_end_t = end_t
             self._tick_play_cursor()
         except Exception as e:
-            messagebox.showerror("错误", f"播放失败: {str(e)}", parent=self)
+            show_error_dialog("播放音频片段", e, parent=self, logger_name=__name__)
 
     def _tick_play_cursor(self):
         if not self.is_playing:
@@ -1660,12 +1686,14 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                 last_t = c
             if last_t < self.duration:
                 segments.append((last_t, self.duration))
+            self._applied = True
             self.destroy()
             self.callback(segments, False)
         elif self.mode == 'review':
             kept_segments = [(seg['start'], seg['end']) for i, seg in enumerate(self.segments) if i not in self.deleted_indices]
             if not kept_segments:
                 return messagebox.showwarning("提示", "至少需要保留一个区段。", parent=self)
+            self._applied = True
             self.destroy()
             self.callback(kept_segments, False)
         elif self.mode == 'textgrid_import':
@@ -1693,6 +1721,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                     'inner_splits': list(seg.get('inner_splits', [])),
                     'is_modified': is_mod
                 })
+            self._applied = True
             self.destroy()
             self.callback(kept_segments, True, len(self.deleted_indices))
 

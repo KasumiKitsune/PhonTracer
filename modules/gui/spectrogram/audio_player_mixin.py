@@ -8,6 +8,7 @@ import numpy as np
 import sounddevice as sd
 import matplotlib.patches as mpatches
 from modules.audio_core import load_compatible_sound
+from modules.gui.widgets import show_error_dialog
 
 
 class AudioPlayerMixin:
@@ -358,7 +359,7 @@ class AudioPlayerMixin:
         except Exception as e:
             self.is_playing = False
             self._update_play_button_state(playing=False)
-            messagebox.showerror("错误", f"播放失败: {str(e)}")
+            show_error_dialog("播放音频", e, parent=self, logger_name=__name__)
 
     def _playback_update_loop(self):
         if not self.is_playing:

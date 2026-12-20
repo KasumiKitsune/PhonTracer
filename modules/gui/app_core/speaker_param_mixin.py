@@ -1,6 +1,7 @@
 """Speaker & Param Mixin: 发音人管理、参数校验联动、共振峰点采样与模式切换."""
 import os
 import copy
+import math
 import threading
 import numpy as np
 import tkinter as tk
@@ -9,6 +10,7 @@ from tkinter import messagebox
 from modules.audio_core import load_compatible_sound, extract_f0, auto_split_inner_word
 from modules.data_utils import split_into_syllables
 from modules.gui.app_core.legacy_text_dialog import RenameSpeakerDialog
+from modules.gui.widgets import PHONTRACER_THEME
 
 
 class AppSpeakerParamMixin:
@@ -614,25 +616,194 @@ class AppSpeakerParamMixin:
                     return
 
 
+    def _cancel_param_rollback_timer(self, param_key):
+        timers = getattr(self, "_param_validation_timers", None)
+        if not timers:
+            return
+        timer_id = timers.pop(param_key, None)
+        if timer_id is not None and hasattr(self, "root") and self.root and hasattr(self.root, "after_cancel"):
+            try:
+                self.root.after_cancel(timer_id)
+            except Exception:
+                pass
+
+    def _set_param_validation_hint(self, text):
+        lbl = getattr(self, "lbl_param_validation_hint", None)
+        if lbl is None:
+            return
+        try:
+            if hasattr(lbl, "winfo_exists") and not lbl.winfo_exists():
+                return
+            lbl.configure(text=text)
+            if text:
+                if hasattr(lbl, "winfo_manager") and not lbl.winfo_manager():
+                    row_trim = getattr(self, "row_trim", None)
+                    if row_trim is not None and (not hasattr(row_trim, "winfo_exists") or row_trim.winfo_exists()):
+                        lbl.pack(fill=tk.X, padx=15, pady=(2, 4), before=row_trim)
+                    else:
+                        lbl.pack(fill=tk.X, padx=15, pady=(2, 4))
+            else:
+                if hasattr(lbl, "winfo_manager") and lbl.winfo_manager():
+                    lbl.pack_forget()
+        except Exception:
+            pass
+
+    def _refresh_param_validation_hint(self):
+        invalid_entries = getattr(self, "_param_validation_errors", None) or {}
+        if invalid_entries:
+            last_msg = next(reversed(invalid_entries.values()))
+            self._set_param_validation_hint(last_msg)
+        else:
+            self._set_param_validation_hint("")
+
+    def _clear_param_entry_error(self, entry, param_key):
+        self._cancel_param_rollback_timer(param_key)
+        errors = getattr(self, "_param_validation_errors", None)
+        if errors and param_key in errors:
+            errors.pop(param_key, None)
+        if entry is not None:
+            was_invalid = getattr(entry, "_validation_invalid", False)
+            entry._validation_invalid = False
+            if was_invalid:
+                try:
+                    entry.configure(border_color=PHONTRACER_THEME["border_strong"], border_width=1)
+                except Exception:
+                    pass
+        self._refresh_param_validation_hint()
+
+    def _restore_param_entry_value(self, entry, param_key, fallback_val, fmt=None, string_var=None):
+        restored = fmt(fallback_val) if fmt else str(fallback_val)
+        try:
+            if string_var is not None:
+                string_var.set(restored)
+            elif entry is not None:
+                entry.delete(0, tk.END)
+                entry.insert(0, restored)
+            if entry is not None:
+                entry._last_val = restored
+        except Exception:
+            pass
+        self._clear_param_entry_error(entry, param_key)
+
+    def _report_invalid_param_entry(self, entry, param_key, message, fallback_val, fmt=None, string_var=None, rollback_delay_ms=1200):
+        if not hasattr(self, "_param_validation_timers"):
+            self._param_validation_timers = {}
+        if not hasattr(self, "_param_validation_errors"):
+            self._param_validation_errors = {}
+
+        self._cancel_param_rollback_timer(param_key)
+        self._param_validation_errors[param_key] = message
+        if entry is not None:
+            entry._validation_invalid = True
+            try:
+                entry.configure(border_color=PHONTRACER_THEME["danger"], border_width=2)
+            except Exception:
+                pass
+        self._set_param_validation_hint(message)
+
+        def _do_rollback():
+            if hasattr(self, "_param_validation_timers"):
+                self._param_validation_timers.pop(param_key, None)
+            self._restore_param_entry_value(entry, param_key, fallback_val, fmt=fmt, string_var=string_var)
+
+        root = getattr(self, "root", None)
+        if root is not None and hasattr(root, "after") and rollback_delay_ms > 0:
+            try:
+                self._param_validation_timers[param_key] = root.after(rollback_delay_ms, _do_rollback)
+                return
+            except Exception:
+                pass
+        _do_rollback()
+
+    def _parse_numeric_entry(
+        self,
+        entry,
+        param_key,
+        parser,
+        fallback_val,
+        hint_message,
+        *,
+        string_var=None,
+        fmt=None,
+        min_val=None,
+        max_val=None,
+        strict_min=False,
+    ):
+        raw_text = (string_var.get() if string_var is not None else entry.get()) if (string_var is not None or entry is not None) else ""
+        text = str(raw_text).strip()
+        if not text:
+            self._report_invalid_param_entry(entry, param_key, hint_message, fallback_val, fmt=fmt, string_var=string_var)
+            return None
+        try:
+            value = parser(text)
+        except (TypeError, ValueError):
+            self._report_invalid_param_entry(entry, param_key, hint_message, fallback_val, fmt=fmt, string_var=string_var)
+            return None
+        if isinstance(value, float) and not math.isfinite(value):
+            self._report_invalid_param_entry(entry, param_key, hint_message, fallback_val, fmt=fmt, string_var=string_var)
+            return None
+        if min_val is not None and (value <= min_val if strict_min else value < min_val):
+            self._report_invalid_param_entry(entry, param_key, hint_message, fallback_val, fmt=fmt, string_var=string_var)
+            return None
+        if max_val is not None and value > max_val:
+            self._report_invalid_param_entry(entry, param_key, hint_message, fallback_val, fmt=fmt, string_var=string_var)
+            return None
+        self._clear_param_entry_error(entry, param_key)
+        return value
+
     def _check_general_params(self):
         changed_algo = False
         new_pts = None
-        try:
-            new_db = float(self.var_drop_db.get())
-            new_skip = float(self.var_min_dur.get())
-            new_pts_val = int(self.entry_points.get())
 
-            if new_db != self.last_params['db']:
+        entry_db = getattr(self, 'entry_drop_db', None)
+        var_db = getattr(self, 'var_drop_db', None)
+        if var_db is not None or entry_db is not None:
+            old_db = self.last_params.get('db', 20)
+            new_db = self._parse_numeric_entry(
+                entry_db,
+                'db',
+                float,
+                old_db,
+                "能量落差需输入不小于 0 的数字，已恢复原值。",
+                string_var=var_db,
+                min_val=0.0,
+            )
+            if new_db is not None and new_db != old_db:
                 self.last_params['db'] = new_db
                 changed_algo = True
 
-            if new_skip != self.last_params['skip_front']:
+        entry_dur = getattr(self, 'entry_min_dur', None)
+        var_dur = getattr(self, 'var_min_dur', None)
+        if var_dur is not None or entry_dur is not None:
+            old_skip = self.last_params.get('skip_front', 0.0)
+            new_skip = self._parse_numeric_entry(
+                entry_dur,
+                'skip_front',
+                float,
+                old_skip,
+                "排除声母时长需输入不小于 0 的数字，已恢复原值。",
+                string_var=var_dur,
+                fmt=lambda v: f"{float(v):.2f}",
+                min_val=0.0,
+            )
+            if new_skip is not None and new_skip != old_skip:
                 self.last_params['skip_front'] = new_skip
                 changed_algo = True
 
-            new_pts = new_pts_val
-        except ValueError:
-            pass
+        entry_pts = getattr(self, 'entry_points', None)
+        if entry_pts is not None:
+            old_pts = self.last_params.get('pts', 10)
+            new_pts_val = self._parse_numeric_entry(
+                entry_pts,
+                'pts',
+                int,
+                old_pts,
+                "等分点数量需输入不小于 2 的整数，已恢复原值。",
+                min_val=2,
+            )
+            if new_pts_val is not None:
+                new_pts = new_pts_val
+
         return changed_algo, new_pts
 
 
@@ -641,29 +812,81 @@ class AppSpeakerParamMixin:
         if not (hasattr(self, 'entry_pitch_floor') and self.entry_pitch_floor):
             return recompute_pitch
 
-        try:
-            new_floor = int(self.entry_pitch_floor.get())
-            if new_floor != self.last_params.get('pitch_floor', 75):
+        old_floor = self.last_params.get('pitch_floor', 75)
+        old_ceiling = self.last_params.get('pitch_ceiling', 600)
+        old_voicing = self.last_params.get('voicing_threshold', 0.25)
+
+        new_floor = self._parse_numeric_entry(
+            self.entry_pitch_floor,
+            'pitch_floor',
+            int,
+            old_floor,
+            "基频下限需输入大于 0 的整数，已恢复原值。",
+            min_val=0,
+            strict_min=True,
+        )
+        new_ceiling = self._parse_numeric_entry(
+            getattr(self, 'entry_pitch_ceiling', None),
+            'pitch_ceiling',
+            int,
+            old_ceiling,
+            "基频上限需输入大于 0 的整数，已恢复原值。",
+            min_val=0,
+            strict_min=True,
+        )
+
+        effective_floor = new_floor if new_floor is not None else old_floor
+        effective_ceiling = new_ceiling if new_ceiling is not None else old_ceiling
+        if effective_floor >= effective_ceiling:
+            if new_floor is not None and new_floor != old_floor:
+                self._report_invalid_param_entry(
+                    self.entry_pitch_floor,
+                    'pitch_floor',
+                    "基频下限必须小于基频上限，已恢复原值。",
+                    old_floor,
+                )
+                new_floor = None
+            if new_ceiling is not None and new_ceiling != old_ceiling:
+                self._report_invalid_param_entry(
+                    getattr(self, 'entry_pitch_ceiling', None),
+                    'pitch_ceiling',
+                    "基频上限必须大于基频下限，已恢复原值。",
+                    old_ceiling,
+                )
+                new_ceiling = None
+
+        if new_floor is not None:
+            if new_floor != old_floor:
                 self.last_params['pitch_floor'] = new_floor
                 recompute_pitch = True
-            elif curr_item and new_floor != curr_item.get('pitch_floor', self.last_params.get('pitch_floor', 75)):
+            elif curr_item and new_floor != curr_item.get('pitch_floor', old_floor):
                 recompute_pitch = True
 
-            new_ceiling = int(self.entry_pitch_ceiling.get())
-            if new_ceiling != self.last_params.get('pitch_ceiling', 600):
+        if new_ceiling is not None:
+            if new_ceiling != old_ceiling:
                 self.last_params['pitch_ceiling'] = new_ceiling
                 recompute_pitch = True
-            elif curr_item and new_ceiling != curr_item.get('pitch_ceiling', self.last_params.get('pitch_ceiling', 600)):
+            elif curr_item and new_ceiling != curr_item.get('pitch_ceiling', old_ceiling):
                 recompute_pitch = True
 
-            new_voicing = float(self.entry_voicing_threshold.get())
-            if new_voicing != self.last_params.get('voicing_threshold', 0.25):
-                self.last_params['voicing_threshold'] = new_voicing
-                recompute_pitch = True
-            elif curr_item and new_voicing != curr_item.get('voicing_threshold', self.last_params.get('voicing_threshold', 0.25)):
-                recompute_pitch = True
-        except ValueError:
-            pass
+        entry_voicing = getattr(self, 'entry_voicing_threshold', None)
+        if entry_voicing is not None:
+            new_voicing = self._parse_numeric_entry(
+                entry_voicing,
+                'voicing_threshold',
+                float,
+                old_voicing,
+                "浊音阈值需输入 0 到 1 之间的数字，已恢复原值。",
+                fmt=lambda v: f"{float(v):.2f}",
+                min_val=0.0,
+                max_val=1.0,
+            )
+            if new_voicing is not None:
+                if new_voicing != old_voicing:
+                    self.last_params['voicing_threshold'] = new_voicing
+                    recompute_pitch = True
+                elif curr_item and new_voicing != curr_item.get('voicing_threshold', old_voicing):
+                    recompute_pitch = True
 
         return recompute_pitch
 
@@ -673,41 +896,77 @@ class AppSpeakerParamMixin:
         if not (hasattr(self, 'entry_formant_max_hz') and self.entry_formant_max_hz):
             return recompute_formant
 
-        try:
-            new_formant_max = float(self.entry_formant_max_hz.get())
-            if new_formant_max != self.last_params.get('formant_max_hz', 5500.0):
+        old_formant_max = self.last_params.get('formant_max_hz', 5500.0)
+        new_formant_max = self._parse_numeric_entry(
+            self.entry_formant_max_hz,
+            'formant_max_hz',
+            float,
+            old_formant_max,
+            "共振峰分析上限需输入大于 0 的数字，已恢复原值。",
+            min_val=0.0,
+            strict_min=True,
+        )
+        if new_formant_max is not None:
+            if new_formant_max != old_formant_max:
                 self.last_params['formant_max_hz'] = new_formant_max
                 recompute_formant = True
-            elif curr_item and new_formant_max != curr_item.get('formant_max_hz', self.last_params.get('formant_max_hz', 5500.0)):
+            elif curr_item and new_formant_max != curr_item.get('formant_max_hz', old_formant_max):
                 recompute_formant = True
-        except ValueError: pass
 
-        try:
-            new_formant_count = int(self.entry_formant_count.get())
-            if new_formant_count != self.last_params.get('formant_count', 5):
-                self.last_params['formant_count'] = new_formant_count
-                recompute_formant = True
-            elif curr_item and new_formant_count != curr_item.get('formant_count', self.last_params.get('formant_count', 5)):
-                recompute_formant = True
-        except ValueError: pass
+        entry_count = getattr(self, 'entry_formant_count', None)
+        if entry_count is not None:
+            old_formant_count = self.last_params.get('formant_count', 5)
+            new_formant_count = self._parse_numeric_entry(
+                entry_count,
+                'formant_count',
+                int,
+                old_formant_count,
+                "共振峰数量需输入不小于 1 的整数，已恢复原值。",
+                min_val=1,
+            )
+            if new_formant_count is not None:
+                if new_formant_count != old_formant_count:
+                    self.last_params['formant_count'] = new_formant_count
+                    recompute_formant = True
+                elif curr_item and new_formant_count != curr_item.get('formant_count', old_formant_count):
+                    recompute_formant = True
 
-        try:
-            new_formant_window = float(self.entry_formant_window_length.get())
-            if new_formant_window != self.last_params.get('formant_window_length', 0.025):
-                self.last_params['formant_window_length'] = new_formant_window
-                recompute_formant = True
-            elif curr_item and new_formant_window != curr_item.get('formant_window_length', self.last_params.get('formant_window_length', 0.025)):
-                recompute_formant = True
-        except ValueError: pass
+        entry_win = getattr(self, 'entry_formant_window_length', None)
+        if entry_win is not None:
+            old_formant_window = self.last_params.get('formant_window_length', 0.025)
+            new_formant_window = self._parse_numeric_entry(
+                entry_win,
+                'formant_window_length',
+                float,
+                old_formant_window,
+                "共振峰窗长需输入大于 0 的数字，已恢复原值。",
+                min_val=0.0,
+                strict_min=True,
+            )
+            if new_formant_window is not None:
+                if new_formant_window != old_formant_window:
+                    self.last_params['formant_window_length'] = new_formant_window
+                    recompute_formant = True
+                elif curr_item and new_formant_window != curr_item.get('formant_window_length', old_formant_window):
+                    recompute_formant = True
 
-        try:
-            new_formant_pre = float(self.entry_formant_pre_emphasis.get())
-            if new_formant_pre != self.last_params.get('formant_pre_emphasis', 50.0):
-                self.last_params['formant_pre_emphasis'] = new_formant_pre
-                recompute_formant = True
-            elif curr_item and new_formant_pre != curr_item.get('formant_pre_emphasis', self.last_params.get('formant_pre_emphasis', 50.0)):
-                recompute_formant = True
-        except ValueError: pass
+        entry_pre = getattr(self, 'entry_formant_pre_emphasis', None)
+        if entry_pre is not None:
+            old_formant_pre = self.last_params.get('formant_pre_emphasis', 50.0)
+            new_formant_pre = self._parse_numeric_entry(
+                entry_pre,
+                'formant_pre_emphasis',
+                float,
+                old_formant_pre,
+                "共振峰预加重频率需输入不小于 0 的数字，已恢复原值。",
+                min_val=0.0,
+            )
+            if new_formant_pre is not None:
+                if new_formant_pre != old_formant_pre:
+                    self.last_params['formant_pre_emphasis'] = new_formant_pre
+                    recompute_formant = True
+                elif curr_item and new_formant_pre != curr_item.get('formant_pre_emphasis', old_formant_pre):
+                    recompute_formant = True
 
         return recompute_formant
 
