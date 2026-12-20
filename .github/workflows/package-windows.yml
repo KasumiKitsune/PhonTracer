@@ -72,6 +72,8 @@ jobs:
         }
         & dist/PhonTracer_Suite/PhonTracerCLI.exe --version
         if ($LASTEXITCODE -ne 0) { throw "PhonTracerCLI.exe --version 冒烟失败" }
+        python scripts/smoke_frozen_script_worker.py dist/PhonTracer_Suite/PhonTracerCLI.exe dist/PhonTracer_Suite/Toolkit.exe dist/PhonTracer_Suite/PhonTracer.exe
+        if ($LASTEXITCODE -ne 0) { throw "PyInstaller 冻结脚本工作进程冒烟测试失败" }
 
     - name: 创建 Windows x64 压缩包
       shell: pwsh

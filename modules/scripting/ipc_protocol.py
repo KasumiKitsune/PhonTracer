@@ -15,6 +15,9 @@ from matplotlib.figure import Figure
 
 from ..storage import archive_security
 from ..storage.archive_security import (
+    ArchiveSecurityError,
+    ensure_confined_path,
+    safe_copy_zip_member_stream,
     safe_read_zip_member,
     validate_project_archive_members,
 )
@@ -204,24 +207,59 @@ def prepare_scoped_audio_handles(teproj_path, dataset_items, audio_dir):
 
         extracted_resources = {}  # norm_audio_path -> scoped filename
         manifest = {"by_pair": {}, "by_item": {}}
+        total_written = len(raw_proj)
+        if total_written > archive_security.MAX_TOTAL_UNCOMPRESSED_BYTES:
+            raise ArchiveSecurityError("工程归档总解压体积超过安全上限")
+
+        def _sanitize_audio_suffix(norm_path):
+            raw_ext = os.path.splitext(norm_path)[1].lower()
+            if (
+                raw_ext.startswith(".")
+                and 1 < len(raw_ext) <= 10
+                and raw_ext[1:].isalnum()
+            ):
+                return raw_ext
+            return ".wav"
 
         def _extract_resource(rel_path):
+            nonlocal total_written
             norm_path = _normalize_audio_resource_path(rel_path)
             if norm_path in extracted_resources:
                 return extracted_resources[norm_path]
-            member = member_lookup.get(norm_path)
-            if not member:
+            member_name = member_lookup.get(norm_path)
+            if not member_name:
                 return None
-            audio_bytes = safe_read_zip_member(
-                zf,
-                member,
-                max_bytes=archive_security.MAX_SINGLE_MEMBER_BYTES,
+
+            member_info = (
+                member_name
+                if isinstance(member_name, zipfile.ZipInfo)
+                else zf.getinfo(member_name)
             )
-            suffix = os.path.splitext(norm_path)[1] or ".wav"
+            file_type = (member_info.external_attr >> 16) & 0o170000
+            if file_type == stat.S_IFLNK:
+                raise ArchiveSecurityError("工程文件不能包含符号链接")
+
+            suffix = _sanitize_audio_suffix(norm_path)
             scoped_name = f"audio_{len(extracted_resources)}{suffix}"
-            dst_path = os.path.join(audio_dir, scoped_name)
-            with open(dst_path, "wb") as af:
-                af.write(audio_bytes)
+            dst_path = ensure_confined_path(audio_dir, os.path.join(audio_dir, scoped_name))
+            try:
+                with zf.open(member_info, "r") as source, open(dst_path, "wb") as target:
+                    _, total_written = safe_copy_zip_member_stream(
+                        source,
+                        target,
+                        member_info,
+                        max_member_bytes=archive_security.MAX_SINGLE_MEMBER_BYTES,
+                        max_total_bytes=archive_security.MAX_TOTAL_UNCOMPRESSED_BYTES,
+                        total_written=total_written,
+                        check_ratio=True,
+                    )
+            except Exception:
+                try:
+                    if os.path.exists(dst_path):
+                        os.remove(dst_path)
+                except OSError:
+                    pass
+                raise
             try:
                 os.chmod(dst_path, stat.S_IREAD | stat.S_IRUSR)
             except OSError:
@@ -250,12 +288,16 @@ def prepare_scoped_audio_handles(teproj_path, dataset_items, audio_dir):
                 if item_path:
                     try:
                         scoped_file = _extract_resource(item_path)
+                    except ArchiveSecurityError:
+                        raise
                     except ValueError:
                         scoped_file = None
                     is_long = False
                 elif long_audio_path:
                     try:
                         scoped_file = _extract_resource(long_audio_path)
+                    except ArchiveSecurityError:
+                        raise
                     except ValueError:
                         scoped_file = None
                     is_long = True

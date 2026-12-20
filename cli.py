@@ -13,6 +13,11 @@ import shlex
 import sys
 import warnings
 
+if __name__ == "__main__" and len(sys.argv) >= 2 and sys.argv[1] == "--phontracer-script-worker":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from modules.scripting.worker_main import main as _script_worker_main
+    raise SystemExit(_script_worker_main(sys.argv[2:]))
+
 # Force sys.stdin, sys.stdout, sys.stderr to use UTF-8 encoding to avoid encoding issues (especially on Windows)
 if sys.stdin and hasattr(sys.stdin, 'reconfigure'):
     try:

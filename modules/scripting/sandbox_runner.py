@@ -704,6 +704,48 @@ def _build_worker_env(work_dir, tmp_dir):
     return env
 
 
+_MAX_WORKER_STDERR_BYTES = 64 * 1024
+
+
+def _start_bounded_stream_drain(stream, max_bytes=_MAX_WORKER_STDERR_BYTES):
+    """
+    Continuously drain a subprocess pipe on a daemon thread while keeping only
+    the last `max_bytes` in memory, preventing pipe-buffer deadlocks and
+    unbounded memory growth.
+    """
+    state = {"buf": bytearray(), "truncated": False}
+    if stream is None:
+        return None, state
+
+    def _reader():
+        buf = state["buf"]
+        try:
+            while True:
+                chunk = stream.read(4096)
+                if not chunk:
+                    break
+                if len(chunk) >= max_bytes:
+                    buf[:] = chunk[-max_bytes:]
+                    state["truncated"] = True
+                else:
+                    buf.extend(chunk)
+                    excess = len(buf) - max_bytes
+                    if excess > 0:
+                        del buf[:excess]
+                        state["truncated"] = True
+        except Exception:
+            pass
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    thread = threading.Thread(target=_reader, daemon=True)
+    thread.start()
+    return thread, state
+
+
 def _terminate_process_cleanly(proc, grace_seconds=0.5):
     """Enforce strict OS process termination: terminate() then kill() if still alive."""
     if proc is None or proc.poll() is not None:
@@ -755,6 +797,7 @@ def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj
     else:
         raw_items = list(dataset_items or [])
 
+    from ..storage.archive_security import ArchiveSecurityError
     from .ipc_protocol import (
         deserialize_script_response,
         dumps_ipc_json,
@@ -764,6 +807,7 @@ def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj
 
     run_dir = tempfile.mkdtemp(prefix="phontracer_script_sandbox_")
     proc = None
+    stderr_thread = None
     try:
         work_dir = os.path.join(run_dir, "work")
         tmp_dir = os.path.join(run_dir, "tmp")
@@ -775,7 +819,10 @@ def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj
 
         audio_manifest = None
         if teproj_path and os.path.exists(teproj_path):
-            audio_manifest = prepare_scoped_audio_handles(teproj_path, raw_items, audio_dir)
+            try:
+                audio_manifest = prepare_scoped_audio_handles(teproj_path, raw_items, audio_dir)
+            except ArchiveSecurityError as exc:
+                return None, [f"工程归档安全校验失败: {exc}"], str(exc)
 
         request_path = os.path.join(run_dir, "request.json")
         response_path = os.path.join(run_dir, "response.json")
@@ -801,13 +848,14 @@ def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj
             "cwd": work_dir,
             "env": env,
             "stdin": subprocess.DEVNULL,
-            "stdout": subprocess.PIPE,
+            "stdout": subprocess.DEVNULL,
             "stderr": subprocess.PIPE,
         }
         if sys.platform == "win32":
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
         proc = subprocess.Popen(cmd, **popen_kwargs)
+        stderr_thread, stderr_state = _start_bounded_stream_drain(proc.stderr)
 
         deadline = time.monotonic() + max(0.1, float(timeout))
         poll_interval = 0.05
@@ -832,6 +880,9 @@ def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj
                 break
             time.sleep(poll_interval)
 
+        if stderr_thread is not None:
+            stderr_thread.join(timeout=1.0)
+
         if cancelled:
             return None, [], "运行已取消：隔离脚本工作进程已安全终止。"
 
@@ -839,12 +890,10 @@ def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj
             return None, [], f"运行超时：脚本执行时间超过了限时 {timeout} 秒，隔离脚本工作进程已被强制终止。"
 
         stderr_text = ""
-        try:
-            _out, err_bytes = proc.communicate(timeout=1.0)
-            if err_bytes:
-                stderr_text = err_bytes.decode("utf-8", errors="replace").strip()
-        except Exception:
-            pass
+        if stderr_state["buf"]:
+            stderr_text = bytes(stderr_state["buf"]).decode("utf-8", errors="replace").strip()
+            if stderr_state["truncated"] and stderr_text:
+                stderr_text = f"...[stderr truncated]...\n{stderr_text}"
 
         if not os.path.isfile(response_path):
             detail = f"\n{stderr_text}" if stderr_text else ""
@@ -858,6 +907,13 @@ def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj
             return None, [], f"脚本 IPC 响应校验失败：{exc}"
     finally:
         _terminate_process_cleanly(proc)
+        if stderr_thread is not None and stderr_thread.is_alive():
+            stderr_thread.join(timeout=0.5)
+        if proc is not None and getattr(proc, "stderr", None) is not None:
+            try:
+                proc.stderr.close()
+            except Exception:
+                pass
         try:
             for root_d, _dirs, files in os.walk(run_dir):
                 for fname in files:

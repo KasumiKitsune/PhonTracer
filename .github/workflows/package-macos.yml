@@ -63,6 +63,7 @@ jobs:
         lipo -archs "dist/PhonTracer.app/Contents/Frameworks/modules/core/_native/libtg_bridge.dylib" | grep -q "arm64"
         codesign --verify --deep "dist/PhonTracer.app"
         codesign --verify --deep "dist/Toolkit.app"
+        python scripts/smoke_frozen_script_worker.py "dist/PhonTracer.app/Contents/MacOS/PhonTracer" "dist/Toolkit.app/Contents/MacOS/Toolkit"
 
     - name: 创建 macOS 磁盘映像
       run: |

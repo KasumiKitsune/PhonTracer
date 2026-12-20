@@ -196,7 +196,8 @@ def run_worker(request_path, response_path):
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) < 2:
-        sys.stderr.write("Usage: worker_main <request_json> <response_json>\n")
+        if sys.stderr is not None:
+            sys.stderr.write("Usage: worker_main <request_json> <response_json>\n")
         return 2
     return run_worker(args[0], args[1])
 
