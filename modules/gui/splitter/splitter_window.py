@@ -1,6 +1,7 @@
 """
 VisualSplitter window class, user events, zoom, audio playback, and cut operations.
 """
+import os
 import tkinter as tk
 from tkinter import messagebox, ttk
 import customtkinter as ctk
@@ -27,13 +28,34 @@ from modules.gui.canvas_controls import (
 from modules.data_utils import split_into_syllables
 from .canvas_minimap_mixin import CanvasMinimapMixin
 
+_TG_AUTO_CHAR_OPTION = "自动切分"
+_TG_DEFAULT_GROUP_OPTION = "默认分组"
+
 
 class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
-    def __init__(self, master, snd, icons=None, callback=None, existing_items=None, vad_segments=None, word_items=None, **kwargs):
+    def __init__(
+        self,
+        master,
+        snd,
+        icons=None,
+        callback=None,
+        existing_items=None,
+        vad_segments=None,
+        word_items=None,
+        textgrid_doc=None,
+        mode=None,
+        split_engine="auto",
+        **kwargs,
+    ):
         super().__init__(master)
-        self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 段落编辑器")
+        is_tg_import = (mode == 'textgrid_import') or (textgrid_doc is not None)
+        if is_tg_import:
+            self.title("PhonTracer - 导入标注预览（段落编辑器）")
+            w, h = 1020, 620
+        else:
+            self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 段落编辑器")
+            w, h = 950, 550
 
-        w, h = 950, 550
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
         x = (sw - w) // 2
@@ -47,12 +69,23 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         self.icons = icons or {}
         self.callback = callback
         self.wordlist = kwargs.get('wordlist', []) or []
+        self.textgrid_doc = textgrid_doc
+        self.split_engine = str(split_engine or "auto")
 
-        # 三种模式：
-        # 'edit'   - 已有字表匹配结果，微调边界
-        # 'review' - VAD 自动检测结果预览，可删除/试听/微调边界
-        # 'cut'    - 手动添加切分线（无 VAD 预检测时的兜底）
-        if existing_items:
+        # 四种模式：
+        # 'textgrid_import' - 长音频 TextGrid 导入预览与实时层映射/微调
+        # 'edit'            - 已有字表匹配结果，微调边界
+        # 'review'          - VAD 自动检测结果预览，可删除/试听/微调边界
+        # 'cut'             - 手动添加切分线（无 VAD 预检测时的兜底）
+        if is_tg_import:
+            self.mode = 'textgrid_import'
+            self.segments = []
+            self._tg_display_to_name = {}
+            self._tg_name_to_display = {}
+            self._tg_has_overlaps = False
+            self._tg_has_nonzero_start = False
+            self._tg_has_exceeds = False
+        elif existing_items:
             self.mode = 'edit'
             self.segments = []
             for source_seg in existing_items:
@@ -109,7 +142,10 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
 
         self.setup_ui()
         self.init_data()
-        self.update_dynamic_labels()
+        if self.mode == 'textgrid_import':
+            self._reload_textgrid_segments(reset_view=False)
+        else:
+            self.update_dynamic_labels()
         self._refresh_boundary_selector()
         self._update_a11y_status()
 
@@ -163,6 +199,8 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
             msg = "操作说明：【左键】添加切分线，【右键】删除最近线，【滚轮】滚动，【Ctrl+滚轮】缩放波形。"
         elif self.mode == 'review':
             msg = "VAD 自动检测完成。【右键】菜单操作，左键空白【拖拽拉框建段】，点击胶囊【试听】，拖拽红线【微调边界】。"
+        elif self.mode == 'textgrid_import':
+            msg = "拖拽【红线】微调词条边界，拖拽【蓝线】调整单字切分；点击胶囊【试听】，【右键】删段或新建，【空格】播放。"
         else:
             msg = "【右键】菜单操作。可拖动【蓝线】微调单字边界，左键空白【拖拽拉框建段】。空格试听，方向键选段。"
 
@@ -190,11 +228,31 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         self.btn_undo.pack(side=tk.RIGHT, padx=4, pady=8)
         self._update_undo_redo_buttons()
 
+        if self.mode in ('edit', 'textgrid_import'):
+            self.btn_refine_splits = CTkReleaseButton(
+                info_frame,
+                text="智能精修字界",
+                corner_radius=14,
+                height=28,
+                width=108,
+                fg_color=("#E0F2FE", "#0C4A6E"),
+                hover_color=("#BAE6FD", "#075985"),
+                text_color=("#0369A1", "#BAE6FD"),
+                text_color_disabled=("#94A3B8", "#64748B"),
+                font=("Microsoft YaHei", 12, "bold"),
+                command=self.on_refine_button_clicked,
+            )
+            self.btn_refine_splits.pack(side=tk.RIGHT, padx=(4, 6), pady=8)
+
+        # 2.5 TextGrid 导入预览：紧凑层映射与柔和智能提示栏
+        if self.mode == 'textgrid_import':
+            self._setup_textgrid_import_bar()
+
         # 2b. 键盘与单点辅助编辑工具条 (按钮高度 >= 28px)
         self.edit_bar = ctk.CTkFrame(self, height=40, fg_color=("#F1F5F9", "#1E293B"), corner_radius=0)
         self.edit_bar.pack(side=tk.TOP, fill=tk.X)
 
-        if self.mode in ('edit', 'review'):
+        if self.mode in ('edit', 'review', 'textgrid_import'):
             self.var_selected_bound = ctk.StringVar(value="起点")
             self.bound_selector = ctk.CTkOptionMenu(
                 self.edit_bar,
@@ -359,8 +417,9 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         self.zoom_slider.set(self.px_per_sec)
         self.zoom_slider.pack(side=tk.LEFT, padx=4)
 
-        # VS-UX-08: 先将“确认并应用”按钮 pack(side=tk.RIGHT, padx=20, pady=15)
-        btn_confirm = CTkReleaseButton(bottom_frame, text="确认并应用",
+        # VS-UX-08: 先将确认按钮 pack(side=tk.RIGHT, padx=20, pady=15)
+        confirm_text = "确认导入" if self.mode == 'textgrid_import' else "确认并应用"
+        btn_confirm = CTkReleaseButton(bottom_frame, text=confirm_text,
                                        fg_color=("#10B981", "#059669"),
                                        hover_color=("#059669", "#047857"),
                                        text_color="#FFFFFF",
@@ -373,14 +432,22 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         if self.mode == 'cut':
             self.lbl_count = ctk.CTkLabel(bottom_frame, text="当前切分点：0", font=("Microsoft YaHei", 13, "bold"), text_color=("#4B5563", "#9CA3AF"))
             self.lbl_count.pack(side=tk.RIGHT, padx=(0, 12))
-        elif self.mode in ('review', 'edit'):
+        elif self.mode in ('review', 'edit', 'textgrid_import'):
             self.lbl_count = ctk.CTkLabel(bottom_frame, text="", font=("Microsoft YaHei", 13, "bold"), text_color=("#4B5563", "#9CA3AF"))
             self.lbl_count.pack(side=tk.RIGHT, padx=(0, 12))
             self.update_review_count()
+            if self.mode in ('edit', 'textgrid_import'):
+                self.lbl_refine_notice = ctk.CTkLabel(
+                    bottom_frame,
+                    text="",
+                    font=("Microsoft YaHei", 12),
+                    text_color=("#0369A1", "#7DD3FC"),
+                )
+                self.lbl_refine_notice.pack(side=tk.RIGHT, padx=(0, 14))
 
         # 4. 中间主绘图容器 (内含 Minimap + 分割线 + 主 Canvas + 滚动条)
         self.main_frame = ctk.CTkFrame(self, fg_color=("#FFFFFF", "#1A1D24"), corner_radius=12, border_width=1, border_color=("#E5E7EB", "#374151"))
-        self.main_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=(15, 10))
+        self.main_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=(12 if self.mode == 'textgrid_import' else 15, 10))
 
         is_dark = (ctk.get_appearance_mode() == "Dark")
 
@@ -410,7 +477,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         self.canvas.bind("<Motion>", self.on_hover)
         self.canvas.bind("<Leave>", self.on_leave)
 
-        if self.mode in ('cut', 'review', 'edit'):
+        if self.mode in ('cut', 'review', 'edit', 'textgrid_import'):
             self.canvas.bind("<Button-3>", self.on_right_click)
             self.canvas.bind("<Button-2>", self.on_right_click)
 
@@ -551,7 +618,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         return opts
 
     def _refresh_boundary_selector(self):
-        if self.mode not in ('edit', 'review') or not hasattr(self, 'bound_selector'):
+        if self.mode not in ('edit', 'review', 'textgrid_import') or not hasattr(self, 'bound_selector'):
             return
         opts = self._get_bound_options_for_selected_seg()
         self._bound_options = opts
@@ -674,7 +741,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
 
     def insert_segment_at_cursor(self, target_time=None):
         """Insert a new segment at the playhead/cursor or nearest available blank gap."""
-        if self.mode not in ('edit', 'review'):
+        if self.mode not in ('edit', 'review', 'textgrid_import'):
             return False
         t_ref = self._get_cursor_or_playhead_time() if target_time is None else float(target_time)
         gap = self._find_blank_gap_bounds(t_ref)
@@ -711,7 +778,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         return True
 
     def toggle_delete_selected_segment(self):
-        if self.mode not in ('edit', 'review'):
+        if self.mode not in ('edit', 'review', 'textgrid_import'):
             return False
         if self.selected_seg_idx is None or not (0 <= self.selected_seg_idx < len(self.segments)):
             if not self.segments:
@@ -800,6 +867,362 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
     def _on_canvas_xscroll(self, low, high):
         self.scrollbar.set(low, high)
         self.update_minimap_viewport()
+
+    # --- TextGrid 导入预览：映射栏、提示胶囊与实时刷新 ---
+    def _build_tg_tier_display_maps(self, doc):
+        display_to_name = {}
+        name_to_display = {}
+        ordered_displays = []
+        used_displays = set()
+        tiers = getattr(doc, 'tiers', None) or []
+        for idx, t in enumerate(tiers):
+            t_name = str(getattr(t, 'name', '') or f"层 {idx + 1}")
+            t_kind = getattr(t, 'kind', 'interval')
+            base = f"{t_name}（标记点）" if t_kind == 'point' else t_name
+            disp = base
+            if disp in used_displays:
+                disp = f"{base} ({idx + 1})"
+            used_displays.add(disp)
+            display_to_name[disp] = t_name
+            if t_name not in name_to_display:
+                name_to_display[t_name] = disp
+            ordered_displays.append(disp)
+        return ordered_displays, display_to_name, name_to_display
+
+    def _setup_textgrid_import_bar(self):
+        doc = self.textgrid_doc
+        ordered_displays, display_to_name, name_to_display = self._build_tg_tier_display_maps(doc)
+        self._tg_display_to_name = display_to_name
+        self._tg_name_to_display = name_to_display
+
+        word_values = list(ordered_displays) if ordered_displays else ["（无可用层）"]
+        char_values = [_TG_AUTO_CHAR_OPTION] + list(ordered_displays)
+        group_values = [_TG_DEFAULT_GROUP_OPTION] + list(ordered_displays)
+
+        rec_word = getattr(doc, 'recommended_word_tier', None) if doc is not None else None
+        rec_char = getattr(doc, 'recommended_char_tier', None) if doc is not None else None
+        rec_group = getattr(doc, 'recommended_group_tier', None) if doc is not None else None
+
+        init_word = name_to_display.get(rec_word, word_values[0])
+        init_char = name_to_display.get(rec_char, _TG_AUTO_CHAR_OPTION) if rec_char else _TG_AUTO_CHAR_OPTION
+        init_group = name_to_display.get(rec_group, _TG_DEFAULT_GROUP_OPTION) if rec_group else _TG_DEFAULT_GROUP_OPTION
+
+        self._tg_word_var = ctk.StringVar(value=init_word)
+        self._tg_char_var = ctk.StringVar(value=init_char)
+        self._tg_group_var = ctk.StringVar(value=init_group)
+
+        diag = getattr(doc, 'diagnostics', None) if doc is not None else None
+        self._tg_has_overlaps = bool(
+            diag is not None and (getattr(diag, 'overlap_count', 0) > 0 or getattr(diag, 'tiny_overlap_count', 0) > 0)
+        )
+        self._tg_has_nonzero_start = bool(diag is not None and getattr(diag, 'has_nonzero_xmin', False))
+        self._tg_has_exceeds = bool(
+            diag is not None and (
+                getattr(diag, 'exceeds_audio_count', 0) > 0
+                or (self.duration > 0 and getattr(diag, 'xmax', 0.0) > self.duration + 1e-3)
+            )
+        )
+
+        self._tg_fix_overlaps_var = ctk.BooleanVar(value=True)
+        self._tg_shift_start_var = ctk.BooleanVar(value=False)
+        self._tg_clamp_audio_var = ctk.BooleanVar(value=True)
+
+        # 外层容器 + 顶部分割线
+        self.tg_bar_frame = ctk.CTkFrame(self, fg_color=("#FFFFFF", "#1A1D24"), corner_radius=0)
+        self.tg_bar_frame.pack(side=tk.TOP, fill=tk.X)
+
+        sep = ctk.CTkFrame(self.tg_bar_frame, height=1, fg_color=("#E5E7EB", "#2D3548"), corner_radius=0)
+        sep.pack(side=tk.TOP, fill=tk.X)
+
+        card = ctk.CTkFrame(
+            self.tg_bar_frame,
+            fg_color=("#F9FAFB", "#161A22"),
+            corner_radius=10,
+            border_width=1,
+            border_color=("#E5E7EB", "#2D3548"),
+        )
+        card.pack(fill=tk.X, padx=20, pady=(10, 0))
+
+        # 第一行：词条层 / 单字切分层 / 分组层 紧凑下拉栏
+        row_tiers = ctk.CTkFrame(card, fg_color="transparent")
+        row_tiers.pack(fill=tk.X, padx=14, pady=(9, 6))
+
+        opt_style = dict(
+            height=28,
+            corner_radius=8,
+            font=("Microsoft YaHei", 12),
+            dropdown_font=("Microsoft YaHei", 12),
+            fg_color=("#FFFFFF", "#262930"),
+            button_color=("#E5E7EB", "#374151"),
+            button_hover_color=("#D1D5DB", "#4B5563"),
+            text_color=("#111827", "#F3F4F6"),
+            dropdown_fg_color=("#FFFFFF", "#1F2430"),
+            dropdown_text_color=("#111827", "#F3F4F6"),
+            dropdown_hover_color=("#EFF6FF", "#2B3448"),
+        )
+
+        lbl_font = ("Microsoft YaHei", 12, "bold")
+        lbl_col = ("#374151", "#D1D5DB")
+
+        ctk.CTkLabel(row_tiers, text="词条层", font=lbl_font, text_color=lbl_col).pack(side=tk.LEFT, padx=(0, 6))
+        self.tg_word_menu = ctk.CTkOptionMenu(
+            row_tiers,
+            values=word_values,
+            variable=self._tg_word_var,
+            width=160,
+            command=self._on_tg_option_changed,
+            **opt_style,
+        )
+        self.tg_word_menu.pack(side=tk.LEFT, padx=(0, 16))
+
+        ctk.CTkLabel(row_tiers, text="单字切分层", font=lbl_font, text_color=lbl_col).pack(side=tk.LEFT, padx=(0, 6))
+        self.tg_char_menu = ctk.CTkOptionMenu(
+            row_tiers,
+            values=char_values,
+            variable=self._tg_char_var,
+            width=155,
+            command=self._on_tg_option_changed,
+            **opt_style,
+        )
+        self.tg_char_menu.pack(side=tk.LEFT, padx=(0, 16))
+
+        ctk.CTkLabel(row_tiers, text="分组层", font=lbl_font, text_color=lbl_col).pack(side=tk.LEFT, padx=(0, 6))
+        self.tg_group_menu = ctk.CTkOptionMenu(
+            row_tiers,
+            values=group_values,
+            variable=self._tg_group_var,
+            width=145,
+            command=self._on_tg_option_changed,
+            **opt_style,
+        )
+        self.tg_group_menu.pack(side=tk.LEFT, padx=(0, 12))
+
+        doc_path = getattr(doc, 'path', '') if doc is not None else ''
+        if doc_path:
+            fname = os.path.basename(doc_path)
+            if len(fname) > 28:
+                fname = fname[:25] + "…"
+            ctk.CTkLabel(
+                row_tiers,
+                text=fname,
+                font=("Microsoft YaHei", 11),
+                text_color=("#6B7280", "#9CA3AF"),
+            ).pack(side=tk.RIGHT, padx=(8, 0))
+
+        # 第二行：柔和智能提示胶囊条 + 按需复选框
+        row_notice = ctk.CTkFrame(card, fg_color="transparent")
+        row_notice.pack(fill=tk.X, padx=14, pady=(0, 9))
+
+        self.tg_notice_pill = ctk.CTkFrame(
+            row_notice,
+            corner_radius=12,
+            border_width=1,
+            fg_color=("#ECFDF5", "#064E3B"),
+            border_color=("#A7F3D0", "#065F46"),
+        )
+        self.tg_notice_pill.pack(side=tk.LEFT)
+        self.tg_notice_label = ctk.CTkLabel(
+            self.tg_notice_pill,
+            text="✓ 对齐良好",
+            font=("Microsoft YaHei", 12),
+            text_color=("#047857", "#A7F3D0"),
+            anchor="w",
+        )
+        self.tg_notice_label.pack(padx=12, pady=3)
+
+        # 按需展示极简修正复选框（只显示当前文件真正用得上的选项）
+        if self._tg_has_overlaps or self._tg_has_nonzero_start or self._tg_has_exceeds:
+            checks_frame = ctk.CTkFrame(row_notice, fg_color="transparent")
+            checks_frame.pack(side=tk.RIGHT)
+            chk_style = dict(
+                checkbox_width=16,
+                checkbox_height=16,
+                corner_radius=4,
+                border_width=2,
+                fg_color="#2563EB",
+                hover_color="#1D4ED8",
+                text_color=("#374151", "#E5E7EB"),
+                font=("Microsoft YaHei", 12),
+            )
+            if self._tg_has_overlaps:
+                self.chk_tg_overlaps = ctk.CTkCheckBox(
+                    checks_frame,
+                    text="平滑轻微重叠",
+                    variable=self._tg_fix_overlaps_var,
+                    command=self._on_tg_option_changed,
+                    **chk_style,
+                )
+                self.chk_tg_overlaps.pack(side=tk.LEFT, padx=(10, 0))
+            if self._tg_has_nonzero_start:
+                self.chk_tg_shift_start = ctk.CTkCheckBox(
+                    checks_frame,
+                    text="起点对齐音频开头",
+                    variable=self._tg_shift_start_var,
+                    command=self._on_tg_option_changed,
+                    **chk_style,
+                )
+                self.chk_tg_shift_start.pack(side=tk.LEFT, padx=(10, 0))
+            if self._tg_has_exceeds:
+                self.chk_tg_clamp_audio = ctk.CTkCheckBox(
+                    checks_frame,
+                    text="裁剪超出音频的部分",
+                    variable=self._tg_clamp_audio_var,
+                    command=self._on_tg_option_changed,
+                    **chk_style,
+                )
+                self.chk_tg_clamp_audio.pack(side=tk.LEFT, padx=(10, 0))
+
+    def _get_tg_extraction_options(self):
+        word_disp = self._tg_word_var.get() if getattr(self, '_tg_word_var', None) else None
+        char_disp = self._tg_char_var.get() if getattr(self, '_tg_char_var', None) else _TG_AUTO_CHAR_OPTION
+        group_disp = self._tg_group_var.get() if getattr(self, '_tg_group_var', None) else _TG_DEFAULT_GROUP_OPTION
+
+        word_tier_name = self._tg_display_to_name.get(word_disp)
+        char_tier_name = "" if char_disp == _TG_AUTO_CHAR_OPTION else self._tg_display_to_name.get(char_disp, "")
+        group_tier_name = "" if group_disp == _TG_DEFAULT_GROUP_OPTION else self._tg_display_to_name.get(group_disp, "")
+
+        fix_overlaps = bool(self._tg_fix_overlaps_var.get()) if getattr(self, '_tg_fix_overlaps_var', None) else True
+        shift_nonzero_xmin = bool(self._tg_shift_start_var.get()) if getattr(self, '_tg_shift_start_var', None) else False
+        clamp_to_audio = bool(self._tg_clamp_audio_var.get()) if getattr(self, '_tg_clamp_audio_var', None) else True
+
+        return {
+            'word_tier_name': word_tier_name,
+            'char_tier_name': char_tier_name,
+            'group_tier_name': group_tier_name,
+            'fix_overlaps': fix_overlaps,
+            'shift_nonzero_xmin': shift_nonzero_xmin,
+            'clamp_to_audio': clamp_to_audio,
+        }
+
+    def _on_tg_option_changed(self, _value=None):
+        self.stop_playback()
+        self._reload_textgrid_segments(reset_view=True)
+
+    def _reload_textgrid_segments(self, reset_view=True):
+        if self.mode != 'textgrid_import' or self.textgrid_doc is None:
+            return
+        from modules.core.textgrid_codec import extract_segments_from_document
+
+        opts = self._get_tg_extraction_options()
+        extracted = extract_segments_from_document(
+            self.textgrid_doc,
+            word_tier_name=opts['word_tier_name'],
+            char_tier_name=opts['char_tier_name'],
+            group_tier_name=opts['group_tier_name'],
+            audio_duration=self.duration,
+            fix_overlaps=opts['fix_overlaps'],
+            shift_nonzero_xmin=opts['shift_nonzero_xmin'],
+            clamp_to_audio=opts['clamp_to_audio'],
+        )
+
+        self.segments = []
+        for idx, item in enumerate(extracted):
+            start = float(item['start'])
+            end = float(item['end'])
+            lbl = str(item.get('label', '')).strip()
+            if not lbl or end <= start:
+                continue
+            grp = str(item.get('group', '导入内容') or '导入内容').strip() or '导入内容'
+            inner_splits = [float(t) for t in item.get('inner_splits', []) if start < float(t) < end]
+            chars_bounds = [list(pair) for pair in (item.get('chars_bounds') or [])]
+            seg = {
+                'id': idx,
+                'dyn_id': idx,
+                'start': start,
+                'end': end,
+                'label': lbl,
+                'dyn_label': lbl,
+                'group': grp,
+                'inner_splits': inner_splits,
+                'chars_bounds': chars_bounds,
+                'orig_start': start,
+                'orig_end': end,
+                'orig_inner_splits': list(inner_splits),
+                'orig_chars_bounds': [list(pair) for pair in chars_bounds],
+                'from_textgrid': True,
+                '_user_modified': False,
+            }
+            self._cache_seg_splits_by_count(seg)
+            self.segments.append(seg)
+
+        self.deleted_indices = set()
+        self.selected_seg_idx = None
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self._update_undo_redo_buttons()
+        self.update_dynamic_labels()
+        self.update_review_count()
+        self._refresh_textgrid_notices()
+        self._refresh_boundary_selector()
+        self._update_a11y_status()
+
+        if reset_view:
+            self.auto_fit_scale()
+        else:
+            self.render_canvas()
+            self.render_minimap()
+
+    def _refresh_textgrid_notices(self):
+        if self.mode != 'textgrid_import' or not hasattr(self, 'tg_notice_pill'):
+            return
+        kept = len(self.segments) - len(self.deleted_indices)
+        if kept <= 0:
+            self.tg_notice_pill.configure(
+                fg_color=("#FFFBEB", "#451A03"),
+                border_color=("#FDE68A", "#92400E"),
+            )
+            self.tg_notice_label.configure(
+                text="提示：当前所选词条层暂无可导入内容，请切换其他标注层",
+                text_color=("#B45309", "#FCD34D"),
+            )
+            return
+
+        notices = []
+        if self.textgrid_doc is not None:
+            try:
+                from modules.core.textgrid_codec import format_friendly_notices
+                opts = self._get_tg_extraction_options()
+                notices = format_friendly_notices(
+                    self.textgrid_doc,
+                    audio_duration=self.duration,
+                    fix_overlaps=opts['fix_overlaps'],
+                    shift_nonzero_xmin=opts['shift_nonzero_xmin'],
+                    clamp_to_audio=opts['clamp_to_audio'],
+                ) or []
+            except Exception:
+                notices = []
+
+        warn_texts = [str(n.get('text', '')).strip() for n in notices if n.get('level') == 'warn' and n.get('text')]
+        info_texts = [str(n.get('text', '')).strip() for n in notices if n.get('level') == 'info' and n.get('text')]
+        ok_texts = [str(n.get('text', '')).strip() for n in notices if n.get('level') == 'ok' and n.get('text')]
+
+        if warn_texts:
+            fg = ("#FFFBEB", "#451A03")
+            border = ("#FDE68A", "#92400E")
+            txt_col = ("#B45309", "#FCD34D")
+            msg = " · ".join(warn_texts[:2])
+            if "词条" not in msg:
+                msg = f"{msg} · 共 {kept} 个词条"
+        elif info_texts:
+            fg = ("#EFF6FF", "#172554")
+            border = ("#BFDBFE", "#1E3A8A")
+            txt_col = ("#1D4ED8", "#93C5FD")
+            msg = " · ".join(info_texts[:2])
+            if "词条" not in msg:
+                msg = f"{msg} · 共 {kept} 个词条"
+        else:
+            fg = ("#ECFDF5", "#064E3B")
+            border = ("#A7F3D0", "#065F46")
+            txt_col = ("#047857", "#A7F3D0")
+            base = ok_texts[0] if ok_texts else "对齐良好"
+            if not base.startswith("✓"):
+                base = f"✓ {base}"
+            msg = base if "词条" in base else f"{base} · 共 {kept} 个词条"
+
+        if len(msg) > 74:
+            msg = msg[:71] + "…"
+        self.tg_notice_pill.configure(fg_color=fg, border_color=border)
+        self.tg_notice_label.configure(text=msg, text_color=txt_col)
 
     def init_data(self):
         # VS-BUG-07: 保留全分辨率原始波形与采样率，用于极值包络分箱
@@ -922,6 +1345,19 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
             seg['inner_splits'] = []
 
     def update_dynamic_labels(self):
+        if self.mode == 'textgrid_import':
+            for i, seg in enumerate(self.segments):
+                if i in self.deleted_indices:
+                    self._cache_seg_splits_by_count(seg)
+                    seg['dyn_label'] = "已剔除"
+                    seg['dyn_id'] = None
+                else:
+                    lbl = str(seg.get('label') or '').strip() or f"词条{i + 1}"
+                    seg['label'] = lbl
+                    seg['dyn_label'] = lbl
+                    seg['dyn_id'] = i
+            return
+
         word_idx = 0
         for i, seg in enumerate(self.segments):
             if i in self.deleted_indices:
@@ -951,30 +1387,36 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                     word_idx += 1
 
     # --- 撤销 / 重做系统 (VS-UX-02) ---
-    def _push_undo_snapshot(self):
-        state = {
-            'segments': [
-                {
-                    'start': s['start'],
-                    'end': s['end'],
-                    'label': s.get('label', ''),
-                    'dyn_label': s.get('dyn_label', ''),
-                    'dyn_id': s.get('dyn_id'),
-                    'id': s.get('id'),
-                    'orig_start': s.get('orig_start', s['start']),
-                    'orig_end': s.get('orig_end', s['end']),
-                    'orig_inner_splits': list(s.get('orig_inner_splits', [])),
-                    'inner_splits': list(s.get('inner_splits', [])),
-                    '_user_modified': s.get('_user_modified', False),
-                    '_splits_by_count': {k: list(v) for k, v in s.get('_splits_by_count', {}).items()}
-                }
-                for s in self.segments
-            ],
+    def _clone_history_segment(self, s):
+        return {
+            'start': s['start'],
+            'end': s['end'],
+            'label': s.get('label', ''),
+            'dyn_label': s.get('dyn_label', ''),
+            'dyn_id': s.get('dyn_id'),
+            'id': s.get('id'),
+            'group': s.get('group', '导入内容'),
+            'orig_start': s.get('orig_start', s['start']),
+            'orig_end': s.get('orig_end', s['end']),
+            'orig_inner_splits': list(s.get('orig_inner_splits', [])),
+            'inner_splits': list(s.get('inner_splits', [])),
+            'chars_bounds': [list(p) for p in s.get('chars_bounds', [])],
+            'orig_chars_bounds': [list(p) for p in s.get('orig_chars_bounds', [])],
+            'from_textgrid': s.get('from_textgrid', False),
+            '_user_modified': s.get('_user_modified', False),
+            '_splits_by_count': {k: list(v) for k, v in s.get('_splits_by_count', {}).items()},
+        }
+
+    def _capture_history_state(self):
+        return {
+            'segments': [self._clone_history_segment(s) for s in self.segments],
             'deleted_indices': set(self.deleted_indices),
             'cuts': list(self.cuts),
-            'selected_seg_idx': self.selected_seg_idx
+            'selected_seg_idx': self.selected_seg_idx,
         }
-        self.undo_stack.append(state)
+
+    def _push_undo_snapshot(self):
+        self.undo_stack.append(self._capture_history_state())
         if len(self.undo_stack) > 50:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
@@ -983,29 +1425,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
     def undo(self, event=None):
         if not self.undo_stack:
             return "break"
-        curr_state = {
-            'segments': [
-                {
-                    'start': s['start'],
-                    'end': s['end'],
-                    'label': s.get('label', ''),
-                    'dyn_label': s.get('dyn_label', ''),
-                    'dyn_id': s.get('dyn_id'),
-                    'id': s.get('id'),
-                    'orig_start': s.get('orig_start', s['start']),
-                    'orig_end': s.get('orig_end', s['end']),
-                    'orig_inner_splits': list(s.get('orig_inner_splits', [])),
-                    'inner_splits': list(s.get('inner_splits', [])),
-                    '_user_modified': s.get('_user_modified', False),
-                    '_splits_by_count': {k: list(v) for k, v in s.get('_splits_by_count', {}).items()}
-                }
-                for s in self.segments
-            ],
-            'deleted_indices': set(self.deleted_indices),
-            'cuts': list(self.cuts),
-            'selected_seg_idx': self.selected_seg_idx
-        }
-        self.redo_stack.append(curr_state)
+        self.redo_stack.append(self._capture_history_state())
         if len(self.redo_stack) > 50:
             self.redo_stack.pop(0)
 
@@ -1016,29 +1436,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
     def redo(self, event=None):
         if not self.redo_stack:
             return "break"
-        curr_state = {
-            'segments': [
-                {
-                    'start': s['start'],
-                    'end': s['end'],
-                    'label': s.get('label', ''),
-                    'dyn_label': s.get('dyn_label', ''),
-                    'dyn_id': s.get('dyn_id'),
-                    'id': s.get('id'),
-                    'orig_start': s.get('orig_start', s['start']),
-                    'orig_end': s.get('orig_end', s['end']),
-                    'orig_inner_splits': list(s.get('orig_inner_splits', [])),
-                    'inner_splits': list(s.get('inner_splits', [])),
-                    '_user_modified': s.get('_user_modified', False),
-                    '_splits_by_count': {k: list(v) for k, v in s.get('_splits_by_count', {}).items()}
-                }
-                for s in self.segments
-            ],
-            'deleted_indices': set(self.deleted_indices),
-            'cuts': list(self.cuts),
-            'selected_seg_idx': self.selected_seg_idx
-        }
-        self.undo_stack.append(curr_state)
+        self.undo_stack.append(self._capture_history_state())
         if len(self.undo_stack) > 50:
             self.undo_stack.pop(0)
 
@@ -1047,29 +1445,17 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         return "break"
 
     def _apply_history_state(self, state):
-        self.segments = [
-            {
-                'start': s['start'],
-                'end': s['end'],
-                'label': s.get('label', ''),
-                'dyn_label': s.get('dyn_label', ''),
-                'dyn_id': s.get('dyn_id'),
-                'id': s.get('id'),
-                'orig_start': s.get('orig_start', s['start']),
-                'orig_end': s.get('orig_end', s['end']),
-                'orig_inner_splits': list(s.get('orig_inner_splits', [])),
-                'inner_splits': list(s.get('inner_splits', [])),
-                '_user_modified': s.get('_user_modified', False),
-                '_splits_by_count': {k: list(v) for k, v in s.get('_splits_by_count', {}).items()}
-            }
-            for s in state['segments']
-        ]
+        self.segments = [self._clone_history_segment(s) for s in state['segments']]
         self.deleted_indices = set(state['deleted_indices'])
         self.cuts = list(state['cuts'])
         self.selected_seg_idx = state.get('selected_seg_idx')
         self.update_dynamic_labels()
-        if self.mode in ('review', 'edit'):
+        if self.mode in ('review', 'edit', 'textgrid_import'):
             self.update_review_count()
+            if self.mode == 'textgrid_import':
+                self._refresh_textgrid_notices()
+            if self.mode in ('edit', 'textgrid_import'):
+                self._set_refine_notice("")
         elif self.mode == 'cut' and hasattr(self, 'lbl_count'):
             self.lbl_count.configure(text=f"当前切分点：{len(self.cuts)}")
         self.render_canvas()
@@ -1151,6 +1537,18 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
             total = len(self.segments)
             deleted = len(self.deleted_indices)
             kept = total - deleted
+            if self.mode == 'textgrid_import':
+                if deleted > 0:
+                    self.lbl_count.configure(
+                        text=f"共 {total} 个词条 | 将导入 {kept} 个 | 已移除 {deleted} 个",
+                        text_color=("#D97706", "#FBBF24"),
+                    )
+                else:
+                    self.lbl_count.configure(
+                        text=f"共 {total} 个词条",
+                        text_color=("#4B5563", "#9CA3AF"),
+                    )
+                return
             if deleted > 0:
                 self.lbl_count.configure(text=f"共 {total} 段 | 保留 {kept} 段 | 已移除 {deleted} 段", text_color=("#DC2626", "#F87171"))
             else:
@@ -1165,8 +1563,34 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         self.update_dynamic_labels()
         self.render_canvas()
         self.render_minimap()
-        if self.mode in ('review', 'edit'):
+        if self.mode in ('review', 'edit', 'textgrid_import'):
             self.update_review_count()
+            if self.mode == 'textgrid_import':
+                self._refresh_textgrid_notices()
+            if self.mode in ('edit', 'textgrid_import'):
+                self._set_refine_notice("")
+
+    def rename_segment_label_with_undo(self, seg_idx):
+        """在导入标注预览模式下修改单个词条文本"""
+        if not (0 <= seg_idx < len(self.segments)):
+            return
+        seg = self.segments[seg_idx]
+        cur_lbl = seg.get('label', '')
+        dlg = ctk.CTkInputDialog(text=f"当前词条：{cur_lbl}\n请输入新的词条文本：", title="修改词条文本")
+        new_lbl = dlg.get_input()
+        if new_lbl is None:
+            return
+        new_lbl = new_lbl.strip()
+        if not new_lbl or new_lbl == cur_lbl:
+            return
+        self._push_undo_snapshot()
+        seg['label'] = new_lbl
+        seg['dyn_label'] = new_lbl
+        seg['_user_modified'] = True
+        syls = split_into_syllables(new_lbl)
+        self._apply_syl_splits_with_cache(seg, len(syls))
+        self.render_canvas()
+        self.render_minimap()
 
     def reset_inner_splits_with_undo(self, seg_idx):
         """重置多音节词内部分割蓝线为均分"""
@@ -1184,18 +1608,131 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
             self._cache_seg_splits_by_count(seg)
             self.render_canvas()
 
+    def _set_refine_notice(self, message="", is_warning=False):
+        if hasattr(self, 'lbl_refine_notice') and self.lbl_refine_notice:
+            color = ("#B45309", "#FCD34D") if is_warning else ("#0369A1", "#7DD3FC")
+            self.lbl_refine_notice.configure(text=message, text_color=color)
+
+    def _compute_refined_segment_splits(self, seg):
+        from modules.audio_core import refine_segment_inner_splits
+
+        lbl = str(seg.get('dyn_label') or seg.get('label') or '').strip()
+        syls = split_into_syllables(lbl)
+        if len(syls) <= 1:
+            return None
+
+        start_t = float(seg['start'])
+        end_t = float(seg['end'])
+        if end_t <= start_t:
+            return None
+
+        result = refine_segment_inner_splits(
+            self.snd,
+            start_t,
+            end_t,
+            lbl,
+            engine=getattr(self, 'split_engine', 'auto'),
+        )
+        raw_splits = result.get('inner_splits') if isinstance(result, dict) else None
+        if raw_splits is None:
+            return None
+
+        new_splits = sorted(
+            float(t) for t in raw_splits
+            if start_t + 1e-4 < float(t) < end_t - 1e-4
+        )
+        if len(new_splits) != len(syls) - 1:
+            return None
+
+        raw_bounds = result.get('chars_bounds') if isinstance(result, dict) else None
+        if raw_bounds and len(raw_bounds) == len(syls):
+            chars_bounds = [[float(b[0]), float(b[1])] for b in raw_bounds]
+        else:
+            pts = [start_t] + new_splits + [end_t]
+            chars_bounds = [[pts[j], pts[j + 1]] for j in range(len(pts) - 1)]
+
+        return {'inner_splits': new_splits, 'chars_bounds': chars_bounds}
+
+    def _apply_refined_splits_to_segment(self, seg, refined):
+        seg['inner_splits'] = list(refined['inner_splits'])
+        seg['chars_bounds'] = [list(b) for b in refined['chars_bounds']]
+        seg['_user_modified'] = True
+        self._cache_seg_splits_by_count(seg)
+
+    def refine_segment_inner_splits_with_undo(self, seg_idx):
+        """对指定多字词条执行智能精修字界并写入撤销栈。"""
+        if self.mode not in ('edit', 'textgrid_import'):
+            return False
+        if not (0 <= seg_idx < len(self.segments)) or seg_idx in self.deleted_indices:
+            return False
+
+        seg = self.segments[seg_idx]
+        try:
+            refined = self._compute_refined_segment_splits(seg)
+        except Exception:
+            self._set_refine_notice("当前词条暂时无法精修字界", is_warning=True)
+            return False
+
+        if refined is None:
+            self._set_refine_notice("当前词条无需精修字界", is_warning=True)
+            return False
+
+        self._push_undo_snapshot()
+        self._apply_refined_splits_to_segment(seg, refined)
+        self.render_canvas()
+        self.render_minimap()
+        self._set_refine_notice("已精修 1 个词条的单字边界")
+        return True
+
+    def refine_all_inner_splits_with_undo(self):
+        """对全部有效多字词条执行智能精修字界并写入撤销栈。"""
+        if self.mode not in ('edit', 'textgrid_import'):
+            return 0
+
+        updates = []
+        for idx, seg in enumerate(self.segments):
+            if idx in self.deleted_indices:
+                continue
+            try:
+                refined = self._compute_refined_segment_splits(seg)
+            except Exception:
+                refined = None
+            if refined is not None:
+                updates.append((seg, refined))
+
+        if not updates:
+            self._set_refine_notice("当前没有需要精修的多字词条", is_warning=True)
+            return 0
+
+        self._push_undo_snapshot()
+        for seg, refined in updates:
+            self._apply_refined_splits_to_segment(seg, refined)
+        self.render_canvas()
+        self.render_minimap()
+        self._set_refine_notice(f"已精修 {len(updates)} 个词条的单字边界")
+        return len(updates)
+
+    def on_refine_button_clicked(self):
+        self.refine_all_inner_splits_with_undo()
+
     def add_segment_at(self, start, end):
+        default_lbl = f"新增词条{len(self.segments) + 1}" if self.mode == 'textgrid_import' else f'#{len(self.segments) + 1}'
         new_seg = {
             'start': start,
             'end': end,
-            'label': f'#{len(self.segments)+1}',
+            'label': default_lbl,
             '_user_modified': True
         }
-        if self.mode == 'edit':
+        if self.mode in ('edit', 'textgrid_import'):
             new_seg['orig_start'] = start
             new_seg['orig_end'] = end
             new_seg['orig_inner_splits'] = []
             new_seg['inner_splits'] = []
+        if self.mode == 'textgrid_import':
+            new_seg['group'] = '导入内容'
+            new_seg['chars_bounds'] = [[start, end]]
+            new_seg['orig_chars_bounds'] = [[start, end]]
+            new_seg['from_textgrid'] = True
 
         insert_idx = 0
         while insert_idx < len(self.segments) and self.segments[insert_idx]['start'] < start:
@@ -1213,8 +1750,12 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         self.selected_seg_idx = insert_idx
 
         self.update_dynamic_labels()
-        if self.mode in ('review', 'edit'):
+        if self.mode in ('review', 'edit', 'textgrid_import'):
             self.update_review_count()
+            if self.mode == 'textgrid_import':
+                self._refresh_textgrid_notices()
+            if self.mode in ('edit', 'textgrid_import'):
+                self._set_refine_notice("")
         self.render_canvas()
         self.render_minimap()
 
@@ -1233,7 +1774,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         canvas_y = self.canvas.canvasy(event.y)
         waveform_h = max(80, self.canvas_height - 24)
 
-        if self.mode in ('edit', 'review') and not self.dragging:
+        if self.mode in ('edit', 'review', 'textgrid_import') and not self.dragging:
             # VS-UX-04: 优先判断是否命中红线/蓝线 (tolerance 8px)，优先级高于胶囊！
             idx, bound, inner_idx = self._get_element_at_x(canvas_x, tolerance=8)
             if idx is not None:
@@ -1275,7 +1816,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         canvas_y = self.canvas.canvasy(event.y)
         time_sec = canvas_x / self.px_per_sec
 
-        if self.mode in ('edit', 'review'):
+        if self.mode in ('edit', 'review', 'textgrid_import'):
             # VS-UX-04: 优先判断线条拖拽 (tolerance 8px)，不被外溢胶囊拦截！
             idx, bound, inner_idx = self._get_element_at_x(canvas_x, tolerance=8)
             if idx is not None:
@@ -1461,7 +2002,7 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                 self.render_canvas()
                 if hasattr(self, 'lbl_count'):
                     self.lbl_count.configure(text=f"当前切分点：{len(self.cuts)}")
-        elif self.mode in ('review', 'edit'):
+        elif self.mode in ('review', 'edit', 'textgrid_import'):
             seg_idx = self._get_segment_at_x(canvas_x)
             time_sec = canvas_x / self.px_per_sec
 
@@ -1474,11 +2015,14 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                 if not is_deleted:
                     menu.add_command(label="试听此区段", command=lambda s=seg: self.play_segment(s['start'], s['end']))
                     menu.add_separator()
+                    if self.mode == 'textgrid_import':
+                        menu.add_command(label="修改词条文本", command=lambda idx=seg_idx: self.rename_segment_label_with_undo(idx))
                     menu.add_command(label="删除此区段", command=lambda idx=seg_idx: self.toggle_delete_segment(idx))
-                    if self.mode == 'edit':
+                    if self.mode in ('edit', 'textgrid_import'):
                         lbl = seg.get('dyn_label', seg.get('label', ''))
                         syls = split_into_syllables(lbl)
                         if len(syls) > 1:
+                            menu.add_command(label="智能精修字界", command=lambda idx=seg_idx: self.refine_segment_inner_splits_with_undo(idx))
                             menu.add_command(label="重置此段内部蓝线", command=lambda idx=seg_idx: self.reset_inner_splits_with_undo(idx))
                 else:
                     menu.add_command(label="恢复此区段", command=lambda idx=seg_idx: self.toggle_delete_segment(idx))
@@ -1662,6 +2206,13 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                 return messagebox.showwarning("提示", "至少需要保留一个区段。", parent=self)
             self.destroy()
             self.callback(kept_segments, False)
+        elif self.mode == 'textgrid_import':
+            kept_segments = self.build_confirmed_textgrid_segments()
+            if not kept_segments:
+                return messagebox.showwarning("提示", "当前没有可导入的词条，请调整标注层或保留至少一个词条。", parent=self)
+            self.destroy()
+            if self.callback:
+                self.callback(kept_segments)
         else:
             kept_segments = []
             for idx, seg in enumerate(self.segments):
@@ -1682,4 +2233,59 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                 })
             self.destroy()
             self.callback(kept_segments, True, len(self.deleted_indices))
+
+    def build_confirmed_textgrid_segments(self):
+        """组装用户在导入预览画布上最终确认的词条段落列表。"""
+        kept_segments = []
+        for idx, seg in enumerate(self.segments):
+            if idx in self.deleted_indices:
+                continue
+            start = float(seg['start'])
+            end = float(seg['end'])
+            if end <= start:
+                continue
+            lbl = str(seg.get('label') or seg.get('dyn_label') or '').strip()
+            if not lbl:
+                continue
+            grp = str(seg.get('group') or '导入内容').strip() or '导入内容'
+            inner_splits = sorted(
+                float(t) for t in seg.get('inner_splits', [])
+                if start < float(t) < end
+            )
+            orig_splits = seg.get('orig_inner_splits', [])
+            orig_chars = seg.get('chars_bounds') or []
+            is_mod = (
+                bool(seg.get('_user_modified'))
+                or abs(start - seg.get('orig_start', start)) > 1e-4
+                or abs(end - seg.get('orig_end', end)) > 1e-4
+                or len(inner_splits) != len(orig_splits)
+                or any(abs(a - b) > 1e-4 for a, b in zip(inner_splits, orig_splits))
+            )
+
+            if is_mod or not orig_chars:
+                if inner_splits:
+                    pts = [start] + inner_splits + [end]
+                    chars_bounds = [[pts[j], pts[j + 1]] for j in range(len(pts) - 1)]
+                else:
+                    syls = split_into_syllables(lbl)
+                    w_len = len(syls)
+                    if w_len > 1:
+                        pts = np.linspace(start, end, w_len + 1).tolist()
+                        chars_bounds = [[pts[j], pts[j + 1]] for j in range(w_len)]
+                        inner_splits = pts[1:-1]
+                    else:
+                        chars_bounds = [[start, end]]
+            else:
+                chars_bounds = [list(pair) for pair in orig_chars]
+
+            kept_segments.append({
+                'label': lbl,
+                'group': grp,
+                'start': start,
+                'end': end,
+                'chars_bounds': chars_bounds,
+                'inner_splits': inner_splits,
+                'from_textgrid': True,
+            })
+        return kept_segments
 

@@ -226,13 +226,26 @@ def test_example_wordlist_tone16_structure_and_real_acoustic_pipeline(tmp_path):
             assert snd.sampling_frequency == 24000.0
             assert snd.duration > 40.0
 
-            # 宏观 VAD 切分核验：传入 expected_count=32 应精准切出 32 个双字组语音段，且与 .teproj 高度吻合
-            vad_segs = macroscopic_vad(snd, expected_count=32)
-            assert len(vad_segs) == 32
+            # 宏观 VAD 切分核验：
+            # 1) 经典能量引擎与旧 .teproj 能量基线保持 <20ms 严格回归一致
             gt_segs = spk["current_macro_segments"]
             assert len(gt_segs) == 32
-            start_diffs = [abs(vad_segs[i][0] - gt_segs[i][0]) for i in range(5)]
+            vad_segs_classic = macroscopic_vad(snd, expected_count=32, engine="classic")
+            assert len(vad_segs_classic) == 32
+            start_diffs = [abs(vad_segs_classic[i][0] - gt_segs[i][0]) for i in range(5)]
             assert max(start_diffs) < 0.02
+
+            # 2) 默认智能声学引擎精准检出 32 段、边界单调合法并完整覆盖清辅音声母与词段主体
+            vad_segs_auto = macroscopic_vad(snd, expected_count=32)
+            assert len(vad_segs_auto) == 32
+            for idx_seg, (a_seg, g_seg) in enumerate(zip(vad_segs_auto, gt_segs)):
+                assert 0.0 <= a_seg[0] < a_seg[1] <= snd.duration + 1e-4
+                if idx_seg > 0:
+                    assert vad_segs_auto[idx_seg - 1][1] <= a_seg[0] + 1e-4
+                # 与基线词段存在充分重叠，且允许保留提前出现的清塞擦/清擦音声母起始
+                overlap = min(a_seg[1], g_seg[1]) - max(a_seg[0], g_seg[0])
+                assert overlap > 0.15
+                assert a_seg[0] <= g_seg[0] + 0.05
 
             # F0 提取核验：对前 3 个词条切片提取 F0 并与 .teproj 内置 Praat 基准对比
             lp = spk["last_params"]

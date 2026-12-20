@@ -176,10 +176,18 @@ class CLIAnalysisMixin:
         if len(syls) > 1:
             meta = {}
             p_data = item.get('pitch_data')
-            item['inner_splits'] = auto_split_inner_word(item['snd'], new_s, new_e, len(syls), pitch_data=p_data, output_meta=meta)
+            split_engine = item.get('split_engine', self.params.get('split_engine', 'auto'))
+            item['inner_splits'] = auto_split_inner_word(
+                item['snd'], new_s, new_e, len(syls),
+                pitch_data=p_data, output_meta=meta,
+                text=label, engine=split_engine,
+            )
             item['split_warnings'] = meta.get('split_warnings', [])
             item['split_confidence'] = meta.get('split_confidence', 1.0)
-            item['chars_bounds'] = auto_split_to_chars_bounds(item['snd'], new_s, new_e, item['inner_splits'], len(syls), self.params)
+            item['chars_bounds'] = auto_split_to_chars_bounds(
+                item['snd'], new_s, new_e, item['inner_splits'], len(syls),
+                self.params, text=label, engine=split_engine,
+            )
         else:
             item['inner_splits'] = []
             item['split_warnings'] = []
@@ -260,10 +268,18 @@ class CLIAnalysisMixin:
                 if len(syls) > 1:
                     meta = {}
                     p_data = item.get('pitch_data')
-                    item['inner_splits'] = auto_split_inner_word(item['snd'], item['start'], item['end'], len(syls), pitch_data=p_data, output_meta=meta)
+                    split_engine = item.get('split_engine', self.params.get('split_engine', 'auto'))
+                    item['inner_splits'] = auto_split_inner_word(
+                        item['snd'], item['start'], item['end'], len(syls),
+                        pitch_data=p_data, output_meta=meta,
+                        text=label, engine=split_engine,
+                    )
                     item['split_warnings'] = meta.get('split_warnings', [])
                     item['split_confidence'] = meta.get('split_confidence', 1.0)
-                    item['chars_bounds'] = auto_split_to_chars_bounds(item['snd'], item['start'], item['end'], item['inner_splits'], len(syls), item)
+                    item['chars_bounds'] = auto_split_to_chars_bounds(
+                        item['snd'], item['start'], item['end'], item['inner_splits'], len(syls),
+                        item, text=label, engine=split_engine,
+                    )
                 else:
                     item['inner_splits'] = []
                     item['split_warnings'] = []
@@ -329,14 +345,17 @@ class CLIAnalysisMixin:
                 syls = split_into_syllables(label)
                 if len(syls) > 1:
                     meta = {}
+                    split_engine = item.get('split_engine', self.params.get('split_engine', 'auto'))
                     item['inner_splits'] = auto_split_inner_word(
                         item['snd'], raw_s, raw_e, len(syls),
-                        pitch_data=pitch_data, output_meta=meta
+                        pitch_data=pitch_data, output_meta=meta,
+                        text=label, engine=split_engine,
                     )
                     item['split_warnings'] = meta.get('split_warnings', [])
                     item['split_confidence'] = meta.get('split_confidence', 1.0)
                     item['chars_bounds'] = auto_split_to_chars_bounds(
-                        item['snd'], raw_s, raw_e, item['inner_splits'], len(syls), self.params
+                        item['snd'], raw_s, raw_e, item['inner_splits'], len(syls),
+                        self.params, text=label, engine=split_engine,
                     )
                     if item['chars_bounds']:
                         mic_s = item['chars_bounds'][0][0]
