@@ -60,10 +60,10 @@ class ChartGroupRuleDialogMixin:
         }
         label_to_mode = {label: mode for mode, label in mode_to_label.items()}
 
+        from modules.ui_widgets import configure_accessible_dialog
         dialog = ctk.CTkToplevel(self)
         dialog.title("PhonTracer语音学标注与声学分析系统 V1.0 - 图表分组规则")
-        dialog.geometry("680x620")
-        dialog.resizable(False, False)
+        configure_accessible_dialog(dialog, 680, 620, center_on=self)
         dialog.transient(self)
         dialog.grab_set()
 

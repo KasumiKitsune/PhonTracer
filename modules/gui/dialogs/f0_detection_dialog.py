@@ -1,5 +1,6 @@
 import tkinter as tk
 import customtkinter as ctk
+from modules.ui_widgets import configure_accessible_dialog
 
 class F0DetectionDialog(ctk.CTkToplevel):
     def __init__(self, parent, app, p5, p10, p50, p90, p95, stable_count, stable_duration, cons_range, reco_range, fine_range, apply_scope="global"):
@@ -19,16 +20,6 @@ class F0DetectionDialog(ctk.CTkToplevel):
         self.apply_scope = apply_scope
 
         self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 估计 F0 分布与建议范围")
-        self.resizable(False, False)
-
-        # 居中显示
-        width, height = 580, 545
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = (screen_height - height) // 2
-        self.geometry(f"{width}x{height}+{x}+{y}")
-
         self.configure(fg_color=("#FFFFFF", "#1A1D24"))  # 浅色模式纯白，暗色模式深海蓝
 
         # 模态对话框
@@ -40,6 +31,8 @@ class F0DetectionDialog(ctk.CTkToplevel):
         accent_strip = ctk.CTkFrame(self, height=4, fg_color="#2563EB", corner_radius=0)
         accent_strip.pack(fill="x", side="top")
 
+        self._scroll_container = configure_accessible_dialog(self, 580, 545, scrollable=True, center_on=parent)
+
         self.font_title = ctk.CTkFont(family="Microsoft YaHei", size=15, weight="bold")
         self.font_subtitle = ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold")
         self.font_main = ctk.CTkFont(family="Microsoft YaHei", size=13)
@@ -49,8 +42,8 @@ class F0DetectionDialog(ctk.CTkToplevel):
 
     def setup_ui(self):
         # 主卡片容器
-        card = ctk.CTkFrame(self, fg_color="transparent")
-        card.pack(fill="both", expand=True, padx=20, pady=(12, 12))
+        card = ctk.CTkFrame(self._scroll_container, fg_color="transparent")
+        card.pack(fill="both", expand=True, padx=14, pady=(8, 12))
 
         # 头部标题
         lbl_title = ctk.CTkLabel(
@@ -206,17 +199,12 @@ class F0DetectionDialog(ctk.CTkToplevel):
         )
         btn_cancel.pack(side="bottom", pady=(10, 8))
 
-        # 动态自适应高度并居中
+        # 动态自适应高度并居中（受屏幕边界约束）
         self.update_idletasks()
         scaling = self._get_window_scaling() if hasattr(self, "_get_window_scaling") else 1.0
-        width = 580
-        req_logical_h = int((card.winfo_reqheight() + 28) / max(1.0, scaling))
+        req_logical_h = int((card.winfo_reqheight() + 36) / max(1.0, scaling))
         height = max(530, min(620, req_logical_h))
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = max(0, (screen_height - height) // 2)
-        self.geometry(f"{width}x{height}+{x}+{y}")
+        configure_accessible_dialog(self, 520, 400, scrollable=False, initial_w=600, initial_h=height, center_on=self.parent)
 
     def apply_and_close(self, floor, ceiling):
         self.destroy()

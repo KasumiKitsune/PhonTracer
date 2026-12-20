@@ -6,6 +6,7 @@ import customtkinter as ctk
 from PIL import Image
 from modules.version import __version__, APP_NAME
 from modules.core.paths import get_asset_path, get_exe_dir, resolve_sibling_command
+from modules.ui_widgets import configure_accessible_dialog
 
 class AboutDialog(ctk.CTkToplevel):
     def __init__(self, parent, check_update_callback):
@@ -14,33 +15,25 @@ class AboutDialog(ctk.CTkToplevel):
         self.check_update_callback = check_update_callback
         
         self.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__} - 关于")
-        self.resizable(False, False)
-        
-        # 居中显示
-        width, height = 460, 390
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = (screen_height - height) // 2
-        self.geometry(f"{width}x{height}+{x}+{y}")
-        
         self.configure(fg_color=("#F8FAFC", "#0F172A"))  # 浅色模式纯白，暗色模式深海蓝
-        
+
         # 模态对话框
         self.transient(parent)
         self.grab_set()
         self.focus_set()
-        
+
         # 顶部装饰线条
         accent_strip = ctk.CTkFrame(self, height=4, fg_color="#2563EB", corner_radius=0)
         accent_strip.pack(fill="x", side="top")
-        
+
+        self._scroll_container = configure_accessible_dialog(self, 460, 390, scrollable=True, center_on=parent)
+
         self.setup_ui()
 
     def setup_ui(self):
         # 1. 主卡片容器
-        card = ctk.CTkFrame(self, fg_color=("#FFFFFF", "#262930"), corner_radius=12, border_width=1, border_color=("#E5E7EB", "#374151"))
-        card.pack(fill="both", expand=True, padx=20, pady=(15, 20))
+        card = ctk.CTkFrame(self._scroll_container, fg_color=("#FFFFFF", "#262930"), corner_radius=12, border_width=1, border_color=("#E5E7EB", "#374151"))
+        card.pack(fill="both", expand=True, padx=14, pady=(10, 14))
         
         # 2. Logo 显示
         logo_w, logo_h = 75, 75

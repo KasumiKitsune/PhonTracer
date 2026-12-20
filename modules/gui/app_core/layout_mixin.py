@@ -6,7 +6,7 @@ from PIL import Image
 import tkinter as tk
 import customtkinter as ctk
 
-from modules.ui_widgets import CTkReleaseButton, ToolTip
+from modules.ui_widgets import CTkReleaseButton, ToolTip, create_icon_button
 from modules.project_tree import ProjectTreePanel
 from modules.spectrogram_panel import SpectrogramPanel
 from modules.core.paths import get_asset_path
@@ -215,7 +215,18 @@ class AppLayoutMixin:
         speaker_header = ctk.CTkFrame(self.speaker_frame, fg_color="transparent")
         speaker_header.pack(fill=tk.X, padx=15, pady=(10, 5))
         ctk.CTkLabel(speaker_header, text="发音人列表", font=self.font_title, text_color="#111827").pack(side=tk.LEFT)
-        CTkReleaseButton(speaker_header, text="", image=self.icons.get("plus"), width=24, height=24, command=self.on_add_speaker, fg_color="transparent", hover_color="#E5E7EB").pack(side=tk.RIGHT)
+        self.btn_add_speaker = create_icon_button(
+            speaker_header,
+            text="",
+            image=self.icons.get("plus"),
+            tooltip="添加发音人",
+            width=24,
+            height=24,
+            command=self.on_add_speaker,
+            fg_color="transparent",
+            hover_color="#E5E7EB",
+        )
+        self.btn_add_speaker.pack(side=tk.RIGHT)
         self.speaker_option_var = ctk.StringVar(value=self.active_speaker.name)
         self.speaker_dropdown = ctk.CTkOptionMenu(
             self.speaker_frame,
@@ -438,9 +449,9 @@ class AppLayoutMixin:
             text="检测",
             command=self.on_detect_f0_clicked,
             width=50,
-            height=22,
+            height=24,
             font=self.font_main,
-            corner_radius=11,
+            corner_radius=12,
             fg_color="#F3F4F6",
             text_color="#2563EB",
             hover_color="#E5E7EB"
@@ -488,9 +499,9 @@ class AppLayoutMixin:
             text="检测",
             command=self.on_detect_formant_clicked,
             width=50,
-            height=22,
+            height=24,
             font=self.font_main,
-            corner_radius=11,
+            corner_radius=12,
             fg_color="#F3F4F6",
             text_color="#2563EB",
             hover_color="#E5E7EB"

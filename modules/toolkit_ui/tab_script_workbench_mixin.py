@@ -95,7 +95,7 @@ class ScriptWorkbenchMixin:
 
         content = ctk.CTkFrame(self.tab_script, fg_color="transparent")
         content.pack(fill=tk.BOTH, expand=True, padx=16, pady=12)
-        content.grid_columnconfigure(0, weight=0)
+        content.grid_columnconfigure(0, weight=0, minsize=285)
         content.grid_columnconfigure(1, weight=1)
         content.grid_rowconfigure(0, weight=1)
 
@@ -104,7 +104,6 @@ class ScriptWorkbenchMixin:
         # ----------------------------------------------------
         left_panel = self._make_card(content, width=285)
         left_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
-        left_panel.pack_propagate(False)
 
         self._section_header(left_panel, "脚本库", subtitle=None, icon_text="05")
 
@@ -703,9 +702,9 @@ class ScriptWorkbenchMixin:
             log_header_frame,
             text="复制",
             width=48,
-            height=22,
+            height=24,
             font=ctk.CTkFont(family=self.font_family, size=11),
-            corner_radius=11,
+            corner_radius=12,
             fg_color=self.colors["primary_soft"],
             text_color=self.colors["primary"],
             hover_color=self.colors["border_strong"],
@@ -717,9 +716,9 @@ class ScriptWorkbenchMixin:
             log_header_frame,
             text="跳转到报错行",
             width=96,
-            height=22,
+            height=24,
             font=ctk.CTkFont(family=self.font_family, size=11, weight="bold"),
-            corner_radius=11,
+            corner_radius=12,
             fg_color="#FEE2E2",
             text_color="#DC2626",
             hover_color="#FECACA",

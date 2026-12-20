@@ -4,6 +4,7 @@ modules.toolkit_ui.dialogs_report: 导出研究方法报告与数据档案配置
 import tkinter as tk
 from tkinter import ttk
 import customtkinter as ctk
+from modules.ui_widgets import configure_accessible_dialog
 
 class ExportReportDialog(ctk.CTkToplevel):
     def __init__(self, parent, callback):
@@ -12,16 +13,6 @@ class ExportReportDialog(ctk.CTkToplevel):
         self.callback = callback
 
         self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 导出研究方法报告与数据档案")
-        self.resizable(False, False)
-
-        # Center the dialog
-        width, height = 450, 320
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = (screen_height - height) // 2
-        self.geometry(f"{width}x{height}+{x}+{y}")
-
         self.configure(fg_color=("#FFFFFF", "#1A1D24"))
 
         # Modal configuration
@@ -33,12 +24,14 @@ class ExportReportDialog(ctk.CTkToplevel):
         accent_strip = ctk.CTkFrame(self, height=4, fg_color="#10B981", corner_radius=0)
         accent_strip.pack(fill="x", side="top")
 
+        self._scroll_container = configure_accessible_dialog(self, 450, 340, scrollable=True, center_on=parent)
+
         self.setup_ui()
 
     def setup_ui(self):
         # Card container
-        card = ctk.CTkFrame(self, fg_color=("#FFFFFF", "#262930"), corner_radius=12, border_width=1, border_color=("#E5E7EB", "#374151"))
-        card.pack(fill="both", expand=True, padx=20, pady=(15, 20))
+        card = ctk.CTkFrame(self._scroll_container, fg_color=("#FFFFFF", "#262930"), corner_radius=12, border_width=1, border_color=("#E5E7EB", "#374151"))
+        card.pack(fill="both", expand=True, padx=14, pady=(10, 14))
 
         # Title label
         lbl_title = ctk.CTkLabel(
@@ -94,8 +87,8 @@ class ExportReportDialog(ctk.CTkToplevel):
             card,
             text="Excel 中附带完整 F0 / 共振峰缓存明细",
             variable=self.include_cache_var,
-            checkbox_width=18,
-            checkbox_height=18,
+            checkbox_width=24,
+            checkbox_height=24,
             corner_radius=1000,
             border_width=2,
             fg_color=("#2563EB", "#1D4ED8"),

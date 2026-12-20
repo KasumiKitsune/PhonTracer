@@ -3,9 +3,13 @@ PhonTracer GUI widgets subpackage.
 """
 from .ctk_patches import (
     PHONTRACER_THEME,
+    MIN_TARGET_SIZE,
+    is_icon_or_symbol_text,
     install_dynamic_checkbox_patch,
     CTkReleaseButton,
     ToolTip,
+    create_icon_button,
+    configure_accessible_dialog,
     AutoScrollbar,
 )
 from .dropdown_popover import (
@@ -30,9 +34,13 @@ from .text_context_menu import (
 
 __all__ = [
     "PHONTRACER_THEME",
+    "MIN_TARGET_SIZE",
+    "is_icon_or_symbol_text",
     "install_dynamic_checkbox_patch",
     "CTkReleaseButton",
     "ToolTip",
+    "create_icon_button",
+    "configure_accessible_dialog",
     "AutoScrollbar",
     "_ACTIVE_DROPDOWN_POPOVER",
     "_get_physical_screen_bounds",

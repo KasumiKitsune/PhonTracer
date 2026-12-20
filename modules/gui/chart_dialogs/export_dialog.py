@@ -865,14 +865,14 @@ class AcousticChartExportDialog(
         util_btn_frame2.pack(fill=tk.X, padx=8, pady=(2, 6))
 
         self.btn_toggle_sort = ctk.CTkButton(
-            util_btn_frame2, text="按样本量排序", width=88, height=22, corner_radius=11, font=self.font_small,
+            util_btn_frame2, text="按样本量排序", width=88, height=24, corner_radius=12, font=self.font_small,
             fg_color=("#E5E7EB", "#374151"), text_color=("#374151", "#E5E7EB"), hover_color=("#D1D5DB", "#4B5563"),
             command=self._toggle_groups_sorting
         )
         self.btn_toggle_sort.pack(side=tk.LEFT, padx=2)
 
         ctk.CTkLabel(util_btn_frame2, text="样本量 >", font=self.font_small).pack(side=tk.LEFT, padx=(8, 2))
-        self.entry_min_count = ctk.CTkEntry(util_btn_frame2, width=36, height=22, font=self.font_small, justify="center")
+        self.entry_min_count = ctk.CTkEntry(util_btn_frame2, width=36, height=24, font=self.font_small, justify="center")
         self.entry_min_count.insert(0, "0")
         self.entry_min_count.pack(side=tk.LEFT, padx=2)
         self.entry_min_count.bind("<KeyRelease>", lambda e: self._populate_groups_list())
@@ -2516,10 +2516,10 @@ class AcousticChartExportDialog(
         self._export_cancel_event = threading.Event()
         self._export_progress_queue = queue.Queue()
 
+        from modules.ui_widgets import configure_accessible_dialog
         prog = ctk.CTkToplevel(self)
         prog.title("PhonTracer语音学标注与声学分析系统 V1.0 - 导出进行中")
-        prog.geometry("380x150")
-        prog.resizable(False, False)
+        configure_accessible_dialog(prog, 380, 150, center_on=self)
         prog.transient(self)
         prog.attributes('-topmost', True)
         prog.protocol("WM_DELETE_WINDOW", self._cancel_export_job)

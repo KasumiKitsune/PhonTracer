@@ -3,6 +3,7 @@ import customtkinter as ctk
 import webbrowser
 from modules.updater import save_ignored_version
 from modules.version import APP_NAME, __version__
+from modules.ui_widgets import configure_accessible_dialog
 
 class UpdateDialog(ctk.CTkToplevel):
     def __init__(self, parent, info, is_manual=False):
@@ -16,17 +17,8 @@ class UpdateDialog(ctk.CTkToplevel):
         self.is_manual = is_manual
 
         self.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__} - 检查更新")
-        self.resizable(False, False)
-        
-        # 居中显示
-        width, height = 480, 440
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = (screen_height - height) // 2
-        self.geometry(f"{width}x{height}+{x}+{y}")
-        
         self.configure(fg_color=("#FFFFFF", "#1A1D24"))  # 浅色模式纯白，暗色模式深海蓝
+        configure_accessible_dialog(self, 480, 440, center_on=parent)
         
         # 设为临时窗口并聚焦
         self.transient(parent)

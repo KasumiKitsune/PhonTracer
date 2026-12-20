@@ -51,6 +51,19 @@ def install_dynamic_checkbox_patch():
 install_dynamic_checkbox_patch()
 
 
+MIN_TARGET_SIZE = 24
+
+
+def is_icon_or_symbol_text(text) -> bool:
+    """Return True if text is empty/None or a single non-alphanumeric symbol."""
+    if text is None:
+        return True
+    stripped = str(text).strip()
+    if not stripped:
+        return True
+    return len(stripped) == 1 and not stripped.isalnum()
+
+
 class CTkReleaseButton(ctk.CTkButton):
     """
     自定义按钮类，将 command 触发时机从“按下”改为“松开且在按钮范围内”。
@@ -58,6 +71,10 @@ class CTkReleaseButton(ctk.CTkButton):
     def __init__(self, master=None, **kwargs):
         # 1. 拦截 command 参数，防止父类在按下时触发
         self._release_command = kwargs.pop("command", None)
+        # 强制最小点击目标尺寸 (WCAG 2.2 SC 2.5.8: >= 24x24)
+        for dim_key in ("width", "height"):
+            if dim_key in kwargs and isinstance(kwargs[dim_key], (int, float)) and 0 < kwargs[dim_key] < MIN_TARGET_SIZE:
+                kwargs[dim_key] = MIN_TARGET_SIZE
         # 2. 调用父类初始化
         super().__init__(master, **kwargs)
         # 3. 绑定左键按下与松开事件至控件及其子控件，以防止下拉菜单等浮层关闭时产生的释放穿透问题
@@ -137,6 +154,7 @@ class ToolTip:
         self.text = text
         self.tipwindow = None
         self.id = None
+        self._from_focus = False
 
         # 递归绑定事件到所有内部子控件上，确保 100% 灵敏触发
         self._bind_widget(self.widget)
@@ -167,6 +185,8 @@ class ToolTip:
         try:
             w.bind("<Enter>", self.enter, add="+")
             w.bind("<Leave>", self.leave, add="+")
+            w.bind("<FocusIn>", self.focus_in, add="+")
+            w.bind("<FocusOut>", self.focus_out, add="+")
         except Exception:
             pass
 
@@ -178,6 +198,8 @@ class ToolTip:
                     try:
                         sub.bind("<Enter>", self.enter, add="+")
                         sub.bind("<Leave>", self.leave, add="+")
+                        sub.bind("<FocusIn>", self.focus_in, add="+")
+                        sub.bind("<FocusOut>", self.focus_out, add="+")
                     except Exception:
                         pass
 
@@ -188,11 +210,22 @@ class ToolTip:
         except Exception:
             pass
 
+    def set_text(self, text):
+        self.text = text
+        if self.tipwindow is not None:
+            try:
+                for child in self.tipwindow.winfo_children():
+                    if isinstance(child, tk.Label):
+                        child.configure(text=text)
+            except Exception:
+                pass
+
     def enter(self, event=None):
         # 进入新控件时，立即关掉并取消排队中的其他 ToolTip
         if ToolTip.active_tip and ToolTip.active_tip != self:
             ToolTip.active_tip.hidetip()
             ToolTip.active_tip = None
+        self._from_focus = False
         self.schedule()
 
     def leave(self, event=None):
@@ -207,6 +240,20 @@ class ToolTip:
                 return
         except Exception:
             pass
+        self._from_focus = False
+        self.unschedule()
+        self.hidetip()
+
+    def focus_in(self, event=None):
+        if ToolTip.active_tip and ToolTip.active_tip != self:
+            ToolTip.active_tip.hidetip()
+            ToolTip.active_tip = None
+        self._from_focus = True
+        self.unschedule()
+        self.showtip()
+
+    def focus_out(self, event=None):
+        self._from_focus = False
         self.unschedule()
         self.hidetip()
 
@@ -218,22 +265,44 @@ class ToolTip:
         id_ = self.id
         self.id = None
         if id_:
-            self.widget.after_cancel(id_)
+            try:
+                self.widget.after_cancel(id_)
+            except Exception:
+                pass
 
     def showtip(self, event=None):
+        try:
+            if not self.widget.winfo_exists():
+                return
+        except Exception:
+            return
+
         # 双重保险：显示前确认没有其他 ToolTip
         if ToolTip.active_tip and ToolTip.active_tip != self:
             ToolTip.active_tip.hidetip()
+        if self.tipwindow is not None:
+            self.hidetip()
 
         ToolTip.active_tip = self
         px, py = 0, 0
-        try:
-            px, py = self.widget.winfo_pointerxy()
-            x = px + 12
-            y = py + 16
-        except Exception:
-            x = self.widget.winfo_rootx() + 25
-            y = self.widget.winfo_rooty() + 25
+        if self._from_focus:
+            try:
+                rx = self.widget.winfo_rootx()
+                ry = self.widget.winfo_rooty()
+                rh = max(self.widget.winfo_height(), self.widget.winfo_reqheight())
+                x = rx
+                y = ry + rh + 4
+                py = ry
+            except Exception:
+                x, y = 25, 25
+        else:
+            try:
+                px, py = self.widget.winfo_pointerxy()
+                x = px + 12
+                y = py + 16
+            except Exception:
+                x = self.widget.winfo_rootx() + 25
+                y = self.widget.winfo_rooty() + 25
 
         self.tipwindow = tw = tk.Toplevel(self.widget)
         tw.wm_overrideredirect(True)
@@ -267,6 +336,115 @@ class ToolTip:
             tw.destroy()
         if ToolTip.active_tip == self:
             ToolTip.active_tip = None
+
+
+def create_icon_button(
+    master,
+    *,
+    tooltip=None,
+    text="",
+    button_cls=CTkReleaseButton,
+    accessible_name=None,
+    min_size=MIN_TARGET_SIZE,
+    **kwargs,
+):
+    """
+    创建带无障碍提示与最小点击热区约束的图标/符号按钮。
+    当 text 为空或单字符符号时，必须提供非空 tooltip，否则抛出 ValueError。
+    """
+    clean_tooltip = tooltip.strip() if isinstance(tooltip, str) else ""
+    if is_icon_or_symbol_text(text) and not clean_tooltip:
+        raise ValueError("Icon-only or symbol-only buttons require a non-empty tooltip.")
+
+    floor = max(MIN_TARGET_SIZE, int(min_size))
+    for dim_key in ("width", "height"):
+        val = kwargs.get(dim_key)
+        if val is None or (isinstance(val, (int, float)) and 0 < val < floor):
+            kwargs[dim_key] = floor
+
+    btn = button_cls(master, text=text, **kwargs)
+    try:
+        tk.Frame.configure(btn, takefocus=1)
+    except Exception:
+        pass
+
+    btn.accessible_name = (
+        accessible_name.strip()
+        if isinstance(accessible_name, str) and accessible_name.strip()
+        else (clean_tooltip or str(text).strip())
+    )
+    if clean_tooltip:
+        btn._tooltip = ToolTip(btn, clean_tooltip)
+    else:
+        btn._tooltip = None
+    return btn
+
+
+def configure_accessible_dialog(
+    window,
+    min_w,
+    min_h,
+    scrollable=False,
+    *,
+    initial_w=None,
+    initial_h=None,
+    center_on=None,
+    fg_color="transparent",
+):
+    """
+    以支持缩放与无裁切的方式配置对话框窗口：
+    - 启用 window.resizable(True, True)
+    - 依据 _get_window_scaling() 与 _get_physical_screen_bounds() 计算不超出屏幕的 minsize() 和初始几何尺寸
+    - 可选创建并返回 CTkScrollableFrame 容器，保证 150%-200% 缩放下可垂直滚动查看全部内容
+    """
+    window.resizable(True, True)
+
+    try:
+        scaling = float(window._get_window_scaling()) if hasattr(window, "_get_window_scaling") else 1.0
+    except Exception:
+        scaling = 1.0
+    scaling = max(0.5, scaling)
+
+    mon_left, mon_top, mon_right, mon_bottom = _get_physical_screen_bounds(window, scale=1.0)
+    mon_w_phys = max(320, mon_right - mon_left)
+    mon_h_phys = max(240, mon_bottom - mon_top)
+    avail_w = max(280, int(mon_w_phys / max(1.0, scaling)) - 40)
+    avail_h = max(180, int(mon_h_phys / max(1.0, scaling)) - 80)
+
+    eff_min_w = max(200, min(int(min_w), avail_w))
+    eff_min_h = max(100, min(int(min_h), avail_h))
+    window.minsize(eff_min_w, eff_min_h)
+
+    target_w = max(eff_min_w, min(int(initial_w if initial_w is not None else min_w), avail_w))
+    target_h = max(eff_min_h, min(int(initial_h if initial_h is not None else min_h), avail_h))
+
+    phys_w = int(round(target_w * scaling))
+    phys_h = int(round(target_h * scaling))
+    cx = cy = None
+    if center_on is not None:
+        try:
+            ref = center_on.winfo_toplevel()
+            ref_w = ref.winfo_width()
+            ref_h = ref.winfo_height()
+            if ref_w > 1 and ref_h > 1:
+                cx = ref.winfo_rootx() + (ref_w - phys_w) // 2
+                cy = ref.winfo_rooty() + (ref_h - phys_h) // 2
+        except Exception:
+            cx = cy = None
+
+    if cx is None or cy is None:
+        cx = mon_left + max(0, (mon_w_phys - phys_w) // 2)
+        cy = mon_top + max(0, (mon_h_phys - phys_h) // 2)
+
+    cx = max(mon_left, min(cx, max(mon_left, mon_right - phys_w)))
+    cy = max(mon_top, min(cy, max(mon_top, mon_bottom - phys_h)))
+    window.geometry(f"{target_w}x{target_h}+{cx}+{cy}")
+
+    if scrollable:
+        scroll_frame = ctk.CTkScrollableFrame(window, fg_color=fg_color)
+        scroll_frame.pack(fill="both", expand=True)
+        return scroll_frame
+    return None
 
 
 
