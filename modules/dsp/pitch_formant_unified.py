@@ -159,21 +159,50 @@ def _sample_preview_f0(
     pts: int = 11,
 ) -> List[float]:
     """统一 11 点（或指定点数）基频采样逻辑：使用 np.interp 线性插值，并在有效点距离 > 25ms 时归零。"""
-    preview_times = np.linspace(mic_s, mic_e, pts)
-    p_xs_arr = np.asarray(p_xs, dtype=float)
-    p_freqs_arr = np.asarray(p_freqs, dtype=float)
-    p_freqs_clean = np.where(np.isnan(p_freqs_arr) | (p_freqs_arr <= 0), 0.0, p_freqs_arr)
-
-    if len(p_xs_arr) == 0:
+    if pts <= 0:
+        return []
+    if p_xs is None or p_freqs is None:
         return [0.0] * pts
 
-    preview_f0 = np.interp(preview_times, p_xs_arr, p_freqs_clean).tolist()
-    valid_xs = p_xs_arr[p_freqs_clean > 0]
+    p_xs_arr = np.asarray(p_xs, dtype=float)
+    p_freqs_arr = np.asarray(p_freqs, dtype=float)
+    if p_xs_arr.ndim != 1:
+        p_xs_arr = p_xs_arr.ravel()
+    if p_freqs_arr.ndim != 1:
+        p_freqs_arr = p_freqs_arr.ravel()
+
+    n_pitch = min(len(p_xs_arr), len(p_freqs_arr))
+    if n_pitch == 0:
+        return [0.0] * pts
+    p_xs_arr = p_xs_arr[:n_pitch]
+    p_freqs_arr = p_freqs_arr[:n_pitch]
+
+    preview_times = np.linspace(mic_s, mic_e, pts)
+    t_lo = min(mic_s, mic_e)
+    t_hi = max(mic_s, mic_e)
+
+    lo = max(0, int(np.searchsorted(p_xs_arr, t_lo - 0.025, side="left")) - 1)
+    hi = min(n_pitch, int(np.searchsorted(p_xs_arr, t_hi + 0.025, side="right")) + 1)
+    local_xs = p_xs_arr[lo:hi]
+    local_freqs = p_freqs_arr[lo:hi]
+    local_freqs_clean = np.where(np.isnan(local_freqs) | (local_freqs <= 0), 0.0, local_freqs)
+
+    valid_xs = local_xs[local_freqs_clean > 0]
     if len(valid_xs) == 0:
         return [0.0] * pts
 
-    for j, t in enumerate(preview_times):
-        if np.min(np.abs(valid_xs - t)) > 0.025:
+    preview_f0 = np.interp(preview_times, local_xs, local_freqs_clean).tolist()
+    idxs = np.searchsorted(valid_xs, preview_times)
+    n_valid = len(valid_xs)
+    for j, (t, idx) in enumerate(zip(preview_times, idxs)):
+        dist = float("inf")
+        if idx < n_valid:
+            dist = valid_xs[idx] - t
+        if idx > 0:
+            left_dist = t - valid_xs[idx - 1]
+            if left_dist < dist:
+                dist = left_dist
+        if dist > 0.025:
             preview_f0[j] = 0.0
     return preview_f0
 
