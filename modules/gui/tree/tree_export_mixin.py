@@ -41,6 +41,10 @@ from modules.data_utils import (
 )
 from modules.export_service import UnifiedExportService
 from modules.anomaly_detection import detect_pitch_anomaly_points
+from modules.storage.archive_security import (
+    build_confined_export_path,
+    build_confined_prefixed_export_path,
+)
 from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
 from .tree_dialogs import (
     AnomalyWarningDialog,
@@ -268,12 +272,12 @@ class TreeExportMixin:
                             if mode == 'single':
                                 self._export_formant_table(out_path, all_speakers, include_chart=inc_chart, show_popup=False)
                             elif mode == 'separate':
-                                import os
+                                used_names = set()
                                 for s in all_speakers:
-                                    if os.path.isdir(out_path): s_out = os.path.join(out_path, f"{s.name}.xlsx")
+                                    if os.path.isdir(out_path):
+                                        s_out = build_confined_export_path(out_path, s.name, suffix=".xlsx", used_names=used_names)
                                     else:
-                                        base, ext = os.path.splitext(out_path)
-                                        s_out = f"{base}_{s.name}{ext}"
+                                        s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
                                     self._export_formant_table(s_out, [s], include_chart=inc_chart, show_popup=False)
                             elif mode == 'integrated':
                                 self._export_formant_table(out_path, all_speakers, include_chart=inc_chart, show_popup=False)
@@ -282,12 +286,12 @@ class TreeExportMixin:
                             if mode == 'single':
                                 self._export_txt(out_path, tree_structure=tree_structure)
                             elif mode == 'separate':
-                                import os
+                                used_names = set()
                                 for s in all_speakers:
-                                    if os.path.isdir(out_path): s_out = os.path.join(out_path, f"{s.name}.txt")
+                                    if os.path.isdir(out_path):
+                                        s_out = build_confined_export_path(out_path, s.name, suffix=".txt", used_names=used_names)
                                     else:
-                                        base, ext = os.path.splitext(out_path)
-                                        s_out = f"{base}_{s.name}{ext}"
+                                        s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
                                     s_struct = self._get_items_by_group_for_dict(s.items)
                                     orig_items = self.items
                                     self.items = s.items
@@ -320,31 +324,33 @@ class TreeExportMixin:
                         finally:
                             self.items = orig_items
                     elif mode == 'separate':
-                        import os
+                        used_names = set()
                         for s in all_speakers:
                             s_struct = self._get_items_by_group_for_dict(s.items)
                             orig_items = self.items
                             self.items = s.items
                             try:
                                 if format_mode == 'textgrid':
-                                    s_out = os.path.join(out_path, s.name)
+                                    s_out = build_confined_export_path(out_path, s.name, used_names=used_names)
                                     os.makedirs(s_out, exist_ok=True)
                                     is_batch = False
                                     if getattr(s, 'tab_mode', None) == "多条独立音频": is_batch = True
                                     if is_batch: self._export_textgrid_batch(s_out, tree_structure=s_struct)
-                                    else: self._export_textgrid_long(os.path.join(s_out, f"{s.name}.TextGrid"), tree_structure=s_struct)
+                                    else:
+                                        tg_out = build_confined_export_path(s_out, s.name, suffix=".TextGrid")
+                                        self._export_textgrid_long(tg_out, tree_structure=s_struct)
                                 elif format_mode == 'collection':
                                     if os.path.isdir(out_path):
-                                        s_out = os.path.join(out_path, f"{s.name}.Collection")
+                                        s_out = build_confined_export_path(out_path, s.name, suffix=".Collection", used_names=used_names)
                                     else:
-                                        base, ext = os.path.splitext(out_path)
-                                        s_out = f"{base}_{s.name}{ext or '.Collection'}"
+                                        s_out = build_confined_prefixed_export_path(out_path, s.name, default_ext=".Collection", used_names=used_names)
                                     self._export_praat_collection(s_out, tree_structure=s_struct, speaker=s)
                                 else:
-                                    if os.path.isdir(out_path): s_out = os.path.join(out_path, f"{s.name}.{'txt' if format_mode=='txt' else 'xlsx' if format_mode=='xlsx' else 'png'}")
+                                    if os.path.isdir(out_path):
+                                        s_ext = ".txt" if format_mode == 'txt' else ".xlsx" if format_mode == 'xlsx' else ".png"
+                                        s_out = build_confined_export_path(out_path, s.name, suffix=s_ext, used_names=used_names)
                                     else:
-                                        base, ext = os.path.splitext(out_path)
-                                        s_out = f"{base}_{s.name}{ext}"
+                                        s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
                                     if format_mode == 'txt': self._export_txt(s_out, tree_structure=s_struct)
                                     elif format_mode == 'xlsx': self._export_xlsx(s_out, include_chart=inc_chart, tree_structure=s_struct)
                                     elif format_mode == 'line_chart': self._export_line_chart(s_out, tree_structure=s_struct)
@@ -1315,20 +1321,21 @@ class TreeExportMixin:
                 if mode == 'single':
                     success = self._export_kde_heatmap(out, tree_structure=tree_structure, params=params)
                 elif mode == 'separate':
-                    import os
                     success = True
+                    used_names = set()
                     for s in all_speakers:
                         s_struct = self._get_items_by_group_for_dict(s.items)
                         orig_items = self.items
                         self.items = s.items
-                        if os.path.isdir(out):
-                            s_out = os.path.join(out, f"{s.name}.png")
-                        else:
-                            base, ext = os.path.splitext(out)
-                            s_out = f"{base}_{s.name}{ext}"
+                        try:
+                            if os.path.isdir(out):
+                                s_out = build_confined_export_path(out, s.name, suffix=".png", used_names=used_names)
+                            else:
+                                s_out = build_confined_prefixed_export_path(out, s.name, used_names=used_names)
 
-                        ret = self._export_kde_heatmap(s_out, tree_structure=s_struct, params=params)
-                        self.items = orig_items
+                            ret = self._export_kde_heatmap(s_out, tree_structure=s_struct, params=params)
+                        finally:
+                            self.items = orig_items
                         if not ret: success = False
                 else:
                     success = self._export_kde_heatmap_integrated(out, all_speakers, params=params)

@@ -19,6 +19,9 @@ from .archive_security import (
     validate_project_archive_members,
     safe_extract_zip,
     resolve_workspace_path,
+    ensure_confined_path,
+    build_confined_export_path,
+    build_confined_prefixed_export_path,
 )
 from .schema_migrator import (
     CURRENT_SCHEMA_VERSION,
@@ -78,6 +81,9 @@ __all__ = [
     "validate_project_archive_members",
     "safe_extract_zip",
     "resolve_workspace_path",
+    "ensure_confined_path",
+    "build_confined_export_path",
+    "build_confined_prefixed_export_path",
     "CURRENT_SCHEMA_VERSION",
     "ENGINE_PROTOCOL_VERSION",
     "SUPPORTED_PROJECT_VERSIONS",

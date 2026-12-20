@@ -15,6 +15,7 @@ import threading
 
 import numpy as np
 import matplotlib.pyplot as plt
+from modules.storage.archive_security import build_confined_export_path
 
 _GUI_IMPORT_ERROR = None
 
@@ -2617,12 +2618,18 @@ class AcousticChartExportDialog(
                 return
 
             jobs = []
+            used_names = set()
             for speaker in self.all_speakers:
                 data = self._extract_active_data([speaker])
                 if not data:
                     continue
                 name_suffix = "共振峰可视化图表" if self._is_formant_mode() else "声调可视化图表"
-                out_path = os.path.join(out_dir, f"{speaker.name}_{name_suffix}{ext}")
+                out_path = build_confined_export_path(
+                    out_dir,
+                    speaker.name,
+                    suffix=f"_{name_suffix}{ext}",
+                    used_names=used_names,
+                )
                 jobs.append({
                     "speaker_name": speaker.name,
                     "data": data,
