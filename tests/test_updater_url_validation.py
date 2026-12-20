@@ -117,6 +117,13 @@ def test_fetch_latest_release_rejects_invalid_feed_url_without_network():
         mock_urlopen.assert_not_called()
 
 
+def _fake_opener(response):
+    class _Opener:
+        def open(self, req, timeout=None):
+            return response
+    return _Opener()
+
+
 def test_fetch_latest_release_accepts_valid_release_payload():
     payload = json.dumps(
         {
@@ -127,7 +134,7 @@ def test_fetch_latest_release_accepts_valid_release_payload():
         }
     ).encode("utf-8")
 
-    with patch.object(urllib.request, "urlopen", return_value=_FakeHTTPResponse(payload)):
+    with patch.object(urllib.request, "build_opener", return_value=_fake_opener(_FakeHTTPResponse(payload))):
         info = fetch_latest_release()
 
     assert info == {
@@ -136,6 +143,28 @@ def test_fetch_latest_release_accepts_valid_release_payload():
         "changelog": "Bug fixes",
         "publish_date": "2026-01-15",
     }
+
+
+def test_redirect_handler_blocks_downgrade_and_untrusted_host():
+    from modules.updater import _StrictHttpsRedirectHandler
+
+    handler = _StrictHttpsRedirectHandler()
+    req = urllib.request.Request("https://api.github.com/repos/KasumiKitsune/PhonTracer/releases/latest")
+
+    # Rejects http:// downgrade
+    with pytest.raises(urllib.error.URLError):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://api.github.com/repos/KasumiKitsune/PhonTracer/releases/latest")
+
+    # Rejects untrusted host
+    with pytest.raises(urllib.error.URLError):
+        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/payload.json")
+
+    # Allows trusted HTTPS api.github.com redirect
+    redirected = handler.redirect_request(
+        req, None, 302, "Found", {}, "https://api.github.com/repositories/123/releases/latest"
+    )
+    assert redirected is not None
+    assert redirected.full_url == "https://api.github.com/repositories/123/releases/latest"
 
 
 @pytest.mark.parametrize(
@@ -179,13 +208,13 @@ def test_fetch_latest_release_accepts_valid_release_payload():
 )
 def test_fetch_latest_release_rejects_untrusted_or_non_string_download_urls(payload_obj):
     payload = json.dumps(payload_obj).encode("utf-8")
-    with patch.object(urllib.request, "urlopen", return_value=_FakeHTTPResponse(payload)):
+    with patch.object(urllib.request, "build_opener", return_value=_fake_opener(_FakeHTTPResponse(payload))):
         assert fetch_latest_release() is None
 
 
 def test_fetch_latest_release_rejects_oversized_response():
     oversized_payload = b"{" + (b" " * MAX_RESPONSE_BYTES) + b"}"
-    with patch.object(urllib.request, "urlopen", return_value=_FakeHTTPResponse(oversized_payload)):
+    with patch.object(urllib.request, "build_opener", return_value=_fake_opener(_FakeHTTPResponse(oversized_payload))):
         assert fetch_latest_release() is None
 
 

@@ -191,10 +191,18 @@ def test_single_pass_instrumentation_on_80_item_2_speaker_fixture(tmp_path: Path
             counts["teproj_namelist"] += 1
         return orig_namelist(self)
 
+    orig_zip_read = zipfile.ZipFile.read
+    orig_safe_read = item_inspector.safe_read_zip_member
+
     def wrapped_zip_read(self, name, *args, **kwargs):
         if id(self) in teproj_zip_instances:
             counts["teproj_read"] += 1
         return orig_zip_read(self, name, *args, **kwargs)
+
+    def wrapped_safe_read(zf, name, *args, **kwargs):
+        if id(zf) in teproj_zip_instances:
+            counts["teproj_read"] += 1
+        return orig_safe_read(zf, name, *args, **kwargs)
 
     def wrapped_np_load(*args, **kwargs):
         counts["np_load"] += 1
@@ -207,6 +215,7 @@ def test_single_pass_instrumentation_on_80_item_2_speaker_fixture(tmp_path: Path
     monkeypatch.setattr(zipfile.ZipFile, "__init__", wrapped_zip_init)
     monkeypatch.setattr(zipfile.ZipFile, "namelist", wrapped_namelist)
     monkeypatch.setattr(zipfile.ZipFile, "read", wrapped_zip_read)
+    monkeypatch.setattr(item_inspector, "safe_read_zip_member", wrapped_safe_read)
     monkeypatch.setattr(np, "load", wrapped_np_load)
     monkeypatch.setattr(item_inspector, "calculate_sha256", wrapped_sha256)
     monkeypatch.setattr(markdown_builder, "calculate_sha256", wrapped_sha256)

@@ -766,17 +766,27 @@ def auto_split_inner_word(
                     confidence = min(confidence, 0.5)
 
             if pitch_data is not None:
-                p_xs = pitch_data.get("xs")
-                p_freqs = pitch_data.get("freqs")
-                if p_xs is not None and p_freqs is not None and len(p_xs) > 0:
-                    for k in range(len(splits_with_bounds) - 1):
-                        c_s, c_e = splits_with_bounds[k], splits_with_bounds[k + 1]
-                        mask = (p_xs >= c_s) & (p_xs <= c_e)
-                        seg_freqs = p_freqs[mask]
-                        active_ratio = float(np.sum(seg_freqs > 0) / len(seg_freqs)) if len(seg_freqs) > 0 else 0.0
-                        if active_ratio < 0.30:
-                            warnings.append("low_f0_coverage")
-                            confidence = min(confidence, 0.5)
+                p_xs_raw = pitch_data.get("xs")
+                p_freqs_raw = pitch_data.get("freqs")
+                if p_xs_raw is not None and p_freqs_raw is not None:
+                    p_xs = np.asarray(p_xs_raw, dtype=float)
+                    p_freqs = np.asarray(p_freqs_raw, dtype=float)
+                    n_p = min(len(p_xs), len(p_freqs))
+                    if n_p > 0:
+                        p_xs = p_xs[:n_p]
+                        p_freqs = p_freqs[:n_p]
+                        for k in range(len(splits_with_bounds) - 1):
+                            c_s, c_e = splits_with_bounds[k], splits_with_bounds[k + 1]
+                            lo = int(np.searchsorted(p_xs, c_s, side="left"))
+                            hi = int(np.searchsorted(p_xs, c_e, side="right"))
+                            seg_freqs = p_freqs[lo:hi]
+                            if len(seg_freqs) > 0:
+                                active_ratio = float(np.sum(np.isfinite(seg_freqs) & (seg_freqs > 0)) / len(seg_freqs))
+                            else:
+                                active_ratio = 0.0
+                            if active_ratio < 0.30:
+                                warnings.append("low_f0_coverage")
+                                confidence = min(confidence, 0.5)
 
             if output_meta is not None:
                 output_meta["split_warnings"] = list(set(warnings))

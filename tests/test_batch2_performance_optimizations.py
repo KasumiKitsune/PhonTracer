@@ -315,9 +315,9 @@ def test_binary_search_pitch_equivalence_60k_frames():
     assert ref_s == pytest.approx(expected_s, abs=1e-12)
     assert ref_e == pytest.approx(expected_e, abs=1e-12)
 
-    # 2. auto_split_inner_word
+    # 2. auto_split_inner_word (classic engine matches legacy reference)
     meta = {}
-    splits = auto_split_inner_word(snd, t_min, t_max, word_len=4, pitch_data=pitch_data, output_meta=meta)
+    splits = auto_split_inner_word(snd, t_min, t_max, word_len=4, pitch_data=pitch_data, output_meta=meta, engine="classic")
     ref_splits, ref_warnings, ref_conf = _ref_auto_split_inner_word(snd, t_min, t_max, word_len=4, pitch_data=pitch_data)
     assert splits == ref_splits
     assert set(meta["split_warnings"]) == ref_warnings
