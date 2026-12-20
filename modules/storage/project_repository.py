@@ -81,7 +81,8 @@ ACOUSTIC_PARAM_KEYS = {
     'pitch_floor', 'pitch_ceiling', 'voicing_threshold',
     'formant_max_hz', 'formant_count', 'formant_window_length',
     'formant_pre_emphasis', 'formant_sample_strategy',
-    'show_f3', 'analysis_mode'
+    'show_f3', 'analysis_mode',
+    'vad_engine', 'split_engine',
 }
 
 
@@ -1083,7 +1084,12 @@ class ProjectManager(WorkspaceLockMixin):
 
             id_mapping[orig_id] = spk.id
 
-            spk.last_params = spk_data.get("last_params", spk.last_params)
+            restored_last_params = spk_data.get("last_params", spk.last_params)
+            if isinstance(restored_last_params, dict):
+                restored_last_params = dict(restored_last_params)
+                restored_last_params.setdefault("vad_engine", "auto")
+                restored_last_params.setdefault("split_engine", "auto")
+            spk.last_params = restored_last_params
             spk.tab_mode = spk_data.get("tab_mode", "多条独立音频")
             if "单条" in spk.tab_mode:
                 spk.tab_mode = "单条长音频"

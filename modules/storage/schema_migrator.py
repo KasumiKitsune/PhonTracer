@@ -41,23 +41,20 @@ def validate_project_version(state):
     return version
 
 
-def read_project_metadata_from_archive(zip_path):
-    if not zipfile.is_zipfile(zip_path):
-        raise ValueError("该文件不是有效的工程压缩包 (ZIP/teproj)")
-
-    with zipfile.ZipFile(zip_path, "r") as zip_file:
+def read_project_metadata_from_open_archive(zip_file, infos=None):
+    if infos is None:
         infos = validate_project_archive_members(zip_file)
-        info_by_name = {info.filename.replace("\\", "/"): info for info in infos}
-        project_info = info_by_name.get("project.json")
-        if project_info is None:
-            raise ValueError("工程文件损坏：未找到 project.json")
-        if project_info.file_size > MAX_PROJECT_JSON_BYTES:
-            raise ValueError("工程文件中的 project.json 过大")
+    info_by_name = {info.filename.replace("\\", "/"): info for info in infos}
+    project_info = info_by_name.get("project.json")
+    if project_info is None:
+        raise ValueError("工程文件损坏：未找到 project.json")
+    if project_info.file_size > MAX_PROJECT_JSON_BYTES:
+        raise ValueError("工程文件中的 project.json 过大")
 
-        with zip_file.open(project_info) as project_file:
-            raw = project_file.read(MAX_PROJECT_JSON_BYTES + 1)
-        if len(raw) > MAX_PROJECT_JSON_BYTES:
-            raise ValueError("工程文件中的 project.json 过大")
+    with zip_file.open(project_info) as project_file:
+        raw = project_file.read(MAX_PROJECT_JSON_BYTES + 1)
+    if len(raw) > MAX_PROJECT_JSON_BYTES:
+        raise ValueError("工程文件中的 project.json 过大")
 
     try:
         state = json.loads(raw.decode("utf-8"))
@@ -67,6 +64,16 @@ def read_project_metadata_from_archive(zip_path):
     if not isinstance(state, dict):
         raise ValueError("工程文件损坏：project.json 顶层必须是对象")
     validate_project_version(state)
+    return state, infos
+
+
+def read_project_metadata_from_archive(zip_path):
+    if not zipfile.is_zipfile(zip_path):
+        raise ValueError("该文件不是有效的工程压缩包 (ZIP/teproj)")
+
+    with zipfile.ZipFile(zip_path, "r") as zip_file:
+        state, infos = read_project_metadata_from_open_archive(zip_file)
+
     return state, [info.filename.replace("\\", "/") for info in infos]
 
 
@@ -291,7 +298,7 @@ def validate_and_load_project_resources(state, workspace_dir, *, decode_media=Tr
         cache_key = _resource_cache_key(cache_path)
         if target_keys is not None and cache_key not in target_keys:
             continue
-        with np.load(cache_path) as loaded:
+        with np.load(cache_path, allow_pickle=False) as loaded:
             missing = [key for key in required_keys if key not in loaded]
             if missing:
                 raise ValueError(f"工程缓存损坏：{os.path.basename(cache_path)} 缺少 {', '.join(missing)}")
@@ -645,7 +652,7 @@ def adapt_project_state(state: dict, workspace_dir: str):
                                 c_abs = resolve_workspace_path(c_pitch, workspace_dir)
                                 if os.path.isfile(c_abs):
                                     try:
-                                        with np.load(c_abs) as loaded:
+                                        with np.load(c_abs, allow_pickle=False) as loaded:
                                             if "xs" in loaded and "freqs" in loaded:
                                                 xs = loaded["xs"]
                                                 mask = (xs >= slice_start - 0.05) & (xs <= slice_end + 0.05)
@@ -667,7 +674,7 @@ def adapt_project_state(state: dict, workspace_dir: str):
                                 c_abs = resolve_workspace_path(c_formant, workspace_dir)
                                 if os.path.isfile(c_abs):
                                     try:
-                                        with np.load(c_abs) as loaded:
+                                        with np.load(c_abs, allow_pickle=False) as loaded:
                                             if "xs" in loaded and "f1" in loaded and "f2" in loaded:
                                                 xs = loaded["xs"]
                                                 mask = (xs >= slice_start - 0.05) & (xs <= slice_end + 0.05)

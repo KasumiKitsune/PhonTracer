@@ -26,7 +26,7 @@ except ImportError:
 
 from ..dsp.sound_loader import load_compatible_sound
 from ..dsp.pitch_formant_unified import extract_f0, extract_formants
-from .archive_security import validate_project_archive_members
+from .archive_security import safe_extract_zip, validate_project_archive_members
 from .schema_migrator import read_project_metadata_from_archive
 from .project_repository import ProjectManager, to_json_serializable
 
@@ -150,18 +150,7 @@ def summarize_project_patch(patch_result):
 
 def _extract_project(teproj_path, workspace_dir):
     with zipfile.ZipFile(teproj_path, "r") as zf:
-        infos = validate_project_archive_members(zf)
-        for member in infos:
-            normalized = member.filename.replace("\\", "/")
-            target = os.path.abspath(os.path.join(workspace_dir, *normalized.split("/")))
-            if os.path.commonpath([target, os.path.abspath(workspace_dir)]) != os.path.abspath(workspace_dir):
-                raise ProjectPatchError("工程文件包含非法路径。")
-            if member.is_dir():
-                os.makedirs(target, exist_ok=True)
-                continue
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            with zf.open(member) as source, open(target, "wb") as dest:
-                shutil.copyfileobj(source, dest)
+        safe_extract_zip(zf, workspace_dir)
 
 
 def _project_manager_for_validation(workspace_dir=None):

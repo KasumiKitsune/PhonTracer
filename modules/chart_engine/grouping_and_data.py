@@ -48,7 +48,7 @@ class ChartDataGroupingMixin:
                 self.project_tree.items = speaker.items
                 s_struct = self.project_tree._get_items_by_group_for_dict(speaker.items)
 
-                speaker_f0_pool = []
+                speaker_f0_chunks = []
                 speaker_items_temp = []
 
                 for grp_name, children in s_struct:
@@ -66,18 +66,9 @@ class ChartDataGroupingMixin:
                         if p_xs is None or p_freqs is None:
                             continue
 
-                        valid_f0_mask = np.isfinite(p_freqs) & (p_freqs > 0)
-                        active_ratio = np.mean(valid_f0_mask) if len(p_freqs) > 0 else 0.0
-
-                        if getattr(self, 'app', None) is not None and hasattr(self.app, '_scan_item_warnings_detailed'):
-                            try:
-                                spk_med = self.app._compute_speaker_median_f0(speaker) if hasattr(self.app, '_compute_speaker_median_f0') else None
-                                diag_w = self.app._scan_item_warnings_detailed(str(child), item, spk_median_f0=spk_med)
-                                warnings = [f'[警告] {iss}' for iss in (diag_w.get('issues') or [])]
-                            except Exception:
-                                warnings = item.get('warnings', [])
-                        else:
-                            warnings = item.get('warnings', [])
+                        p_freqs_arr = np.asarray(p_freqs, dtype=float)
+                        valid_f0_mask = np.isfinite(p_freqs_arr) & (p_freqs_arr > 0)
+                        active_ratio = np.mean(valid_f0_mask) if len(p_freqs_arr) > 0 else 0.0
 
                         speaker_items_temp.append({
                             'item_id': str(child),
@@ -91,20 +82,49 @@ class ChartDataGroupingMixin:
                             'raw_xs': p_xs,
                             'raw_freqs': p_freqs,
                             'active_ratio': active_ratio,
-                            'warnings': warnings,
+                            'warnings': item.get('warnings', []),
                             'raw_item': item,
                             **self._item_wordlist_metadata(item),
                         })
 
-                        speaker_f0_pool.extend([float(f) for f in p_freqs if np.isfinite(f) and f > 0])
+                        valid_f0 = p_freqs_arr[valid_f0_mask]
+                        if valid_f0.size > 0:
+                            speaker_f0_chunks.append(valid_f0)
 
+                speaker_f0_pool = (
+                    np.concatenate(speaker_f0_chunks)
+                    if speaker_f0_chunks
+                    else np.empty(0, dtype=float)
+                )
                 s_min, s_max = self._get_f0_normalization_bounds(speaker_f0_pool)
+
+                app_obj = getattr(self, 'app', None)
+                can_scan_warnings = app_obj is not None and hasattr(app_obj, '_scan_item_warnings_detailed')
+                spk_med = None
+                med_failed = False
+                if can_scan_warnings and speaker_items_temp and hasattr(app_obj, '_compute_speaker_median_f0'):
+                    try:
+                        spk_med = app_obj._compute_speaker_median_f0(speaker)
+                    except Exception:
+                        med_failed = True
 
                 def _normalize_freqs(f_arr):
                     return hz_to_t_value(f_arr, s_min, s_max, clip=True)
 
                 speaker_data_entries = []
                 for entry in speaker_items_temp:
+                    raw_item = entry['raw_item']
+                    if can_scan_warnings and not med_failed:
+                        try:
+                            diag_w = app_obj._scan_item_warnings_detailed(
+                                entry['item_id'], raw_item, spk_median_f0=spk_med
+                            )
+                            entry['warnings'] = [f'[警告] {iss}' for iss in (diag_w.get('issues') or [])]
+                        except Exception:
+                            entry['warnings'] = raw_item.get('warnings', [])
+                    else:
+                        entry['warnings'] = raw_item.get('warnings', [])
+
                     cleaned_syl_data = []
                     normalized_syl_data = []
                     for s_dur, freqs in entry['syl_data']:
