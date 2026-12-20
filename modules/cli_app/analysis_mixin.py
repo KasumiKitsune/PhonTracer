@@ -26,17 +26,25 @@ except ImportError:
 
 from modules.anomaly_detection import detect_pitch_anomaly_points
 from modules.audio_core import (
+    _sample_formants_helper,
     auto_split_inner_word,
     auto_split_to_chars_bounds,
     batch_process_worker,
+    build_worker_params_fingerprint,
     core_microscopic_vowel_nucleus,
     extract_f0,
     extract_formants,
     find_minimum_intensity_valley,
+    load_compatible_sound,
     macroscopic_vad,
     recalculate_bounds_fast,
 )
-from modules.cli_app.io_utils import _calc_preview_f0, _natural_sort_key, dumps_utf8
+from modules.cli_app.io_utils import (
+    _calc_preview_f0,
+    _natural_sort_key,
+    dumps_utf8,
+    is_worker_payload_complete,
+)
 from modules.data_utils import split_into_syllables
 from modules.formant_optimizer import FormantOptimizer
 from modules.report_generator import (
@@ -161,6 +169,17 @@ class CLIAnalysisMixin:
             return
 
         item = self.items[iid]
+        if item.get('missing') or not item.get('success', True):
+            self._emit(False, error="Item has no loaded audio data")
+            return
+        if 'snd' not in item or item['snd'] is None:
+            if hasattr(self, '_ensure_item_loaded'):
+                self._ensure_item_loaded(item, speaker=getattr(self, 'current_speaker', None))
+            elif item.get('path') and os.path.exists(str(item['path'])):
+                try:
+                    item['snd'] = load_compatible_sound(item['path'])
+                except Exception:
+                    pass
         if 'snd' not in item or item['snd'] is None:
             self._emit(False, error="Item has no loaded audio data")
             return
@@ -186,7 +205,7 @@ class CLIAnalysisMixin:
             item['split_confidence'] = meta.get('split_confidence', 1.0)
             item['chars_bounds'] = auto_split_to_chars_bounds(
                 item['snd'], new_s, new_e, item['inner_splits'], len(syls),
-                self.params, text=label, engine=split_engine,
+                self.params, pitch_data=p_data, text=label, engine=split_engine,
             )
         else:
             item['inner_splits'] = []
@@ -253,6 +272,15 @@ class CLIAnalysisMixin:
                         self._emit(False, error=f"Invalid value for {k}")
                         return
 
+        if updated and ('snd' not in item or item['snd'] is None):
+            if hasattr(self, '_ensure_item_loaded'):
+                self._ensure_item_loaded(item, speaker=getattr(self, 'current_speaker', None))
+            elif item.get('path') and os.path.exists(str(item['path'])):
+                try:
+                    item['snd'] = load_compatible_sound(item['path'])
+                except Exception:
+                    pass
+
         if updated and 'snd' in item and item['snd'] is not None:
             # Recompute pitch for this item
             try:
@@ -278,13 +306,18 @@ class CLIAnalysisMixin:
                     item['split_confidence'] = meta.get('split_confidence', 1.0)
                     item['chars_bounds'] = auto_split_to_chars_bounds(
                         item['snd'], item['start'], item['end'], item['inner_splits'], len(syls),
-                        item, text=label, engine=split_engine,
+                        item, pitch_data=p_data, text=label, engine=split_engine,
                     )
                 else:
                     item['inner_splits'] = []
                     item['split_warnings'] = []
                     item['split_confidence'] = 1.0
                     item['chars_bounds'] = [[item['start'], item['end']]]
+
+                if isinstance(item.get('params_fingerprint'), dict):
+                    item['params_fingerprint']['pitch_floor'] = item['pitch_floor']
+                    item['params_fingerprint']['pitch_ceiling'] = item['pitch_ceiling']
+                    item['params_fingerprint']['voicing_threshold'] = item['voicing_threshold']
 
                 # Re-evaluate warnings
                 preview_times = np.linspace(item['start'], item['end'], 11)
@@ -355,7 +388,7 @@ class CLIAnalysisMixin:
                     item['split_confidence'] = meta.get('split_confidence', 1.0)
                     item['chars_bounds'] = auto_split_to_chars_bounds(
                         item['snd'], raw_s, raw_e, item['inner_splits'], len(syls),
-                        self.params, text=label, engine=split_engine,
+                        self.params, pitch_data=pitch_data, text=label, engine=split_engine,
                     )
                     if item['chars_bounds']:
                         mic_s = item['chars_bounds'][0][0]
@@ -401,11 +434,17 @@ class CLIAnalysisMixin:
                 tasks.append({'path': item['path'], 'label': item.get('label', '')})
                 iids.append(iid)
 
+            submitted_params = dict(self.params)
+            submitted_trim = bool(submitted_params.get('trim_silence', True))
+            submitted_fps = {}
             futures = {}
             for i, t in enumerate(tasks):
+                submitted_fps[i] = build_worker_params_fingerprint(
+                    submitted_params, submitted_trim, label=t['label'], path=t['path']
+                )
                 f = self.executor.submit(
                     batch_process_worker,
-                    t['path'], self.params, self.params['trim_silence'], t['label']
+                    t['path'], submitted_params, submitted_trim, t['label']
                 )
                 futures[f] = i
 
@@ -429,17 +468,108 @@ class CLIAnalysisMixin:
                     item['preview_f0'] = res.get('preview_f0', [])
                     item['has_empty_data'] = res.get('has_empty_data', False)
 
-                    item['snd'] = parselmouth.Sound(res['path'])
-                    item['pitch_data'] = extract_f0(item['snd'], self.params)
+                    trim_now = bool(self.params.get('trim_silence', True))
+                    expected_fp = build_worker_params_fingerprint(
+                        self.params, trim_now, label=tasks[orig_idx]['label'], path=res.get('path', tasks[orig_idx]['path'])
+                    )
+                    if is_worker_payload_complete(res, expected_fp, submitted_fingerprint=submitted_fps.get(orig_idx)):
+                        item['pitch_data'] = res['pitch_data']
+                        if self.params.get('analysis_mode') == 'formant':
+                            item['formant_data'] = res.get('formant_data')
+                            item['preview_formants'] = res.get('preview_formants')
+                        else:
+                            if 'formant_data' in res:
+                                item['formant_data'] = res.get('formant_data')
+                            if 'preview_formants' in res:
+                                item['preview_formants'] = res.get('preview_formants')
+                    else:
+                        # Fallback to main-thread extraction only when payload is incomplete or stale
+                        snd = item.get('snd')
+                        if snd is None:
+                            snd = load_compatible_sound(res['path'])
+                            item['snd'] = snd
+
+                        worker_fp = res.get('params_fingerprint')
+                        fp_ok = (
+                            worker_fp == expected_fp
+                            if isinstance(worker_fp, dict)
+                            else submitted_fps.get(orig_idx) == expected_fp
+                        )
+                        pitch_data = res.get('pitch_data')
+                        has_pitch = (
+                            isinstance(pitch_data, dict)
+                            and pitch_data.get('xs') is not None
+                            and pitch_data.get('freqs') is not None
+                        )
+                        if not fp_ok or not has_pitch:
+                            pitch_data = extract_f0(snd, self.params)
+                        item['pitch_data'] = pitch_data
+
+                        mac_s = item.get('macro_start', res.get('macro_start', 0.0))
+                        mac_e = item.get('macro_end', res.get('macro_end'))
+                        if mac_e is None:
+                            mac_e = snd.get_total_duration()
+
+                        if not fp_ok or item.get('start') is None or item.get('end') is None:
+                            mic_s, mic_e, raw_s, raw_e = core_microscopic_vowel_nucleus(
+                                snd, pitch_data, mac_s, mac_e,
+                                self.params['db'], self.params['skip_front'], trim_now,
+                            )
+                        else:
+                            mic_s, mic_e = item['start'], item['end']
+                            raw_s = item.get('raw_start', mic_s)
+                            raw_e = item.get('raw_end', mic_e)
+
+                        has_splits = isinstance(res.get('inner_splits'), list)
+                        has_chars = isinstance(res.get('chars_bounds'), list) and len(res['chars_bounds']) > 0
+                        if not fp_ok or not has_splits or not has_chars:
+                            label = item.get('label', '')
+                            syls = split_into_syllables(label)
+                            if len(syls) > 1:
+                                meta = {}
+                                item['inner_splits'] = auto_split_inner_word(
+                                    snd, raw_s, raw_e, len(syls), pitch_data=pitch_data, output_meta=meta
+                                )
+                                item['split_warnings'] = meta.get('split_warnings', [])
+                                item['split_confidence'] = meta.get('split_confidence', 1.0)
+                                item['chars_bounds'] = auto_split_to_chars_bounds(
+                                    snd, raw_s, raw_e, item['inner_splits'], len(syls), self.params, pitch_data=pitch_data
+                                )
+                                if item['chars_bounds']:
+                                    mic_s = item['chars_bounds'][0][0]
+                                    mic_e = item['chars_bounds'][-1][1]
+                            else:
+                                item['inner_splits'] = []
+                                item['split_warnings'] = []
+                                item['split_confidence'] = 1.0
+                                item['chars_bounds'] = [[mic_s, mic_e]]
+
+                        item['start'], item['end'] = mic_s, mic_e
+                        item['raw_start'], item['raw_end'] = raw_s, raw_e
+
+                        if not fp_ok or not item.get('preview_f0'):
+                            preview_times = np.linspace(mic_s, mic_e, 11)
+                            item['preview_f0'] = _calc_preview_f0(preview_times, pitch_data['xs'], pitch_data['freqs'])
+                            item['has_empty_data'] = any(f == 0.0 for f in item['preview_f0'])
+
+                        if self.params.get('analysis_mode') == 'formant':
+                            has_formants = (
+                                isinstance(res.get('formant_data'), dict)
+                                and res['formant_data'].get('xs') is not None
+                                and res.get('preview_formants') is not None
+                            )
+                            if not fp_ok or not has_formants:
+                                try:
+                                    formant_data, preview_formants = _sample_formants_helper(snd, mic_s, mic_e, self.params)
+                                    item['formant_data'] = formant_data
+                                    item['preview_formants'] = preview_formants
+                                except Exception:
+                                    pass
+
                     item['pitch_floor'] = self.params['pitch_floor']
                     item['pitch_ceiling'] = self.params['pitch_ceiling']
                     item['voicing_threshold'] = self.params.get('voicing_threshold', 0.25)
-                    if self.params.get('analysis_mode') == 'formant':
-                        try:
-                            from modules.audio_core import extract_formants
-                            item['formant_data'] = extract_formants(item['snd'], self.params)
-                        except Exception:
-                            pass
+                    item['params_fingerprint'] = expected_fp
                 except Exception:
                     pass
 
