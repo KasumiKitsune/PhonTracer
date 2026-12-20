@@ -263,7 +263,10 @@
     }
     .pt-step-btn {
       appearance: none;
-      width: 22px;
+      width: 26px;
+      min-width: 26px;
+      min-height: 24px;
+      flex-shrink: 0;
       border: none;
       background-color: var(--bg-band);
       color: var(--ink-2);
@@ -2952,7 +2955,7 @@
     .pt-field { display: flex; flex-direction: column; gap: 4px; }
     .pt-field.is-hidden { display: none; }
     .pt-field label { font-size: 0.78rem; font-weight: 600; color: var(--ink-2); }
-    .pt-inline-inputs { display: inline-flex; align-items: center; gap: 4px; }
+    .pt-inline-inputs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
     .pt-input, .pt-select {
       height: 32px;
       padding: 4px 7px;
