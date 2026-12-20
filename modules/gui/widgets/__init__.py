@@ -27,6 +27,9 @@ from .context_menu import (
 from .text_context_menu import (
     bind_text_context_menu,
 )
+from .empty_state import (
+    EmptyStateOverlay,
+)
 
 __all__ = [
     "PHONTRACER_THEME",
@@ -34,6 +37,7 @@ __all__ = [
     "CTkReleaseButton",
     "ToolTip",
     "AutoScrollbar",
+    "EmptyStateOverlay",
     "_ACTIVE_DROPDOWN_POPOVER",
     "_get_physical_screen_bounds",
     "_close_active_dropdown_popover",

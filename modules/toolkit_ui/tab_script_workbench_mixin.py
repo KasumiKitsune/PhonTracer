@@ -21,7 +21,7 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from modules.core.paths import get_asset_path
-from modules.ui_widgets import bind_text_context_menu, _apply_custom_arrow
+from modules.ui_widgets import EmptyStateOverlay, bind_text_context_menu, _apply_custom_arrow
 from modules.project_manager import read_project_metadata_from_archive
 from modules.scripting.meta_parser import (
     SCRIPT_EDITOR_DEFAULT_DESC,
@@ -142,11 +142,23 @@ class ScriptWorkbenchMixin:
         # 列表框
         tree_frame = ctk.CTkFrame(left_panel, fg_color="transparent")
         tree_frame.pack(fill=tk.BOTH, expand=True, padx=12, pady=4)
+        self.script_tree_frame = tree_frame
 
         self.script_tree = CTkScriptList(tree_frame, font_family=self.font_family, colors=self.colors)
         self.script_tree.pack(fill=tk.BOTH, expand=True)
         self.script_tree.bind("<<TreeviewSelect>>", self.on_script_selected)
         self.script_tree.set_context_callback(self.show_script_context_menu)
+
+        self.script_empty_state = EmptyStateOverlay(
+            tree_frame,
+            title="未找到匹配脚本",
+            subtitle="当前搜索词或类型筛选无匹配脚本",
+            action_text="重置筛选",
+            action_command=self.reset_script_filters,
+            compact=True,
+            wraplength=210,
+            fg_color=self.colors["surface"],
+        )
 
         # 常用操作按钮
         act_frame1 = ctk.CTkFrame(left_panel, fg_color="transparent")
@@ -1082,6 +1094,24 @@ class ScriptWorkbenchMixin:
             messagebox.showerror("错误", f"复制失败：{e}")
 
 
+    def reset_script_filters(self):
+        if hasattr(self, "entry_script_search") and self.entry_script_search is not None:
+            self.entry_script_search.delete(0, tk.END)
+            try:
+                self.script_tree.focus_set()
+            except Exception:
+                pass
+            activate = getattr(self.entry_script_search, "_activate_placeholder", None)
+            if callable(activate):
+                try:
+                    activate()
+                except Exception:
+                    pass
+        if hasattr(self, "combo_script_type") and self.combo_script_type is not None:
+            self.combo_script_type.set("全部类型")
+        self.load_scripts_to_tree()
+
+
     def load_scripts_to_tree(self):
         from modules.script_manager import load_all_scripts
         self.local_scripts = load_all_scripts()
@@ -1091,6 +1121,7 @@ class ScriptWorkbenchMixin:
 
         search_term = self.entry_script_search.get().strip().lower()
         filter_type = self.combo_script_type.get()
+        visible_count = 0
 
         for s in self.local_scripts:
             name = s.get("name", "未命名")
@@ -1106,6 +1137,27 @@ class ScriptWorkbenchMixin:
                 continue
 
             self.script_tree.insert("", tk.END, iid=s["id"], text=name)
+            visible_count += 1
+
+        overlay = getattr(self, "script_empty_state", None)
+        if overlay is not None:
+            if visible_count == 0:
+                if search_term or filter_type != "全部类型":
+                    overlay.show(
+                        title="未找到匹配脚本",
+                        subtitle="当前搜索词或类型筛选无匹配脚本",
+                        action_text="重置筛选",
+                        action_command=self.reset_script_filters,
+                    )
+                else:
+                    overlay.show(
+                        title="暂无可用脚本",
+                        subtitle="点击新建脚本开始编写自定义分析流程",
+                        action_text="新建脚本",
+                        action_command=self.on_new_script,
+                    )
+            else:
+                overlay.hide()
 
         if self.selected_script_id and self.script_tree.exists(self.selected_script_id):
             self.script_tree.selection_set(self.selected_script_id)

@@ -14,6 +14,24 @@ from modules.data_utils import split_into_syllables
 
 class CanvasRendererMixin:
 
+    def _set_empty_axes_state(self, is_empty: bool):
+        for axis in (self.ax_nav, self.ax, self.ax2):
+            if axis is None:
+                continue
+            if is_empty:
+                axis.set_axis_off()
+            else:
+                axis.set_axis_on()
+        if not is_empty and self.ax2 is not None:
+            self.ax2.yaxis.set_label_position("right")
+            self.ax2.yaxis.tick_right()
+        overlay = getattr(self, "empty_state_overlay", None)
+        if overlay is not None:
+            if is_empty:
+                overlay.show()
+            else:
+                overlay.hide()
+
     def clear_canvas(self):
         self.dragging = None
         self.erasing = False
@@ -45,6 +63,7 @@ class CanvasRendererMixin:
         self.undo_stack.clear()
         self.redo_stack.clear()
         self._clear_playback_selection(redraw=False)
+        self._set_empty_axes_state(True)
         self.canvas.draw()
         self.var_t_start.set("0.000")
         self.var_t_end.set("0.000")
@@ -140,6 +159,7 @@ class CanvasRendererMixin:
             self.ax_nav.clear()
         self.ax.clear()
         self.ax2.clear()
+        self._set_empty_axes_state(False)
         # 显式将 ax2 的标签和刻度固定在右侧，防止 clear() 后回到左侧与 Frequency (Hz) 重叠
         self.ax2.yaxis.set_label_position("right")
         self.ax2.yaxis.tick_right()

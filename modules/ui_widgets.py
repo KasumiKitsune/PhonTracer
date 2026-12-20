@@ -20,6 +20,7 @@ from modules.gui.widgets import (
     make_context_menu,
     post_context_menu,
     bind_text_context_menu,
+    EmptyStateOverlay,
 )
 
 __all__ = [
@@ -28,6 +29,7 @@ __all__ = [
     "CTkReleaseButton",
     "ToolTip",
     "AutoScrollbar",
+    "EmptyStateOverlay",
     "_ACTIVE_DROPDOWN_POPOVER",
     "_get_physical_screen_bounds",
     "_close_active_dropdown_popover",

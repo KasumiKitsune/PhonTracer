@@ -10,7 +10,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from modules.ui_widgets import CTkReleaseButton, make_context_menu, post_context_menu
+from modules.ui_widgets import CTkReleaseButton, EmptyStateOverlay, make_context_menu, post_context_menu
 from modules.data_utils import split_into_syllables
 
 
@@ -154,6 +154,9 @@ class ToolbarNavMixin:
         ).pack(padx=6, pady=3)
 
         # --- 双层语谱图画布 (顶部全局波形导航条 ax_nav + 主语谱图 ax / ax2) ---
+        self.canvas_container = ctk.CTkFrame(center_frame, fg_color="white", corner_radius=0)
+        self.canvas_container.pack(fill=tk.BOTH, expand=True, padx=8, pady=6)
+
         self.fig = plt.Figure(figsize=(7, 5), facecolor='white')
         gs = self.fig.add_gridspec(
             2, 1, height_ratios=[1, 11], hspace=0.05, left=0.11, right=0.89, top=0.92, bottom=0.10
@@ -166,8 +169,8 @@ class ToolbarNavMixin:
         self.ax2.yaxis.set_label_position("right")
         self.ax2.yaxis.tick_right()
 
-        self.canvas = FigureCanvasTkAgg(self.fig, master=center_frame)
-        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True, padx=8, pady=6)
+        self.canvas = FigureCanvasTkAgg(self.fig, master=self.canvas_container)
+        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
         self.canvas.get_tk_widget().bind("<Button-2>", self._show_context_menu, add="+")
         self.canvas.get_tk_widget().bind("<Button-3>", self._show_context_menu, add="+")
         self.canvas.mpl_connect('button_press_event', self.on_press)
@@ -176,6 +179,20 @@ class ToolbarNavMixin:
         self.canvas.mpl_connect('scroll_event', self.on_scroll)
         self.canvas.mpl_connect('figure_leave_event', self.on_leave_fig)
         self.canvas.mpl_connect('draw_event', self.on_draw)
+
+        self.empty_state_overlay = EmptyStateOverlay(
+            self.canvas_container,
+            title="未加载声学条目",
+            subtitle="导入音频文件或打开已有工程，即可查看语谱图并编辑声学边界",
+            action_text="导入音频",
+            action_command=self.on_empty_import_audio_clicked,
+            secondary_action_text="打开工程",
+            secondary_action_command=self.on_import_project_clicked,
+            wraplength=340,
+            fg_color="white",
+        )
+        self._set_empty_axes_state(True)
+        self.canvas.draw()
 
         try:
             top_win = self.parent.winfo_toplevel()
@@ -498,6 +515,12 @@ class ToolbarNavMixin:
         if cur_snap is not None:
             self.undo_stack.append(cur_snap)
         self._restore_item_snapshot(next_snap)
+
+    def on_empty_import_audio_clicked(self):
+        if self.app and hasattr(self.app, 'load_long_audio'):
+            self.app.load_long_audio()
+        elif self.app and hasattr(self.app, 'load_batch_audio'):
+            self.app.load_batch_audio()
 
     def on_import_project_clicked(self):
         if self.app and hasattr(self.app, 'on_import_project'):
