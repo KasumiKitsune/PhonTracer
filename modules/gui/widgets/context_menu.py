@@ -7,7 +7,6 @@ import tkinter as tk
 import tkinter.font as tkfont
 import customtkinter as ctk
 
-from .ctk_patches import PHONTRACER_THEME
 from .dropdown_popover import _get_physical_screen_bounds
 
 

@@ -3,6 +3,12 @@ Compatibility facade for modules.gui.widgets.
 """
 from modules.gui.widgets import (
     PHONTRACER_THEME,
+    PHONTRACER_FONTS,
+    PHONTRACER_RADII,
+    PHONTRACER_TABLE,
+    theme_color,
+    build_toolkit_colors,
+    configure_treeview_style,
     install_dynamic_checkbox_patch,
     CTkReleaseButton,
     ToolTip,
@@ -31,6 +37,12 @@ from modules.gui.widgets import (
 
 __all__ = [
     "PHONTRACER_THEME",
+    "PHONTRACER_FONTS",
+    "PHONTRACER_RADII",
+    "PHONTRACER_TABLE",
+    "theme_color",
+    "build_toolkit_colors",
+    "configure_treeview_style",
     "install_dynamic_checkbox_patch",
     "CTkReleaseButton",
     "ToolTip",

@@ -19,6 +19,7 @@ from modules.speaker_manager import SpeakerManager
 from modules.project_manager import ProjectManager
 from modules.core.paths import get_asset_path
 from modules.core.ui_copy import FILETYPES_PROJECT, FILETYPES_PROJECT_IMPORT
+from modules.ui_widgets import PHONTRACER_THEME, PHONTRACER_FONTS
 
 
 def _startup_debug(message):
@@ -43,7 +44,7 @@ class AppBootstrapMixin:
         self.root.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__}")
         self.root.geometry("1200x700")
         self.root.minsize(1100, 650)
-        self.root.configure(fg_color="#F3F4F6")
+        self.root.configure(fg_color=PHONTRACER_THEME["bg_app"])
 
         # 设置窗口图标
         try:
@@ -150,13 +151,13 @@ class AppBootstrapMixin:
         self.root.protocol("WM_DELETE_WINDOW", on_closing)
 
         try:
-            self.font_title = ctk.CTkFont(family="Microsoft YaHei", size=15, weight="bold")
-            self.font_main = ctk.CTkFont(family="Microsoft YaHei", size=13)
-            self.font_code = ctk.CTkFont(family="Consolas", size=13)
+            self.font_title = ctk.CTkFont(family=PHONTRACER_FONTS["ui"], size=PHONTRACER_FONTS["sizes"]["title"], weight="bold")
+            self.font_main = ctk.CTkFont(family=PHONTRACER_FONTS["ui"], size=PHONTRACER_FONTS["sizes"]["body"])
+            self.font_code = ctk.CTkFont(family=PHONTRACER_FONTS["mono"], size=PHONTRACER_FONTS["sizes"]["body"])
         except Exception:
-            self.font_title = ("Microsoft YaHei", 15, "bold")
-            self.font_main = ("Microsoft YaHei", 13)
-            self.font_code = ("Consolas", 13)
+            self.font_title = (PHONTRACER_FONTS["ui"], PHONTRACER_FONTS["sizes"]["title"], "bold")
+            self.font_main = (PHONTRACER_FONTS["ui"], PHONTRACER_FONTS["sizes"]["body"])
+            self.font_code = (PHONTRACER_FONTS["mono"], PHONTRACER_FONTS["sizes"]["body"])
 
         self.setup_icons()
         self.setup_ui()

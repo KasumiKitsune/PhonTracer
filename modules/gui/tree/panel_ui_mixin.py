@@ -18,8 +18,17 @@ from modules.data_utils import (
     split_into_syllables,
 )
 from modules.anomaly_detection import detect_pitch_anomaly_points
-from modules.gui.theme_tokens import PHONTRACER_THEME
-from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, EmptyStateOverlay, make_context_menu, post_context_menu
+from modules.gui.theme_tokens import PHONTRACER_THEME, PHONTRACER_FONTS, PHONTRACER_RADII
+from modules.ui_widgets import (
+    configure_treeview_style,
+    bind_text_context_menu,
+    ToolTip,
+    CTkReleaseButton,
+    AutoScrollbar,
+    EmptyStateOverlay,
+    make_context_menu,
+    post_context_menu,
+)
 from .tree_dialogs import (
     AnomalyWarningDialog,
     ExclusionReasonDialog,
@@ -43,43 +52,41 @@ class TreePanelUIMixin:
     def setup_ui(self):
         right_sidebar = ctk.CTkFrame(self.parent, width=300, fg_color="transparent")
         right_sidebar.pack(side=tk.RIGHT, fill=tk.Y, padx=10, pady=10)
-        right_sidebar.pack_propagate(False)
 
-        self._tree_style = ttk.Style()
-        self._tree_style.theme_use("default")
-        self._tree_style.configure("Treeview", background="white", foreground="#374151", rowheight=30, fieldbackground="white", borderwidth=0, font=("Microsoft YaHei", 12))
-        self._tree_style.map('Treeview', background=[('selected', '#DBEAFE')], foreground=[('selected', '#1E3A8A')])
+        self._tree_style = configure_treeview_style(ttk.Style(), "Treeview", density="standard")
 
-        frame_list = ctk.CTkFrame(right_sidebar, fg_color="white", corner_radius=10)
+        frame_list = ctk.CTkFrame(right_sidebar, fg_color=PHONTRACER_THEME["surface_card"], corner_radius=PHONTRACER_RADII["card"], border_width=1, border_color=PHONTRACER_THEME["border_subtle"])
         frame_list.pack(side=tk.TOP, fill=tk.BOTH, expand=True, pady=(0, 5))
-        ctk.CTkLabel(frame_list, text="项目目录", font=self.font_title, text_color="#111827", anchor="w").pack(fill=tk.X, padx=15, pady=(15, 5))
+        ctk.CTkLabel(frame_list, text="项目目录", font=self.font_title, text_color=PHONTRACER_THEME["text_primary"], anchor="w").pack(fill=tk.X, padx=15, pady=(15, 5))
 
-        # 1. 展开/折叠/新增组 药丸型按钮行
+        # 1. 展开/折叠/新增组 按钮行
         ctrl_bar = ctk.CTkFrame(frame_list, fg_color="transparent")
         ctrl_bar.pack(fill=tk.X, padx=15, pady=(0, 5))
 
         btn_expand_all = ctk.CTkButton(
-            ctrl_bar, text="展开全部", width=60, height=26, corner_radius=13,
-            font=("Microsoft YaHei", 11), fg_color="#F3F4F6", text_color="#374151",
-            hover_color="#E5E7EB", command=self.expand_all
+            ctrl_bar, text="展开全部", width=60, height=28, corner_radius=PHONTRACER_RADII["control"],
+            font=(PHONTRACER_FONTS["ui"], PHONTRACER_FONTS["sizes"]["caption"]), fg_color=PHONTRACER_THEME["surface_muted"], text_color=PHONTRACER_THEME["text_secondary"],
+            hover_color=PHONTRACER_THEME["surface_hover"], border_width=1, border_color=PHONTRACER_THEME["border_subtle"], command=self.expand_all
         )
         btn_expand_all.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
         btn_collapse_all = ctk.CTkButton(
-            ctrl_bar, text="折叠全部", width=60, height=26, corner_radius=13,
-            font=("Microsoft YaHei", 11), fg_color="#F3F4F6", text_color="#374151",
-            hover_color="#E5E7EB", command=self.collapse_all
+            ctrl_bar, text="折叠全部", width=60, height=28, corner_radius=PHONTRACER_RADII["control"],
+            font=(PHONTRACER_FONTS["ui"], PHONTRACER_FONTS["sizes"]["caption"]), fg_color=PHONTRACER_THEME["surface_muted"], text_color=PHONTRACER_THEME["text_secondary"],
+            hover_color=PHONTRACER_THEME["surface_hover"], border_width=1, border_color=PHONTRACER_THEME["border_subtle"], command=self.collapse_all
         )
         btn_collapse_all.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
         btn_add_group = CTkReleaseButton(
             ctrl_bar, text="新增组", image=self.icons.get("plus"), compound="left",
-            width=60, height=26, corner_radius=13, command=self.add_new_group,
-            fg_color="#F3F4F6", text_color="#374151", hover_color="#E5E7EB"
+            width=60, height=28, corner_radius=PHONTRACER_RADII["control"], command=self.add_new_group,
+            fg_color=PHONTRACER_THEME["surface_muted"], text_color=PHONTRACER_THEME["text_secondary"], hover_color=PHONTRACER_THEME["surface_hover"],
+            border_width=1, border_color=PHONTRACER_THEME["border_subtle"]
         )
         btn_add_group.pack(side=tk.LEFT, expand=True, fill=tk.X)
+        ToolTip(btn_add_group, "新建分组以整理条目")
 
-        # 2. 搜索框与圆形筛选按钮行
+        # 2. 搜索框与筛选按钮行
         search_filter_frame = ctk.CTkFrame(frame_list, fg_color="transparent")
         search_filter_frame.pack(fill=tk.X, padx=15, pady=(5, 5))
 
@@ -93,10 +100,12 @@ class TreePanelUIMixin:
 
         self.entry_search = ctk.CTkEntry(
             search_box_frame, placeholder_text="搜索...",
-            font=("Microsoft YaHei", 12), height=32, fg_color="white", text_color="#1F2937",
-            border_width=1, border_color="#E5E7EB", corner_radius=16, width=100
+            font=(PHONTRACER_FONTS["ui"], PHONTRACER_FONTS["sizes"]["small"]), height=32,
+            fg_color=PHONTRACER_THEME["surface_card"], text_color=PHONTRACER_THEME["text_primary"],
+            border_width=1, border_color=PHONTRACER_THEME["border_subtle"], corner_radius=PHONTRACER_RADII["control"], width=100
         )
         self.entry_search.pack(fill=tk.X, expand=True)
+        bind_text_context_menu(self.entry_search)
         self.entry_search.bind("<KeyRelease>", self._on_search_entry_changed, add="+")
         self.entry_search.bind("<<Paste>>", lambda e: self.parent.after(1, self._on_search_entry_changed), add="+")
         self.entry_search.bind("<<Cut>>", lambda e: self.parent.after(1, self._on_search_entry_changed), add="+")
@@ -110,10 +119,10 @@ class TreePanelUIMixin:
             width=20,
             height=20,
             corner_radius=10,
-            font=("Microsoft YaHei", 12, "bold"),
+            font=(PHONTRACER_FONTS["ui"], PHONTRACER_FONTS["sizes"]["small"], "bold"),
             fg_color="transparent",
-            hover_color="#E5E7EB",
-            text_color="#6B7280",
+            hover_color=PHONTRACER_THEME["surface_hover"],
+            text_color=PHONTRACER_THEME["text_muted"],
             command=self.clear_search,
         )
         self.btn_clear_search.place_forget()
@@ -126,6 +135,7 @@ class TreePanelUIMixin:
             command=lambda: self._on_filter_btn_click("全部")
         )
         self.btn_filter_all.pack(side=tk.LEFT, padx=(0, 4))
+        ToolTip(self.btn_filter_all, "显示全部条目")
 
         self.btn_filter_warning = CanvasButton(
             search_filter_frame, size=36,
@@ -133,6 +143,7 @@ class TreePanelUIMixin:
             command=lambda: self._on_filter_btn_click("需检查")
         )
         self.btn_filter_warning.pack(side=tk.LEFT, padx=(0, 4))
+        ToolTip(self.btn_filter_warning, "仅显示需检查（存在异常）的条目")
 
         self.btn_filter_check = CanvasButton(
             search_filter_frame, size=36,
@@ -140,6 +151,7 @@ class TreePanelUIMixin:
             command=lambda: self._on_filter_btn_click("已修改")
         )
         self.btn_filter_check.pack(side=tk.LEFT)
+        ToolTip(self.btn_filter_check, "仅显示已手动修改的条目")
 
         # 3. 目录树容器
         tree_container = ctk.CTkFrame(frame_list, fg_color="transparent")

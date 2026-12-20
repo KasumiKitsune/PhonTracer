@@ -6,11 +6,74 @@ import json
 import logging
 import sys
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 import zipfile
 import customtkinter as ctk
 
-from modules.gui.theme_tokens import PHONTRACER_THEME
+from modules.gui.theme_tokens import (
+    PHONTRACER_THEME,
+    PHONTRACER_FONTS,
+    PHONTRACER_RADII,
+    PHONTRACER_TABLE,
+    theme_color,
+    build_toolkit_colors,
+)
+
+
+def configure_treeview_style(
+    style=None,
+    style_name: str = "Treeview",
+    density: str = "standard",
+    font_family: str = None,
+    bold_rows: bool = False,
+    layout_borderless: bool = True,
+    mode: str = "light",
+):
+    """Configure a unified ttk.Treeview style using PHONTRACER_THEME and PHONTRACER_TABLE."""
+    if style is None:
+        style = ttk.Style()
+    try:
+        if style.theme_use() != "default":
+            style.theme_use("default")
+    except Exception:
+        pass
+
+    spec = PHONTRACER_TABLE.get(density, PHONTRACER_TABLE["standard"])
+    family = font_family or PHONTRACER_FONTS["ui"]
+    row_font = (family, spec["font_size"], "bold") if bold_rows else (family, spec["font_size"])
+    heading_font = (family, spec["font_size"], "bold")
+
+    if layout_borderless and style_name == "Treeview":
+        try:
+            style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        except Exception:
+            pass
+
+    style.configure(
+        style_name,
+        font=row_font,
+        rowheight=spec["rowheight"],
+        background=theme_color("surface_card", mode),
+        fieldbackground=theme_color("surface_card", mode),
+        foreground=theme_color("text_primary", mode),
+        borderwidth=0,
+        relief="flat",
+    )
+    style.configure(
+        f"{style_name}.Heading",
+        font=heading_font,
+        background=theme_color("surface_subtle", mode),
+        foreground=theme_color("text_secondary", mode),
+        padding=spec["heading_padding"],
+        borderwidth=0,
+        relief="flat",
+    )
+    style.map(
+        style_name,
+        background=[("selected", theme_color("primary", mode))],
+        foreground=[("selected", theme_color("text_on_primary", mode))],
+    )
+    return style
 
 
 
@@ -222,8 +285,8 @@ class ToolTip:
         self.tipwindow = tw = tk.Toplevel(self.widget)
         tw.wm_overrideredirect(True)
         label = tk.Label(tw, text=self.text, justify=tk.LEFT,
-                         background="#374151", foreground="white", relief=tk.FLAT,
-                         borderwidth=0, font=("Microsoft YaHei", 10), padx=8, pady=5)
+                         background=theme_color("tooltip_bg"), foreground=theme_color("tooltip_fg"), relief=tk.FLAT,
+                         borderwidth=0, font=(PHONTRACER_FONTS["ui"], 10), padx=8, pady=5)
         label.pack(ipadx=1)
         try:
             tw.update_idletasks()

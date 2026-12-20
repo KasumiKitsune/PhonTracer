@@ -5,7 +5,14 @@ import tkinter as tk
 from tkinter import messagebox
 import customtkinter as ctk
 
-from modules.ui_widgets import _apply_custom_arrow, bind_text_context_menu, show_error_dialog
+from modules.ui_widgets import (
+    PHONTRACER_THEME,
+    PHONTRACER_FONTS,
+    PHONTRACER_RADII,
+    _apply_custom_arrow,
+    bind_text_context_menu,
+    show_error_dialog,
+)
 
 class AIPromptDialog(ctk.CTkToplevel):
     """
@@ -17,7 +24,7 @@ class AIPromptDialog(ctk.CTkToplevel):
         self.project_data = project_data
         self.script_type = script_type or "chart"
         self.colors = parent.colors
-        self.font_family = getattr(parent, "font_family", "Microsoft YaHei")
+        self.font_family = getattr(parent, "font_family", PHONTRACER_FONTS["ui"])
 
         self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 生成 AI 数据处理脚本提示词" if self.script_type == "data_process" else "PhonTracer语音学标注与声学分析系统 V1.0 - 生成 AI 脚本提示词")
         self.geometry("620x620")
@@ -32,16 +39,16 @@ class AIPromptDialog(ctk.CTkToplevel):
         self.transient(parent)
         self.grab_set()
 
-        self.configure(fg_color=("#F9FAFB", "#1A1D24"))
+        self.configure(fg_color=PHONTRACER_THEME["bg_app"])
 
         # 顶边条
-        accent_strip = ctk.CTkFrame(self, height=4, fg_color="#6366F1", corner_radius=0)
+        accent_strip = ctk.CTkFrame(self, height=4, fg_color=PHONTRACER_THEME["accent_text"], corner_radius=0)
         accent_strip.pack(fill="x", side="top")
 
         self.setup_ui()
 
     def _section_label(self, parent, text):
-        lbl = ctk.CTkLabel(parent, text=text, font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), text_color="#374151")
+        lbl = ctk.CTkLabel(parent, text=text, font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["body"], weight="bold"), text_color=PHONTRACER_THEME["text_secondary"])
         lbl.pack(anchor="w", padx=10, pady=(15, 2))
 
     def _make_option_menu(self, parent, values, variable, command=None):
@@ -187,36 +194,41 @@ class AIPromptDialog(ctk.CTkToplevel):
             preview_header,
             text="复制",
             width=54,
-            height=24,
-            font=ctk.CTkFont(family=self.font_family, size=11),
-            corner_radius=12,
-            fg_color=self.colors["primary_soft"],
-            text_color=self.colors["primary"],
-            hover_color=self.colors["border_strong"],
+            height=26,
+            font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["caption"], weight="bold"),
+            corner_radius=PHONTRACER_RADII["control"],
+            fg_color=PHONTRACER_THEME["accent_soft"],
+            text_color=PHONTRACER_THEME["accent_text"],
+            hover_color=PHONTRACER_THEME["accent_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["accent_border"],
             command=self.copy_prompt_preview
         )
         self.btn_copy_prompt_preview.pack(side="right", padx=(5, 0))
 
         self.txt_preview = ctk.CTkTextbox(
-            scroll, height=190, font=ctk.CTkFont(family="Consolas", size=11),
+            scroll, height=190, font=ctk.CTkFont(family=PHONTRACER_FONTS["mono"], size=PHONTRACER_FONTS["sizes"]["caption"]),
             border_width=1,
-            border_color=("#D1D5DB", "#374151"),
-            fg_color=("#FFFFFF", "#262930"),
-            text_color=("#111827", "#F9FAFB")
+            border_color=PHONTRACER_THEME["border_strong"],
+            fg_color=PHONTRACER_THEME["surface_card"],
+            text_color=PHONTRACER_THEME["text_primary"],
+            corner_radius=PHONTRACER_RADII["control"],
         )
         self.txt_preview.pack(fill="x", padx=10, pady=5)
         bind_text_context_menu(self.txt_preview)
 
         btn_cancel = ctk.CTkButton(
-            bottom_frame, text="取消", fg_color="#F3F4F6", text_color="#1F2937", hover_color="#E5E7EB",
-            font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), height=36, corner_radius=18,
+            bottom_frame, text="取消", fg_color=PHONTRACER_THEME["surface_muted"], text_color=PHONTRACER_THEME["text_secondary"], hover_color=PHONTRACER_THEME["surface_hover"],
+            border_width=1, border_color=PHONTRACER_THEME["border_subtle"],
+            font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["body"], weight="bold"), height=36, corner_radius=PHONTRACER_RADII["control"],
             command=self.destroy
         )
         btn_cancel.pack(side="left", padx=20, pady=10)
 
         self.btn_copy = ctk.CTkButton(
-            bottom_frame, text="生成提示词", fg_color=self.colors["purple"], text_color="#FFFFFF", hover_color=self.colors["purple_hover"],
-            font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), height=36, corner_radius=18,
+            bottom_frame, text="生成提示词", fg_color=PHONTRACER_THEME["accent_soft"], text_color=PHONTRACER_THEME["accent_text"], hover_color=PHONTRACER_THEME["accent_hover"],
+            border_width=1, border_color=PHONTRACER_THEME["accent_border"],
+            font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["body"], weight="bold"), height=36, corner_radius=PHONTRACER_RADII["control"],
             command=self.generate_and_copy
         )
         self.btn_copy.pack(side="right", padx=20, pady=10)
@@ -490,15 +502,17 @@ class AIPromptDialog(ctk.CTkToplevel):
 
         # 底部按钮 (padding 调小为 10，贴合底部并美化布局)
         btn_cancel = ctk.CTkButton(
-            bottom_frame, text="取消", fg_color="#F3F4F6", text_color="#1F2937", hover_color="#E5E7EB",
-            font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), height=36, corner_radius=18,
+            bottom_frame, text="取消", fg_color=PHONTRACER_THEME["surface_muted"], text_color=PHONTRACER_THEME["text_secondary"], hover_color=PHONTRACER_THEME["surface_hover"],
+            border_width=1, border_color=PHONTRACER_THEME["border_subtle"],
+            font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["body"], weight="bold"), height=36, corner_radius=PHONTRACER_RADII["control"],
             command=self.destroy
         )
         btn_cancel.pack(side="left", padx=20, pady=10)
 
         self.btn_copy = ctk.CTkButton(
-            bottom_frame, text="生成提示词", fg_color=self.colors["purple"], text_color="#FFFFFF", hover_color=self.colors["purple_hover"],
-            font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), height=36, corner_radius=18,
+            bottom_frame, text="生成提示词", fg_color=PHONTRACER_THEME["accent_soft"], text_color=PHONTRACER_THEME["accent_text"], hover_color=PHONTRACER_THEME["accent_hover"],
+            border_width=1, border_color=PHONTRACER_THEME["accent_border"],
+            font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["body"], weight="bold"), height=36, corner_radius=PHONTRACER_RADII["control"],
             command=self.generate_and_copy
         )
         self.btn_copy.pack(side="right", padx=20, pady=10)

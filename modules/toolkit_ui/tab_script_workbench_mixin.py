@@ -28,7 +28,16 @@ from modules.core.ui_copy import (
     LABEL_WRITE_TO_PROJECT,
     TERM_AI_PROMPT,
 )
-from modules.ui_widgets import EmptyStateOverlay, bind_text_context_menu, _apply_custom_arrow, show_error_dialog
+from modules.ui_widgets import (
+    PHONTRACER_THEME,
+    PHONTRACER_FONTS,
+    PHONTRACER_RADII,
+    EmptyStateOverlay,
+    ToolTip,
+    bind_text_context_menu,
+    _apply_custom_arrow,
+    show_error_dialog,
+)
 from modules.project_manager import read_project_metadata_from_archive
 from modules.scripting.meta_parser import (
     SCRIPT_EDITOR_DEFAULT_DESC,
@@ -113,7 +122,7 @@ class ScriptWorkbenchMixin:
         left_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         left_panel.pack_propagate(False)
 
-        self._section_header(left_panel, "脚本库", subtitle=None, icon_text="05")
+        self._section_header(left_panel, "脚本库", subtitle=None, icon_text="06")
 
         # 搜索框
         search_frame = ctk.CTkFrame(left_panel, fg_color="transparent")
@@ -122,26 +131,27 @@ class ScriptWorkbenchMixin:
             search_frame,
             placeholder_text="搜索脚本...",
             height=34,
-            corner_radius=17,
-            font=ctk.CTkFont(family="Microsoft YaHei", size=12),
-            fg_color=("#F9FAFB", "#262930"),
-            border_color=("#D1D5DB", "#374151"),
-            text_color=("#111827", "#F9FAFB")
+            corner_radius=PHONTRACER_RADII["control"],
+            font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["small"]),
+            fg_color=PHONTRACER_THEME["surface_card"],
+            border_color=PHONTRACER_THEME["border_subtle"],
+            text_color=PHONTRACER_THEME["text_primary"],
         )
         self.entry_script_search.pack(fill=tk.X)
         self.entry_script_search.bind("<KeyRelease>", lambda e: self.load_scripts_to_tree())
+        bind_text_context_menu(self.entry_script_search)
 
         # 类型过滤
         self.combo_script_type = ctk.CTkOptionMenu(
             left_panel,
             values=["全部类型", "图表脚本", "数据处理脚本"],
             command=self.on_script_filter_changed,
-            fg_color=("#F3F4F6", "#374151"),
-            text_color=("#1F2937", "#E5E7EB"),
-            button_color=("#F3F4F6", "#374151"),
-            button_hover_color=("#E5E7EB", "#4B5563"),
-            height=30,
-            corner_radius=15
+            fg_color=PHONTRACER_THEME["surface_subtle"],
+            text_color=PHONTRACER_THEME["text_secondary"],
+            button_color=PHONTRACER_THEME["surface_subtle"],
+            button_hover_color=PHONTRACER_THEME["surface_hover"],
+            height=32,
+            corner_radius=PHONTRACER_RADII["control"],
         )
         self.combo_script_type.pack(fill=tk.X, padx=12, pady=4)
         _apply_custom_arrow(self.combo_script_type)
@@ -170,27 +180,25 @@ class ScriptWorkbenchMixin:
         # 常用操作按钮
         act_frame1 = ctk.CTkFrame(left_panel, fg_color="transparent")
         act_frame1.pack(fill=tk.X, padx=12, pady=4)
-        self._make_button(act_frame1, "新建", self.on_new_script, tone="primary", height=30).pack(
+        self._make_button(act_frame1, "新建", self.on_new_script, tone="primary", width=64, height=32).pack(
             side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4)
         )
-        self._make_button(act_frame1, "编辑", self.on_edit_script, tone="secondary", height=30).pack(
+        self._make_button(act_frame1, "编辑", self.on_edit_script, tone="secondary", width=64, height=32).pack(
             side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4)
         )
         self._make_button(
             act_frame1,
             "删除",
             self.on_delete_script,
-            tone="danger",
-            height=30,
-            fg_color=self.colors["danger_soft"],
-            hover_color="#FECACA",
-            text_color=self.colors["danger_hover"],
+            tone="danger_soft",
+            width=64,
+            height=32,
         ).pack(side=tk.LEFT, expand=True, fill=tk.X)
 
         act_frame2 = ctk.CTkFrame(left_panel, fg_color="transparent")
         act_frame2.pack(fill=tk.X, padx=12, pady=(4, 14))
-        self._make_button(act_frame2, "导入脚本", self.on_import_script, tone="secondary", height=30).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
-        self._make_button(act_frame2, "导出脚本", self.on_export_script, tone="secondary", height=30).pack(side=tk.LEFT, expand=True, fill=tk.X)
+        self._make_button(act_frame2, "导入脚本", self.on_import_script, tone="secondary", width=96, height=32).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
+        self._make_button(act_frame2, "导出脚本", self.on_export_script, tone="secondary", width=96, height=32).pack(side=tk.LEFT, expand=True, fill=tk.X)
 
         # ----------------------------------------------------
         # 右栏：紧凑控制条 + 动态参数 + 交互式预览工作台 (占 >75% 空间)
@@ -249,29 +257,32 @@ class ScriptWorkbenchMixin:
             meta_action_line,
             text="▸ 源码预览",
             width=88,
-            height=24,
-            corner_radius=8,
-            font=ctk.CTkFont(family=self.font_family, size=11),
-            fg_color="#FFFFFF",
+            height=26,
+            corner_radius=PHONTRACER_RADII["control"],
+            font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["caption"]),
+            fg_color=self.colors["surface"],
             border_width=1,
             border_color=self.colors["border"],
             text_color=self.colors["text_soft"],
-            hover_color="#F1F5F9",
+            hover_color=self.colors["surface_muted"],
             command=self.toggle_code_preview_drawer,
         )
         self.btn_toggle_code_drawer.pack(side=tk.LEFT, padx=(0, 6))
+        ToolTip(self.btn_toggle_code_drawer, "展开或收起当前脚本源码预览")
 
         # 保留实例属性兼容外部访问，不在顶栏重复 pack（左栏底部已有 [编辑]）
         self.btn_quick_edit_script = ctk.CTkButton(
             meta_action_line,
             text="编辑代码",
             width=72,
-            height=24,
-            corner_radius=8,
-            font=ctk.CTkFont(family=self.font_family, size=11),
-            fg_color=self.colors["purple_soft"],
-            text_color=self.colors["purple"],
-            hover_color=self.colors["border_strong"],
+            height=26,
+            corner_radius=PHONTRACER_RADII["control"],
+            font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["caption"]),
+            fg_color=PHONTRACER_THEME["accent_soft"],
+            text_color=PHONTRACER_THEME["accent_text"],
+            hover_color=PHONTRACER_THEME["accent_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["accent_border"],
             command=self.on_edit_script,
         )
 
@@ -279,15 +290,18 @@ class ScriptWorkbenchMixin:
             meta_action_line,
             text=f"✨ {TERM_AI_PROMPT}",
             width=92,
-            height=24,
-            corner_radius=8,
-            font=ctk.CTkFont(family=self.font_family, size=11),
-            fg_color=self.colors["primary_soft"],
-            text_color=self.colors["primary"],
-            hover_color=self.colors["border_strong"],
+            height=26,
+            corner_radius=PHONTRACER_RADII["control"],
+            font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["caption"], weight="bold"),
+            fg_color=PHONTRACER_THEME["accent_soft"],
+            text_color=PHONTRACER_THEME["accent_text"],
+            hover_color=PHONTRACER_THEME["accent_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["accent_border"],
             command=self.show_prompt_dialog,
         )
         self.btn_copy_prompt.pack(side=tk.LEFT)
+        ToolTip(self.btn_copy_prompt, "打开 AI 提示词生成器，快速编写自定义脚本")
 
         # 第三行：脚本功能描述（DPI 自适应换行，绝不截断）
         self.lbl_selected_script_desc = ctk.CTkLabel(
@@ -415,23 +429,26 @@ class ScriptWorkbenchMixin:
 
         self.btn_run_script = self._make_button(
             self.script_control_bar, " 运行脚本", self.run_current_script,
-            tone="primary", image=self.icons.get("play_white"), height=32, width=96
+            tone="primary", image=self.icons.get("play_white"), height=34, width=96
         )
         self.btn_run_script.pack(side=tk.LEFT, padx=(0, 6))
+        ToolTip(self.btn_run_script, "在安全沙箱中运行当前选中的脚本")
 
         self.btn_stop_script = self._make_button(
             self.script_control_bar, " 停止", self.stop_current_script,
-            tone="danger", image=self.icons.get("pause_white"), height=32, width=72
+            tone="danger_soft", image=self.icons.get("pause_white"), height=34, width=74
         )
         self.btn_stop_script.pack(side=tk.LEFT, padx=(0, 6))
         self.btn_stop_script.configure(state="disabled")
+        ToolTip(self.btn_stop_script, "停止当前正在运行的脚本")
 
         self.btn_open_script_output = self._make_button(
             self.script_control_bar, " 打开目录", self.open_script_output_dir,
-            tone="secondary", image=self.icons.get("folder_dark"), height=32, width=88
+            tone="secondary", image=self.icons.get("folder_dark"), height=34, width=92
         )
         self.btn_open_script_output.pack(side=tk.LEFT, padx=(0, 8))
         self.btn_open_script_output.configure(state="disabled")
+        ToolTip(self.btn_open_script_output, "打开脚本输出目录")
 
         # 工程补丁操作条（仅在选中数据处理脚本或返回 ProjectPatchResult 时显示）
         self.project_patch_bar = ctk.CTkFrame(self.script_control_bar, fg_color="transparent")

@@ -6,8 +6,13 @@ from PIL import Image
 import tkinter as tk
 import customtkinter as ctk
 
-from modules.gui.theme_tokens import PHONTRACER_THEME
-from modules.ui_widgets import CTkReleaseButton, ToolTip
+from modules.gui.theme_tokens import PHONTRACER_THEME, PHONTRACER_FONTS, PHONTRACER_RADII
+from modules.ui_widgets import (
+    CTkReleaseButton,
+    ToolTip,
+    apply_custom_arrow,
+    bind_text_context_menu,
+)
 from modules.project_tree import ProjectTreePanel
 from modules.spectrogram_panel import SpectrogramPanel
 from modules.core.paths import get_asset_path
@@ -184,16 +189,17 @@ class AppLayoutMixin:
         left_scrollable.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
         self._make_scrollable_auto(left_scrollable)
 
-        btn_kwargs_primary = {"corner_radius": 20, "height": 38, "font": self.font_main,
-                              "fg_color": "#2563EB", "hover_color": "#1D4ED8", "text_color": "white"}
-        btn_kwargs_secondary = {"corner_radius": 20, "height": 38, "font": self.font_main,
-                                "fg_color": "#E5E7EB", "text_color": "#1F2937", "hover_color": "#D1D5DB"}
+        btn_kwargs_primary = {"corner_radius": PHONTRACER_RADII["control"], "height": 38, "font": self.font_main,
+                              "fg_color": PHONTRACER_THEME["primary"], "hover_color": PHONTRACER_THEME["primary_hover"], "text_color": PHONTRACER_THEME["text_on_primary"]}
+        btn_kwargs_secondary = {"corner_radius": PHONTRACER_RADII["control"], "height": 38, "font": self.font_main,
+                                "fg_color": PHONTRACER_THEME["surface_muted"], "text_color": PHONTRACER_THEME["text_secondary"], "hover_color": PHONTRACER_THEME["surface_hover"],
+                                "border_width": 1, "border_color": PHONTRACER_THEME["border_subtle"]}
 
         if self.icons.get("brand_logo"):
             self.logo_lbl = ctk.CTkLabel(header_frame, text="", image=self.icons.get("brand_logo"), cursor="hand2")
             self.logo_lbl.pack(side=tk.LEFT, padx=(10, 15))
         else:
-            self.logo_lbl = ctk.CTkLabel(header_frame, text="PhonTracer", font=ctk.CTkFont(family="Segoe UI", size=26, weight="bold"), text_color="#1F2937", cursor="hand2")
+            self.logo_lbl = ctk.CTkLabel(header_frame, text="PhonTracer", font=ctk.CTkFont(family=PHONTRACER_FONTS["ui"], size=26, weight="bold"), text_color=PHONTRACER_THEME["text_primary"], cursor="hand2")
             self.logo_lbl.pack(side=tk.LEFT, padx=(10, 15))
 
         # 绑定点击事件与悬停提示
@@ -203,20 +209,22 @@ class AppLayoutMixin:
         status_container = ctk.CTkFrame(header_frame, fg_color="transparent")
         status_container.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        self.lbl_status = ctk.CTkLabel(status_container, text=" 就绪", image=self.icons.get("status_success"), compound="left", text_color=PHONTRACER_THEME["success_text"][0], font=ctk.CTkFont(family="Microsoft YaHei", size=12), wraplength=120)
+        self.lbl_status = ctk.CTkLabel(status_container, text=" 就绪", image=self.icons.get("status_success"), compound="left", text_color=PHONTRACER_THEME["success_text"], font=ctk.CTkFont(family=PHONTRACER_FONTS["ui"], size=PHONTRACER_FONTS["sizes"]["small"]), wraplength=120)
         self.lbl_status.pack(pady=(5, 5), expand=True)
 
-        self.progress_bar = ctk.CTkProgressBar(status_container, height=6, corner_radius=10,
-                                               progress_color="#2563EB", fg_color="#E5E7EB")
+        self.progress_bar = ctk.CTkProgressBar(status_container, height=6, corner_radius=PHONTRACER_RADII["badge"],
+                                               progress_color=PHONTRACER_THEME["primary"], fg_color=PHONTRACER_THEME["border_subtle"])
         self.progress_bar.set(0)
 
 
-        self.speaker_frame = ctk.CTkFrame(left_scrollable, fg_color="white", corner_radius=10)
+        self.speaker_frame = ctk.CTkFrame(left_scrollable, fg_color=PHONTRACER_THEME["surface_card"], corner_radius=PHONTRACER_RADII["card"], border_width=1, border_color=PHONTRACER_THEME["border_subtle"])
         self.speaker_frame.pack(fill=tk.X, pady=(0, 10))
         speaker_header = ctk.CTkFrame(self.speaker_frame, fg_color="transparent")
         speaker_header.pack(fill=tk.X, padx=15, pady=(10, 5))
-        ctk.CTkLabel(speaker_header, text="发音人列表", font=self.font_title, text_color="#111827").pack(side=tk.LEFT)
-        CTkReleaseButton(speaker_header, text="", image=self.icons.get("plus"), width=24, height=24, command=self.on_add_speaker, fg_color="transparent", hover_color="#E5E7EB").pack(side=tk.RIGHT)
+        ctk.CTkLabel(speaker_header, text="发音人列表", font=self.font_title, text_color=PHONTRACER_THEME["text_primary"]).pack(side=tk.LEFT)
+        self.btn_add_speaker = CTkReleaseButton(speaker_header, text="", image=self.icons.get("plus"), width=24, height=24, corner_radius=PHONTRACER_RADII["badge"], command=self.on_add_speaker, fg_color="transparent", hover_color=PHONTRACER_THEME["surface_hover"])
+        self.btn_add_speaker.pack(side=tk.RIGHT)
+        ToolTip(self.btn_add_speaker, "新增发音人")
         self.speaker_option_var = ctk.StringVar(value=self.active_speaker.name)
         self.speaker_dropdown = ctk.CTkOptionMenu(
             self.speaker_frame,
@@ -224,32 +232,15 @@ class AppLayoutMixin:
             values=[s.name for s in self.speaker_manager.get_all_speakers()],
             command=self.on_speaker_changed,
             font=self.font_main,
-            fg_color="#F3F4F6",
-            text_color="#1F2937",
-            button_color="#F3F4F6",             # 统一背景色，消除右侧色块，使其浑然一体
-            button_hover_color="#E5E7EB",
-            height=32,                          # 增加高度以优化 Canvas 箭头高 DPI 渲染
-            corner_radius=16                    # 药丸型圆角
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            text_color=PHONTRACER_THEME["text_primary"],
+            button_color=PHONTRACER_THEME["surface_muted"],
+            button_hover_color=PHONTRACER_THEME["surface_hover"],
+            height=32,
+            corner_radius=PHONTRACER_RADII["control"],
         )
         self.speaker_dropdown.pack(fill=tk.X, padx=15, pady=(0, 10))
-        # 修复下拉菜单箭头在 Windows 高分屏上渲染出白色噪点，同时避免重绘背景时出现白色缝隙
-        try:
-            orig_draw_arrow = self.speaker_dropdown._draw_engine.draw_dropdown_arrow
-            def custom_draw_arrow(*args, **kwargs):
-                old_method = self.speaker_dropdown._draw_engine.preferred_drawing_method
-                self.speaker_dropdown._draw_engine.preferred_drawing_method = "polygon_shapes"
-                res = orig_draw_arrow(*args, **kwargs)
-                self.speaker_dropdown._draw_engine.preferred_drawing_method = old_method
-                try:
-                    self.speaker_dropdown._canvas.itemconfigure("dropdown_arrow", width=2)
-                except Exception:
-                    pass
-                return res
-            self.speaker_dropdown._draw_engine.draw_dropdown_arrow = custom_draw_arrow
-            self.speaker_dropdown._canvas.delete("dropdown_arrow")
-            # 依靠 pack 后的 <Configure> 事件自动触发正常的 _draw，无需手动重绘
-        except Exception:
-            pass
+        apply_custom_arrow(self.speaker_dropdown)
         speaker_actions = ctk.CTkFrame(self.speaker_frame, fg_color="transparent")
         speaker_actions.pack(fill=tk.X, padx=15, pady=(0, 10))
         CTkReleaseButton(
@@ -257,68 +248,74 @@ class AppLayoutMixin:
             text="重命名",
             command=self.on_rename_speaker,
             height=32,
-            corner_radius=16,
+            corner_radius=PHONTRACER_RADII["control"],
             font=self.font_main,
-            fg_color="#F3F4F6",
-            text_color="#4B5563",
-            hover_color="#E5E7EB"
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            text_color=PHONTRACER_THEME["text_secondary"],
+            hover_color=PHONTRACER_THEME["surface_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["border_subtle"],
         ).pack(side=tk.LEFT, expand=True, padx=(0, 5), fill=tk.X)
         CTkReleaseButton(
             speaker_actions,
             text="删除",
             command=self.on_delete_speaker,
             height=32,
-            corner_radius=16,
+            corner_radius=PHONTRACER_RADII["control"],
             font=self.font_main,
-            fg_color=PHONTRACER_THEME["danger_soft"][0],
-            text_color=PHONTRACER_THEME["danger_text"][0],
-            hover_color=PHONTRACER_THEME["danger_soft_hover"][0]
+            fg_color=PHONTRACER_THEME["danger_soft"],
+            text_color=PHONTRACER_THEME["danger_text"],
+            hover_color=PHONTRACER_THEME["danger_soft_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["danger_border"],
         ).pack(side=tk.LEFT, expand=True, padx=(5, 0), fill=tk.X)
 
         switch_row = ctk.CTkFrame(self.speaker_frame, fg_color="transparent")
         switch_row.pack(fill=tk.X, padx=15, pady=(0, 10))
         self.switch_unified_wordlist = ctk.CTkSwitch(
             switch_row, text="统一字表", font=self.font_main, width=60,
-            progress_color="#2563EB", button_hover_color="#1D4ED8"
+            progress_color=PHONTRACER_THEME["primary"], button_hover_color=PHONTRACER_THEME["primary_hover"]
         )
         self.switch_unified_wordlist.pack(side=tk.LEFT)
         self.switch_unified_wordlist.select()
+        ToolTip(self.switch_unified_wordlist, "开启后多发音人共享同一份字表结构")
 
 
         self.tabview = ctk.CTkTabview(
-            left_scrollable, height=170, corner_radius=12, fg_color="white",
-            segmented_button_selected_color="#2563EB",
-            segmented_button_selected_hover_color="#1D4ED8",
-            segmented_button_fg_color="#F3F4F6",
+            left_scrollable, height=170, corner_radius=PHONTRACER_RADII["container"], fg_color=PHONTRACER_THEME["surface_card"],
+            border_width=1, border_color=PHONTRACER_THEME["border_subtle"],
+            segmented_button_selected_color=PHONTRACER_THEME["primary"],
+            segmented_button_selected_hover_color=PHONTRACER_THEME["primary_hover"],
+            segmented_button_fg_color=PHONTRACER_THEME["surface_muted"],
             command=self._update_tabview_colors_and_icons
         )
         self.tabview.pack(fill=tk.X, pady=(0, 10))
         self.tabview._segmented_button.configure(
-            corner_radius=20,
-            unselected_color="#F3F4F6",
-            unselected_hover_color="#E5E7EB"
+            corner_radius=PHONTRACER_RADII["control"],
+            unselected_color=PHONTRACER_THEME["surface_muted"],
+            unselected_hover_color=PHONTRACER_THEME["surface_hover"]
         )
 
-        # 分析模式 (药丸型按钮)
-        self.mode_frame = ctk.CTkFrame(left_scrollable, fg_color="white", corner_radius=10)
+        # 分析模式
+        self.mode_frame = ctk.CTkFrame(left_scrollable, fg_color=PHONTRACER_THEME["surface_card"], corner_radius=PHONTRACER_RADII["card"], border_width=1, border_color=PHONTRACER_THEME["border_subtle"])
         self.mode_frame.pack(fill=tk.X, pady=(0, 10))
 
-        lbl_mode_title = ctk.CTkLabel(self.mode_frame, text="分析模式", font=self.font_title, text_color="#111827")
+        lbl_mode_title = ctk.CTkLabel(self.mode_frame, text="分析模式", font=self.font_title, text_color=PHONTRACER_THEME["text_primary"])
         lbl_mode_title.pack(side=tk.LEFT, padx=(12, 4), pady=10)
 
         self.mode_button = ctk.CTkSegmentedButton(
             self.mode_frame,
             values=["声调/F0", "共振峰/F1-F2"],
             command=self.on_analysis_mode_change,
-            selected_color="#2563EB",
-            selected_hover_color="#1D4ED8",
-            fg_color="#F3F4F6",
-            unselected_color="#F3F4F6",
-            unselected_hover_color="#E5E7EB",
-            text_color="#1F2937",
-            corner_radius=20,  # Pill shaped!
+            selected_color=PHONTRACER_THEME["primary"],
+            selected_hover_color=PHONTRACER_THEME["primary_hover"],
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            unselected_color=PHONTRACER_THEME["surface_muted"],
+            unselected_hover_color=PHONTRACER_THEME["surface_hover"],
+            text_color=PHONTRACER_THEME["text_primary"],
+            corner_radius=PHONTRACER_RADII["control"],
             height=32,
-            font=ctk.CTkFont(family="Microsoft YaHei", size=11, weight="bold")
+            font=ctk.CTkFont(family=PHONTRACER_FONTS["ui"], size=PHONTRACER_FONTS["sizes"]["caption"], weight="bold")
         )
         self.mode_button.pack(side=tk.RIGHT, padx=(4, 12), pady=10)
         initial_mode = "声调/F0" if self.last_params.get('analysis_mode', 'f0') == 'f0' else "共振峰/F1-F2"
@@ -467,14 +464,15 @@ class AppLayoutMixin:
             text="检测",
             command=self.on_detect_f0_clicked,
             width=50,
-            height=22,
+            height=24,
             font=self.font_main,
-            corner_radius=11,
-            fg_color="#F3F4F6",
-            text_color="#2563EB",
-            hover_color="#E5E7EB"
+            corner_radius=PHONTRACER_RADII["badge"],
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            text_color=PHONTRACER_THEME["primary"],
+            hover_color=PHONTRACER_THEME["surface_hover"],
         )
         self.btn_detect_f0.pack(side=tk.LEFT, padx=(6, 8))
+        ToolTip(self.btn_detect_f0, "根据当前发音人音频自动推荐 F0 检测范围")
         self.entry_pitch_ceiling = ctk.CTkEntry(row_pitch, width=50, justify="center", corner_radius=20, height=26)
         self.entry_pitch_ceiling.insert(0, str(self.last_params['pitch_ceiling']))
         self.entry_pitch_ceiling.pack(side=tk.RIGHT)
@@ -517,14 +515,15 @@ class AppLayoutMixin:
             text="检测",
             command=self.on_detect_formant_clicked,
             width=50,
-            height=22,
+            height=24,
             font=self.font_main,
-            corner_radius=11,
-            fg_color="#F3F4F6",
-            text_color="#2563EB",
-            hover_color="#E5E7EB"
+            corner_radius=PHONTRACER_RADII["badge"],
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            text_color=PHONTRACER_THEME["primary"],
+            hover_color=PHONTRACER_THEME["surface_hover"],
         )
         self.btn_detect_formant.pack(side=tk.LEFT, padx=(6, 8))
+        ToolTip(self.btn_detect_formant, "根据当前发音人音频自动推荐共振峰分析上限")
         self.entry_formant_max_hz = ctk.CTkEntry(row_formant_max, width=65, justify="center", corner_radius=20, height=26)
         self.entry_formant_max_hz.insert(0, str(self.last_params.get('formant_max_hz', 5500.0)))
         self.entry_formant_max_hz.pack(side=tk.RIGHT)
@@ -559,15 +558,16 @@ class AppLayoutMixin:
             values=["整段11点", "中段均值"],
             command=self.on_formant_strategy_change,
             width=100,
-            height=26,
-            corner_radius=20,
-            fg_color="#F3F4F6",
-            text_color="#1F2937",
-            button_color="#E5E7EB",
-            button_hover_color="#D1D5DB"
+            height=28,
+            corner_radius=PHONTRACER_RADII["control"],
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            text_color=PHONTRACER_THEME["text_primary"],
+            button_color=PHONTRACER_THEME["surface_muted"],
+            button_hover_color=PHONTRACER_THEME["surface_hover"],
         )
         self.option_formant_sample_strategy.set(self.last_params.get('formant_sample_strategy', '整段11点'))
         self.option_formant_sample_strategy.pack(side=tk.RIGHT)
+        apply_custom_arrow(self.option_formant_sample_strategy)
 
         # 共振峰参数 row 6: Show F3 Toggle ("显示/导出 F3")
         row_formant_f3 = ctk.CTkFrame(self.formant_params_container, fg_color="transparent")
@@ -628,9 +628,10 @@ class AppLayoutMixin:
 
         # 全局应用按钮 (固定在底部)
         self.btn_apply_all = CTkReleaseButton(sidebar_frame, text="  全局应用", image=self.icons.get("check_white"), compound="left",
-                                              command=self.recalculate_all_audio, corner_radius=20, height=44, font=self.font_title,
-                                              fg_color="#2563EB", hover_color="#1D4ED8")
+                                              command=self.recalculate_all_audio, corner_radius=PHONTRACER_RADII["control"], height=44, font=self.font_title,
+                                              fg_color=PHONTRACER_THEME["primary"], hover_color=PHONTRACER_THEME["primary_hover"], text_color=PHONTRACER_THEME["text_on_primary"])
         self.btn_apply_all.pack(fill=tk.X, pady=(10, 15))
+        ToolTip(self.btn_apply_all, "将当前全局参数重新应用到全部音频条目")
 
         # 实例化右侧树状面板 (先于中间面板初始化以确保正确的 pack 顺序)
         self.tree_panel = ProjectTreePanel(
@@ -825,6 +826,7 @@ class AppLayoutMixin:
         entry.bind("<FocusIn>", on_focus_in)
         entry.bind("<FocusOut>", on_focus_out)
         entry.bind("<Return>", lambda e: self.root.focus_set())
+        bind_text_context_menu(entry)
 
 
     def setup_numeric_wheel_stepper(self, entry, param_key, step, value_type=int, min_value=None, max_value=None, formatter=None):

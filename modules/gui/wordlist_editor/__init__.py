@@ -5,6 +5,7 @@ import tkinter as tk
 from typing import Any, Dict, Optional
 import customtkinter as ctk
 from modules.wordlist_v2 import DEFAULT_REVIEW_STATUS, normalize_wordlist_document
+from modules.ui_widgets import PHONTRACER_FONTS, build_toolkit_colors
 
 from .rounded_group_list import RoundedGroupList, _split_tokens, _join_tokens
 from .editor_table_mixin import EditorTableMixin
@@ -13,21 +14,9 @@ from .editor_io_mixin import EditorIOMixin
 
 class VisualWordlistEditor(EditorTableMixin, EditorIOMixin, ctk.CTkFrame):
 
-    def __init__(self, master, colors: Optional[Dict[str, str]] = None, font_family: str = "Microsoft YaHei", on_change=None, extra_actions=None, bottom_actions=None, **kwargs):
+    def __init__(self, master, colors: Optional[Dict[str, str]] = None, font_family: str = PHONTRACER_FONTS["ui"], on_change=None, extra_actions=None, bottom_actions=None, **kwargs):
         super().__init__(master, fg_color="transparent", **kwargs)
-        self.colors = colors or {
-            "surface": "#FFFFFF",
-            "surface_soft": "#F8FAFC",
-            "border": "#E2E8F0",
-            "text": "#17202A",
-            "text_soft": "#334155",
-            "muted": "#64748B",
-            "primary": "#2563EB",
-            "primary_hover": "#1D4ED8",
-            "success": "#10B981",
-            "warning": "#F59E0B",
-            "danger": "#EF4444",
-        }
+        self.colors = colors or build_toolkit_colors()
         self.font_family = font_family
         self.font_main = ctk.CTkFont(family=font_family, size=12)
         self.font_small = ctk.CTkFont(family=font_family, size=11)

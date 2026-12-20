@@ -56,7 +56,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import customtkinter as ctk
 
-from modules.ui_widgets import _apply_custom_arrow
+from modules.ui_widgets import PHONTRACER_RADII, _apply_custom_arrow, bind_text_context_menu
 from modules.data_utils import make_textgrid_export_stem
 from modules.core.text_io import read_text_file_with_fallback
 from modules.textgrid_converter import (
@@ -319,7 +319,7 @@ class TextGridWordlistTabMixin:
             mapping_card,
             "层映射",
             f"条目层给{TERM_ITEM_TAG}，核心层给实际分析边界。",
-            icon_text="03",
+            icon_text="03-1",
             show_toggle=True,
             toggle_cmd=toggle_mapping,
         )
@@ -447,7 +447,7 @@ class TextGridWordlistTabMixin:
             self.export_card,
             "临时分组与导出",
             "无组层时可在这里把条目分入临时组。",
-            icon_text="04",
+            icon_text="03-2",
             show_toggle=True,
             toggle_cmd=toggle_export,
         )
@@ -461,14 +461,15 @@ class TextGridWordlistTabMixin:
         self.entry_textgrid_group = ctk.CTkEntry(
             group_body,
             placeholder_text=DEFAULT_GROUP_NAME,
-            height=38,
-            corner_radius=19,
+            height=36,
+            corner_radius=PHONTRACER_RADII["control"],
             border_color=self.colors["border_strong"],
             fg_color=self.colors["surface"],
             text_color=self.colors["text"],
             font=self.font_main,
         )
         self.entry_textgrid_group.pack(fill=tk.X, pady=(6, 10))
+        bind_text_context_menu(self.entry_textgrid_group)
 
         assign_row = ctk.CTkFrame(group_body, fg_color="transparent")
         assign_row.pack(fill=tk.X, pady=(0, 10))
@@ -1009,7 +1010,7 @@ class TextGridWordlistTabMixin:
             font_family=self.font_family,
             bottom_actions=[
                 ("导入文本并转换为高级字表", self.import_csv_into_wordlist_editor, "secondary"),
-                (TERM_COPY_AI_PROMPT, self.copy_wordlist_agent_prompt, "warning"),
+                (TERM_COPY_AI_PROMPT, self.copy_wordlist_agent_prompt, "accent"),
             ],
             extra_actions=[
                 ("同步到音频拆分", self.sync_wordlist_from_editor, "purple"),

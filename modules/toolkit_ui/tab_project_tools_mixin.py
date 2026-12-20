@@ -21,6 +21,7 @@ from modules.toolkit_ui.dialogs_report import ExportReportDialog
 from modules.toolkit_ui.tk_utils import start_safe_thread
 from modules.core.ui_copy import TERM_ITEM
 from modules.gui.widgets import show_error_dialog
+from modules.ui_widgets import PHONTRACER_FONTS, PHONTRACER_RADII, configure_treeview_style
 
 
 class ProjectToolsTabMixin:
@@ -34,7 +35,7 @@ class ProjectToolsTabMixin:
         left_panel = self._make_card(content, fg_color=self.colors["surface_soft"], width=310)
         left_panel.grid(row=0, column=0, sticky="ns", padx=(0, 16))
         left_panel.grid_propagate(False)
-        self._section_header(left_panel, "工程操作", "打开 .teproj 后可预览结构，也可提取内部文件。", icon_text="04")
+        self._section_header(left_panel, "工程操作", "打开 .teproj 后可预览结构，也可提取内部文件。", icon_text="05")
 
         actions = ctk.CTkFrame(left_panel, fg_color="transparent")
         actions.pack(fill=tk.X, padx=20, pady=(4, 18))
@@ -154,30 +155,18 @@ class ProjectToolsTabMixin:
 
 
     def create_detail_row(self, parent, row, label_text, val_text):
-        lbl = ctk.CTkLabel(parent, text=label_text, font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"), text_color=self.colors["muted"])
+        lbl = ctk.CTkLabel(parent, text=label_text, font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["small"], weight="bold"), text_color=self.colors["muted"])
         lbl.grid(row=row, column=0, sticky="w", padx=10, pady=3)
-        val = ctk.CTkLabel(parent, text=val_text, font=ctk.CTkFont(family="Consolas", size=12), text_color=self.colors["text"])
+        val = ctk.CTkLabel(parent, text=val_text, font=ctk.CTkFont(family=PHONTRACER_FONTS["mono"], size=PHONTRACER_FONTS["sizes"]["small"]), text_color=self.colors["text"])
         val.grid(row=row, column=1, sticky="w", padx=5, pady=3)
 
 
     def display_project_preview(self, project_data, namelist):
         self.clear_preview_container()
 
-        # Configure a custom smaller style for the project preview treeview
+        # Use unified compact Treeview style from PHONTRACER_THEME
         style = ttk.Style()
-        style.configure("Proj.Treeview",
-                        font=("Microsoft YaHei", 10),
-                        rowheight=26,
-                        background="#FFFFFF",
-                        fieldbackground="#FFFFFF",
-                        foreground="#1F2937",
-                        borderwidth=0,
-                        relief="flat")
-        style.configure("Proj.Treeview.Heading",
-                        font=("Microsoft YaHei", 10, "bold"),
-                        background="#F3F4F6",
-                        foreground="#374151")
-        style.map("Proj.Treeview", background=[('selected', '#3B82F6')], foreground=[('selected', '#FFFFFF')])
+        configure_treeview_style(style, "Proj.Treeview", density="compact", font_family=self.font_family)
 
         # Main scrollable content frame inside self.preview_container
         scroll_content = ctk.CTkScrollableFrame(self.preview_container, fg_color="transparent")
@@ -188,10 +177,10 @@ class ProjectToolsTabMixin:
             pass
 
         # 1. Summary Card
-        summary_frame = ctk.CTkFrame(scroll_content, fg_color="#FFFFFF", corner_radius=12, border_width=1, border_color="#E5E7EB")
+        summary_frame = ctk.CTkFrame(scroll_content, fg_color=self.colors["surface"], corner_radius=PHONTRACER_RADII["container"], border_width=1, border_color=self.colors["border"])
         summary_frame.pack(fill=tk.X, padx=5, pady=5)
 
-        ctk.CTkLabel(summary_frame, text="📊 工程概览与资源统计", font=ctk.CTkFont(family="Microsoft YaHei", size=14, weight="bold"), text_color="#1E3A8A").pack(anchor="w", padx=15, pady=(10, 5))
+        ctk.CTkLabel(summary_frame, text="📊 工程概览与资源统计", font=ctk.CTkFont(family=self.font_family, size=14, weight="bold"), text_color=self.colors["primary_text"]).pack(anchor="w", padx=15, pady=(10, 5))
 
         sub_grid = ctk.CTkFrame(summary_frame, fg_color="transparent")
         sub_grid.pack(fill=tk.X, padx=5, pady=(0, 10))
@@ -201,7 +190,7 @@ class ProjectToolsTabMixin:
         # Left summary col (Meta)
         meta_frame = ctk.CTkFrame(sub_grid, fg_color="transparent")
         meta_frame.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
-        ctk.CTkLabel(meta_frame, text="【基本信息】", font=ctk.CTkFont(family="Microsoft YaHei", size=12, weight="bold"), text_color="#374151").grid(row=0, column=0, columnspan=2, sticky="w", padx=10, pady=5)
+        ctk.CTkLabel(meta_frame, text="【基本信息】", font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["small"], weight="bold"), text_color=self.colors["text_soft"]).grid(row=0, column=0, columnspan=2, sticky="w", padx=10, pady=5)
 
         version = project_data.get("version", "未知")
         speakers = project_data.get("speakers", {})

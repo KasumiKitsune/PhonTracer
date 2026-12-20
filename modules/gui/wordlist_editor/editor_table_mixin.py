@@ -27,7 +27,17 @@ from modules.wordlist_v2 import (
     looks_like_csv_wordlist_text,
     looks_like_structured_wordlist_text,
 )
-from modules.ui_widgets import EmptyStateOverlay, ask_yes_no_dialog, make_context_menu, post_context_menu
+from modules.ui_widgets import (
+    PHONTRACER_THEME,
+    PHONTRACER_RADII,
+    EmptyStateOverlay,
+    apply_custom_arrow as _apply_custom_arrow,
+    ask_yes_no_dialog,
+    bind_text_context_menu,
+    configure_treeview_style,
+    make_context_menu,
+    post_context_menu,
+)
 from modules.core.ui_copy import (
     TERM_COPY_AI_PROMPT,
     TERM_GROUP_TAG,
@@ -37,71 +47,55 @@ from modules.core.ui_copy import (
 )
 from .rounded_group_list import RoundedGroupList, _split_tokens, _join_tokens
 
-def _apply_custom_arrow(dropdown):
-    try:
-        orig_draw_arrow = dropdown._draw_engine.draw_dropdown_arrow
-
-        def custom_draw_arrow(*args, **kwargs):
-            old_method = dropdown._draw_engine.preferred_drawing_method
-            try:
-                dropdown._draw_engine.preferred_drawing_method = "polygon_shapes"
-                res = orig_draw_arrow(*args, **kwargs)
-                try:
-                    dropdown._canvas.itemconfigure("dropdown_arrow", width=2)
-                except Exception:
-                    pass
-                return res
-            finally:
-                dropdown._draw_engine.preferred_drawing_method = old_method
-
-        dropdown._draw_engine.draw_dropdown_arrow = custom_draw_arrow
-        dropdown._canvas.delete("dropdown_arrow")
-        dropdown._draw(no_color_updates=False)
-    except Exception:
-        pass
-
-
-
 
 class EditorTableMixin:
 
     def _button(self, parent, text, command, tone="primary", width=None, height=34):
         palette = {
-            "primary": (self.colors["primary"], self.colors.get("primary_hover", "#1D4ED8"), "white"),
-            "success": (self.colors.get("success", "#10B981"), self.colors.get("success_hover", "#059669"), "white"),
-            "warning": (self.colors.get("warning", "#F59E0B"), self.colors.get("warning_hover", "#D97706"), "white"),
-            "danger": (self.colors.get("danger", "#EF4444"), self.colors.get("danger_hover", "#DC2626"), "white"),
-            "purple": (self.colors.get("purple", "#6366F1"), self.colors.get("purple_hover", "#4F46E5"), "white"),
-            "secondary": ("#E2E8F0", "#CBD5E1", self.colors["text_soft"]),
-            "ghost": (self.colors.get("surface", "#FFFFFF"), "#F1F5F9", self.colors["text_soft"]),
+            "primary": (self.colors["primary"], self.colors.get("primary_hover", PHONTRACER_THEME["primary_hover"]), "#FFFFFF"),
+            "success": (self.colors.get("success", PHONTRACER_THEME["success"]), self.colors.get("success_hover", PHONTRACER_THEME["success_hover"]), "#FFFFFF"),
+            "warning": (self.colors.get("warning", PHONTRACER_THEME["warning"]), self.colors.get("warning_hover", PHONTRACER_THEME["warning_hover"]), "#FFFFFF"),
+            "danger": (self.colors.get("danger", PHONTRACER_THEME["danger"]), self.colors.get("danger_hover", PHONTRACER_THEME["danger_hover"]), "#FFFFFF"),
+            "purple": (self.colors.get("purple", PHONTRACER_THEME["purple"]), self.colors.get("purple_hover", PHONTRACER_THEME["purple_hover"]), "#FFFFFF"),
+            "accent": (self.colors.get("accent_soft", PHONTRACER_THEME["accent_soft"]), self.colors.get("accent_hover", PHONTRACER_THEME["accent_hover"]), self.colors.get("accent_text", PHONTRACER_THEME["accent_text"])),
+            "secondary": (self.colors.get("surface_muted", PHONTRACER_THEME["surface_muted"]), self.colors.get("surface_hover", PHONTRACER_THEME["surface_hover"]), self.colors["text_soft"]),
+            "ghost": (self.colors.get("surface", PHONTRACER_THEME["surface_card"]), self.colors.get("surface_muted", PHONTRACER_THEME["surface_muted"]), self.colors["text_soft"]),
         }
         fg, hover, tc = palette.get(tone, palette["primary"])
         options = {
             "text": text,
             "command": command,
             "height": height,
-            "corner_radius": 999,
+            "corner_radius": PHONTRACER_RADII["control"],
             "fg_color": fg,
             "hover_color": hover,
             "text_color": tc,
             "font": ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
         }
+        if tone == "secondary":
+            options["border_width"] = 1
+            options["border_color"] = self.colors["border"]
+        elif tone == "accent":
+            options["border_width"] = 1
+            options["border_color"] = self.colors.get("accent_border", PHONTRACER_THEME["accent_border"])
         if width is not None:
             options["width"] = width
         return ctk.CTkButton(parent, **options)
 
     def _entry(self, parent, variable, placeholder="", height=30):
-        return ctk.CTkEntry(
+        entry = ctk.CTkEntry(
             parent,
             textvariable=variable,
             placeholder_text=placeholder,
             height=max(height, 34),
-            corner_radius=999,
+            corner_radius=PHONTRACER_RADII["control"],
             border_color=self.colors["border"],
-            fg_color=self.colors.get("surface_soft", "#F8FAFC"),
-            text_color=self.colors.get("text", "#17202A"),
+            fg_color=self.colors.get("surface_soft", PHONTRACER_THEME["surface_subtle"]),
+            text_color=self.colors.get("text", PHONTRACER_THEME["text_primary"]),
             font=self.font_main,
         )
+        bind_text_context_menu(entry)
+        return entry
 
     def _bind_fast_tree_scroll(self, widget):
         def on_wheel(event):
@@ -307,9 +301,7 @@ class EditorTableMixin:
         }
         self.item_column_widths = {"label": 115, "note": 180, "tags": 140, "aliases": 110, "source": 118}
         style = ttk.Style()
-        style.configure("Wordlist.Treeview", background="#FFFFFF", fieldbackground="#FFFFFF", foreground="#17202A", rowheight=36, borderwidth=0, font=(self.font_family, 11, "bold"))
-        style.configure("Wordlist.Treeview.Heading", font=(self.font_family, 11, "bold"), background="#F8FAFC", foreground="#334155", borderwidth=0)
-        style.map("Wordlist.Treeview", background=[("selected", "#2563EB")], foreground=[("selected", "#FFFFFF")])
+        configure_treeview_style(style, "Wordlist.Treeview", density="standard", font_family=self.font_family, bold_rows=True)
         self.item_tree = ttk.Treeview(table_wrap, columns=self.item_columns, show="headings", height=10, style="Wordlist.Treeview")
         for col in self.item_columns:
             self.item_tree.heading(col, text=self.item_column_headings[col])
