@@ -535,56 +535,21 @@ class ProjectToolsTabMixin:
 
     @staticmethod
     def _safe_extract_project_archive(archive_path, target_dir):
-        from modules.project_adaptor import (
-            validate_project_archive_members,
-            MAX_SINGLE_MEMBER_BYTES,
-            MAX_TOTAL_UNCOMPRESSED_BYTES,
-        )
+        import shutil
+        from modules.project_adaptor import safe_extract_zip
 
         target_root = os.path.abspath(target_dir)
         os.makedirs(target_root, exist_ok=False)
-        extracted_count = 0
-        total_written = 0
 
         try:
             with zipfile.ZipFile(archive_path, "r") as archive:
-                infos = validate_project_archive_members(archive)
-                for member in infos:
-                    member_name = member.filename.replace("\\", "/")
-                    parts = [part for part in member_name.split("/") if part not in ("", ".")]
-                    if not parts or any(part == ".." for part in parts):
-                        raise ValueError(f"工程包中存在非法路径：{member.filename}")
-
-                    dest_path = os.path.abspath(os.path.join(target_root, *parts))
-                    if os.path.commonpath([target_root, dest_path]) != target_root:
-                        raise ValueError(f"工程包中存在越界路径：{member.filename}")
-
-                    if member.is_dir() or member_name.endswith("/"):
-                        os.makedirs(dest_path, exist_ok=True)
-                        continue
-
-                    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-                    file_written = 0
-                    with archive.open(member, "r") as src, open(dest_path, "wb") as dst:
-                        while True:
-                            chunk = src.read(64 * 1024)
-                            if not chunk:
-                                break
-                            file_written += len(chunk)
-                            total_written += len(chunk)
-                            if file_written > MAX_SINGLE_MEMBER_BYTES or total_written > MAX_TOTAL_UNCOMPRESSED_BYTES:
-                                raise ValueError("解压数据超出安全上限")
-                            dst.write(chunk)
-                    extracted_count += 1
+                return safe_extract_zip(archive, target_root)
         except Exception:
             try:
-                import shutil
                 shutil.rmtree(target_root, ignore_errors=True)
             except Exception:
                 pass
             raise
-
-        return extracted_count
 
 
     @staticmethod

@@ -16,7 +16,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from ..dsp.anomaly_detector import detect_pitch_anomaly_points
-from ..storage.archive_security import validate_project_archive_members
+from ..storage import archive_security
+from ..storage.archive_security import (
+    ArchiveSecurityError,
+    safe_read_zip_member,
+    validate_project_archive_members,
+)
 from ..core.text_io import split_into_syllables, _CJK_RE as re_cjk
 from ..core.acoustic_math import hz_to_chao_t, _t_to_5deg_continuous, fit_chao_tone_code
 
@@ -186,10 +191,16 @@ def load_item_cache_if_any(item: Dict[str, Any], zip_ref: Optional[zipfile.ZipFi
         try:
             p_file = p_file.replace("\\", "/")
             if p_file in zip_ref.namelist():
-                data_bytes = zip_ref.read(p_file)
-                with np.load(io.BytesIO(data_bytes)) as loaded:
+                data_bytes = safe_read_zip_member(
+                    zip_ref,
+                    p_file,
+                    max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
+                )
+                with np.load(io.BytesIO(data_bytes), allow_pickle=False) as loaded:
                     pitch_data = {'xs': loaded['xs'].copy(), 'freqs': loaded['freqs'].copy()}
                 pitch_status = "正常"
+        except ArchiveSecurityError:
+            raise
         except Exception:
             pass
 
@@ -205,8 +216,12 @@ def load_item_cache_if_any(item: Dict[str, Any], zip_ref: Optional[zipfile.ZipFi
         try:
             f_file = f_file.replace("\\", "/")
             if f_file in zip_ref.namelist():
-                data_bytes = zip_ref.read(f_file)
-                with np.load(io.BytesIO(data_bytes)) as loaded:
+                data_bytes = safe_read_zip_member(
+                    zip_ref,
+                    f_file,
+                    max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
+                )
+                with np.load(io.BytesIO(data_bytes), allow_pickle=False) as loaded:
                     formant_dict = {
                         'xs': loaded['xs'].copy(),
                         'f1': loaded['f1'].copy(),
@@ -216,6 +231,8 @@ def load_item_cache_if_any(item: Dict[str, Any], zip_ref: Optional[zipfile.ZipFi
                         formant_dict['f3'] = loaded['f3'].copy()
                     formant_data = formant_dict
                 formant_status = "正常"
+        except ArchiveSecurityError:
+            raise
         except Exception:
             pass
 
