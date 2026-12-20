@@ -2196,17 +2196,18 @@ class AcousticChartExportDialog(
         if not out_csv:
             return
         import csv
+        from modules.export_service.spreadsheet_security import sanitize_csv_row
         with open(out_csv, "w", encoding="utf-8-sig", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["发音人", "组别", "词条", "时长(s)", "有效检出率"])
             for e in data:
-                writer.writerow([
+                writer.writerow(sanitize_csv_row([
                     e.get("speaker_name", ""),
                     e.get("group", ""),
                     e.get("label", ""),
                     f"{float(e.get('total_dur', 0.0)):.4f}",
                     f"{float(e.get('active_ratio', 1.0)):.4f}",
-                ])
+                ]))
         if messagebox:
             messagebox.showinfo("导出成功", f"图表关联数据已导出至:\n{out_csv}", parent=self)
 
