@@ -104,6 +104,37 @@ def run(ctx):
     assert res.rows == [["F0=210.5 Hz (ma1)"]]
 
 
+def test_namedtuple_asdict_allowed_while_proxy_private_blocked():
+    code = """
+from collections import namedtuple
+Pt = namedtuple("Pt", ["x", "y"])
+
+def run(ctx):
+    p = Pt(1.0, 2.0)
+    d = p._asdict()
+    return ctx.table([[d["x"], d["y"]]], ["x", "y"], title="namedtuple")
+"""
+    check_script_safety(code)
+    res, logs, err = run_custom_script(code, [], timeout=10)
+    assert err is None
+    assert isinstance(res, TableResult)
+    assert res.rows == [[1.0, 2.0]]
+
+    # Direct ctx._asdict is still rejected by AST
+    with pytest.raises(ValueError):
+        check_script_safety("def run(ctx):\n    return ctx._asdict\n")
+
+    # Aliased ctx._asdict is still rejected at runtime by SafeScriptContextProxy
+    res2, logs2, err2 = run_custom_script(
+        "def run(ctx):\n    alias = ctx\n    return alias._asdict\n",
+        [],
+        timeout=10,
+    )
+    assert res2 is None
+    assert err2 is not None
+    assert "安全限制" in err2
+
+
 # ---------------------------------------------------------------------------
 # 2. Direct unit tests for _safe_import, SafeModuleProxy, SafeScriptContextProxy
 # ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ import ast
 import builtins
 import os
 import shutil
+import stat
 import string
 import subprocess
 import sys
@@ -178,6 +179,18 @@ _AST_FORBIDDEN_PRIVATE_ATTRS = {
     "_tb",
     "_getframe",
 }
+
+# Standard library collections.namedtuple public methods intentionally use a
+# leading single underscore to avoid field name collisions (e.g. BUG-S04).
+# SafeScriptContextProxy / SafeModuleProxy / _SafeOSNamespace still reject all
+# leading-underscore attributes at runtime.
+_AST_ALLOWED_SINGLE_UNDERSCORE_ATTRS = frozenset({
+    "_asdict",
+    "_replace",
+    "_fields",
+    "_field_defaults",
+    "_make",
+})
 
 _AST_FORBIDDEN_NAMES = (
     _AST_FORBIDDEN_FUNCS
@@ -559,7 +572,16 @@ def check_script_safety(code):
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
-            if node.attr.startswith("_") or node.attr in _AST_FORBIDDEN_PRIVATE_ATTRS:
+            is_ctx_or_os_priv = (
+                isinstance(node.value, ast.Name)
+                and node.value.id in ("ctx", "os")
+                and node.attr.startswith("_")
+            )
+            is_disallowed_private = (
+                node.attr.startswith("_")
+                and node.attr not in _AST_ALLOWED_SINGLE_UNDERSCORE_ATTRS
+            )
+            if is_ctx_or_os_priv or is_disallowed_private or node.attr in _AST_FORBIDDEN_PRIVATE_ATTRS:
                 raise ValueError(f"安全限制: 禁止访问私有或双下划线属性 '{node.attr}'")
             if node.attr == "praat":
                 raise ValueError(
@@ -830,4 +852,14 @@ def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj
             return None, [], f"脚本 IPC 响应校验失败：{exc}"
     finally:
         _terminate_process_cleanly(proc)
+        try:
+            for root_d, _dirs, files in os.walk(run_dir):
+                for fname in files:
+                    fpath = os.path.join(root_d, fname)
+                    try:
+                        os.chmod(fpath, stat.S_IWRITE | stat.S_IREAD)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
         shutil.rmtree(run_dir, ignore_errors=True)
