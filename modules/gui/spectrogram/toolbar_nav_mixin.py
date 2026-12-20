@@ -10,101 +10,126 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-from modules.ui_widgets import CTkReleaseButton, make_context_menu, post_context_menu
+from modules.ui_widgets import (
+    PHONTRACER_THEME,
+    PHONTRACER_FONTS,
+    PHONTRACER_RADII,
+    ToolTip,
+    bind_text_context_menu,
+    CTkReleaseButton,
+    make_context_menu,
+    post_context_menu,
+)
 from modules.data_utils import split_into_syllables
 
 
 class ToolbarNavMixin:
 
     def setup_ui(self):
-        center_frame = ctk.CTkFrame(self.parent, fg_color="white", corner_radius=10)
+        center_frame = ctk.CTkFrame(self.parent, fg_color=PHONTRACER_THEME["surface_card"], corner_radius=PHONTRACER_RADII["card"], border_width=1, border_color=PHONTRACER_THEME["border_subtle"])
         center_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, pady=10)
 
         top_bar = ctk.CTkFrame(center_frame, fg_color="transparent")
         top_bar.pack(side=tk.TOP, fill=tk.X, padx=10, pady=(10, 4))
 
         # --- 顶部第 1 排 (frame_tune) ---
-        frame_tune = ctk.CTkFrame(top_bar, fg_color="#F8FAFB", corner_radius=8)
+        frame_tune = ctk.CTkFrame(top_bar, fg_color=PHONTRACER_THEME["surface_subtle"], corner_radius=PHONTRACER_RADII["control"], border_width=1, border_color=PHONTRACER_THEME["border_subtle"])
         frame_tune.pack(side=tk.TOP, fill=tk.X, pady=(0, 6))
 
         # 右侧按钮先 pack(side=tk.RIGHT)，确保小窗口下绝不被左侧挤出
-        CTkReleaseButton(
+        btn_apply_time = CTkReleaseButton(
             frame_tune,
             text="应用",
             image=self.icons.get("check"),
             compound="left",
             command=self.apply_manual_time,
-            corner_radius=14,
+            corner_radius=PHONTRACER_RADII["control"],
             height=28,
             width=56,
-            fg_color="#E5E7EB",
-            text_color="#1F2937",
-            hover_color="#D1D5DB",
-        ).pack(side=tk.RIGHT, padx=(2, 6), pady=6)
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            text_color=PHONTRACER_THEME["text_secondary"],
+            hover_color=PHONTRACER_THEME["surface_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["border_subtle"],
+        )
+        btn_apply_time.pack(side=tk.RIGHT, padx=(2, 6), pady=6)
+        ToolTip(btn_apply_time, "应用手动输入的起止时间区间")
 
         self.btn_undo = CTkReleaseButton(
             frame_tune,
             text="撤销",
             command=self.undo_last_action,
-            corner_radius=14,
+            corner_radius=PHONTRACER_RADII["control"],
             height=28,
             width=52,
-            fg_color="#E5E7EB",
-            text_color="#1F2937",
-            hover_color="#D1D5DB",
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            text_color=PHONTRACER_THEME["text_secondary"],
+            hover_color=PHONTRACER_THEME["surface_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["border_subtle"],
         )
         self.btn_undo.pack(side=tk.RIGHT, padx=2, pady=6)
+        ToolTip(self.btn_undo, "撤销上一次边界或擦除修改 (Ctrl+Z)")
 
         self.btn_slow_rate = CTkReleaseButton(
             frame_tune,
             text="1.0x",
             command=self.toggle_slow_rate,
-            corner_radius=14,
+            corner_radius=PHONTRACER_RADII["control"],
             height=28,
             width=48,
-            fg_color="#E5E7EB",
-            text_color="#1F2937",
-            hover_color="#D1D5DB",
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            text_color=PHONTRACER_THEME["text_secondary"],
+            hover_color=PHONTRACER_THEME["surface_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["border_subtle"],
         )
         self.btn_slow_rate.pack(side=tk.RIGHT, padx=2, pady=6)
+        ToolTip(self.btn_slow_rate, "切换音频播放倍速 (1.0x / 0.7x / 0.5x)")
 
         # 左侧区间起止输入框
         ctk.CTkLabel(
-            frame_tune, text="区间(s):", font=self.font_title, text_color="#111827"
+            frame_tune, text="区间(s):", font=self.font_title, text_color=PHONTRACER_THEME["text_primary"]
         ).pack(side=tk.LEFT, padx=(8, 4), pady=6)
-        ctk.CTkLabel(frame_tune, text="起:").pack(side=tk.LEFT, padx=(2, 2))
+        ctk.CTkLabel(frame_tune, text="起:", text_color=PHONTRACER_THEME["text_secondary"]).pack(side=tk.LEFT, padx=(2, 2))
         self.var_t_start = ctk.StringVar(value="0.000")
         self.entry_t_start = ctk.CTkEntry(
-            frame_tune, textvariable=self.var_t_start, width=62, corner_radius=14, height=28
+            frame_tune, textvariable=self.var_t_start, width=62, corner_radius=PHONTRACER_RADII["control"], height=28
         )
         self.entry_t_start.pack(side=tk.LEFT, padx=(2, 6), pady=6)
         self.setup_entry_behavior(self.entry_t_start, 'start_manual')
+        bind_text_context_menu(self.entry_t_start)
 
-        ctk.CTkLabel(frame_tune, text="止:").pack(side=tk.LEFT, padx=(2, 2))
+        ctk.CTkLabel(frame_tune, text="止:", text_color=PHONTRACER_THEME["text_secondary"]).pack(side=tk.LEFT, padx=(2, 2))
         self.var_t_end = ctk.StringVar(value="0.000")
         self.entry_t_end = ctk.CTkEntry(
-            frame_tune, textvariable=self.var_t_end, width=62, corner_radius=14, height=28
+            frame_tune, textvariable=self.var_t_end, width=62, corner_radius=PHONTRACER_RADII["control"], height=28
         )
         self.entry_t_end.pack(side=tk.LEFT, padx=(2, 6), pady=6)
         self.setup_entry_behavior(self.entry_t_end, 'end_manual')
+        bind_text_context_menu(self.entry_t_end)
 
         # --- 顶部第 2 排 (frame_actions) ---
         frame_actions = ctk.CTkFrame(top_bar, fg_color="transparent")
         frame_actions.pack(side=tk.TOP, fill=tk.X, pady=(2, 0))
 
-        CTkReleaseButton(
+        btn_auto_detect = CTkReleaseButton(
             frame_actions,
             text="自动识别",
             image=self.icons.get("bulb"),
             compound="left",
             command=self.apply_auto_detect,
-            corner_radius=16,
+            corner_radius=PHONTRACER_RADII["control"],
             height=32,
             width=88,
-            fg_color=("#EEF2FF", "#312E81"),
-            text_color=("#4338CA", "#A5B4FC"),
-            hover_color=("#E0E7FF", "#3730A3"),
-        ).pack(side=tk.LEFT, padx=(0, 6))
+            fg_color=PHONTRACER_THEME["accent_soft"],
+            text_color=PHONTRACER_THEME["accent_text"],
+            hover_color=PHONTRACER_THEME["accent_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["accent_border"],
+        )
+        btn_auto_detect.pack(side=tk.LEFT, padx=(0, 6))
+        ToolTip(btn_auto_detect, "自动识别当前条目的有效发声区间")
 
         self.btn_eraser = CTkReleaseButton(
             frame_actions,
@@ -112,43 +137,48 @@ class ToolbarNavMixin:
             image=self.icons.get("eraser"),
             compound="left",
             command=self.toggle_eraser_mode,
-            corner_radius=16,
+            corner_radius=PHONTRACER_RADII["control"],
             height=32,
             width=82,
-            fg_color="#E5E7EB",
-            text_color="#1F2937",
-            hover_color="#D1D5DB",
-            font=ctk.CTkFont(family="Microsoft YaHei", size=12, weight="bold"),
+            fg_color=PHONTRACER_THEME["surface_muted"],
+            text_color=PHONTRACER_THEME["text_secondary"],
+            hover_color=PHONTRACER_THEME["surface_hover"],
+            border_width=1,
+            border_color=PHONTRACER_THEME["border_subtle"],
+            font=ctk.CTkFont(family=PHONTRACER_FONTS["ui"], size=PHONTRACER_FONTS["sizes"]["small"], weight="bold"),
         )
         self.btn_eraser.pack(side=tk.LEFT, padx=(0, 6))
+        ToolTip(self.btn_eraser, "开启或关闭橡皮擦模式，拖拽擦除 F0 异常点")
 
         self.playback_status_var = ctk.StringVar(value="0.000 / 0.000 s")
 
         # 右侧导出按钮先于 status_frame 执行 pack(side=tk.RIGHT)
-        CTkReleaseButton(
+        btn_export = CTkReleaseButton(
             frame_actions,
             text=" 导出",
             image=self.icons.get("save"),
             compound="left",
             command=self.on_export_callback,
-            font=ctk.CTkFont(family="Microsoft YaHei", size=12, weight="bold"),
-            corner_radius=16,
+            font=ctk.CTkFont(family=PHONTRACER_FONTS["ui"], size=PHONTRACER_FONTS["sizes"]["small"], weight="bold"),
+            corner_radius=PHONTRACER_RADII["control"],
             height=32,
             width=68,
-            fg_color="#10B981",
-            text_color="#FFFFFF",
-            hover_color="#059669",
-        ).pack(side=tk.RIGHT, padx=(6, 0))
+            fg_color=PHONTRACER_THEME["success"],
+            text_color=PHONTRACER_THEME["text_on_primary"],
+            hover_color=PHONTRACER_THEME["success_hover"],
+        )
+        btn_export.pack(side=tk.RIGHT, padx=(6, 0))
+        ToolTip(btn_export, "导出当前项目或发音人的声学数据与图表")
 
         status_frame = ctk.CTkFrame(
-            frame_actions, fg_color=("#F1F5F9", "#1E293B"), corner_radius=8, height=30
+            frame_actions, fg_color=PHONTRACER_THEME["bg_app"], corner_radius=PHONTRACER_RADII["control"], height=30
         )
         status_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4, pady=2)
         ctk.CTkLabel(
             status_frame,
             textvariable=self.playback_status_var,
-            font=ctk.CTkFont(family="Consolas", size=11),
-            text_color=("#334155", "#94A3B8"),
+            font=ctk.CTkFont(family=PHONTRACER_FONTS["mono"], size=PHONTRACER_FONTS["sizes"]["caption"]),
+            text_color=PHONTRACER_THEME["text_secondary"],
             fg_color="transparent",
             corner_radius=0,
         ).pack(padx=6, pady=3)

@@ -15,6 +15,12 @@ from PIL import Image, ImageTk
 
 from modules.core.paths import get_asset_path
 from modules.ui_widgets import (
+    PHONTRACER_THEME,
+    PHONTRACER_FONTS,
+    PHONTRACER_RADII,
+    build_toolkit_colors,
+    configure_treeview_style,
+    bind_text_context_menu,
     CTkReleaseButton,
     _apply_custom_arrow,
     install_dynamic_checkbox_patch,
@@ -47,41 +53,15 @@ class ToolkitShellMixin:
         self.geometry("1180x780")
         self.minsize(1080, 720)
 
-        self.colors = {
-            "bg": "#EEF2F6",
-            "surface": "#FFFFFF",
-            "surface_soft": "#F8FAFC",
-            "surface_warm": "#FAFAF8",
-            "border": "#E2E8F0",
-            "border_strong": "#CBD5E1",
-            "text": "#17202A",
-            "text_soft": "#334155",
-            "muted": "#64748B",
-            "muted_soft": "#94A3B8",
-            "primary": "#2563EB",
-            "primary_hover": "#1D4ED8",
-            "primary_soft": "#DBEAFE",
-            "success": "#10B981",
-            "success_hover": "#059669",
-            "success_soft": "#D1FAE5",
-            "warning": "#F59E0B",
-            "warning_hover": "#D97706",
-            "warning_soft": "#FEF3C7",
-            "danger": "#EF4444",
-            "danger_hover": "#DC2626",
-            "danger_soft": "#FEE2E2",
-            "purple": "#6366F1",
-            "purple_hover": "#4F46E5",
-            "purple_soft": "#EDE9FE",
-        }
+        self.colors = build_toolkit_colors()
         self.configure(fg_color=self.colors["bg"])
 
-        self.font_family = "Microsoft YaHei"
-        self.font_title = ctk.CTkFont(family=self.font_family, size=16, weight="bold")
-        self.font_main = ctk.CTkFont(family=self.font_family, size=13)
-        self.font_small = ctk.CTkFont(family=self.font_family, size=12)
-        self.font_caption = ctk.CTkFont(family=self.font_family, size=11)
-        self.font_heading = ctk.CTkFont(family=self.font_family, size=24, weight="bold")
+        self.font_family = PHONTRACER_FONTS["ui"]
+        self.font_title = ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["section"], weight="bold")
+        self.font_main = ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["body"])
+        self.font_small = ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["small"])
+        self.font_caption = ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["caption"])
+        self.font_heading = ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["heading"], weight="bold")
 
         self.merge_files = []
         self.split_source = None
@@ -257,20 +237,22 @@ class ToolkitShellMixin:
 
     def _button_colors(self, tone="primary"):
         palette = {
-            "primary": (self.colors["primary"], self.colors["primary_hover"], "white"),
-            "success": (self.colors["success"], self.colors["success_hover"], "white"),
-            "warning": (self.colors["warning"], self.colors["warning_hover"], "white"),
-            "danger": (self.colors["danger"], self.colors["danger_hover"], "white"),
-            "purple": (self.colors["purple"], self.colors["purple_hover"], "white"),
-            "secondary": ("#E2E8F0", "#CBD5E1", self.colors["text_soft"]),
-            "ghost": (self.colors["surface"], "#F1F5F9", self.colors["text_soft"]),
+            "primary": (self.colors["primary"], self.colors["primary_hover"], "#FFFFFF"),
+            "success": (self.colors["success"], self.colors["success_hover"], "#FFFFFF"),
+            "warning": (self.colors["warning"], self.colors["warning_hover"], "#FFFFFF"),
+            "danger": (self.colors["danger"], self.colors["danger_hover"], "#FFFFFF"),
+            "danger_soft": (self.colors["danger_soft"], self.colors["danger_soft_hover"], self.colors["danger_text"]),
+            "purple": (self.colors["purple"], self.colors["purple_hover"], "#FFFFFF"),
+            "accent": (self.colors["accent_soft"], self.colors["accent_hover"], self.colors["accent_text"]),
+            "secondary": (self.colors["surface_muted"], self.colors["surface_hover"], self.colors["text_soft"]),
+            "ghost": (self.colors["surface"], self.colors["surface_muted"], self.colors["text_soft"]),
         }
         return palette.get(tone, palette["primary"])
 
 
     def _make_button(self, parent, text, command, tone="primary", image=None, width=None, height=42, **kwargs):
         fg, hover, text_color = self._button_colors(tone)
-        if tone in ("secondary", "ghost") and image is not None:
+        if tone in ("secondary", "ghost", "accent", "danger_soft") and image is not None:
             if hasattr(self, "_icon_dark_map") and image in self._icon_dark_map:
                 image = self._icon_dark_map[image]
         options = {
@@ -279,10 +261,19 @@ class ToolkitShellMixin:
             "fg_color": fg,
             "hover_color": hover,
             "text_color": text_color,
-            "corner_radius": 999,
+            "corner_radius": PHONTRACER_RADII["control"],
             "height": height,
-            "font": ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
+            "font": ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["body"], weight="bold"),
         }
+        if tone == "secondary":
+            options["border_width"] = 1
+            options["border_color"] = self.colors["border"]
+        elif tone == "accent":
+            options["border_width"] = 1
+            options["border_color"] = self.colors["accent_border"]
+        elif tone == "danger_soft":
+            options["border_width"] = 1
+            options["border_color"] = self.colors["danger_border"]
         if width is not None:
             options["width"] = width
         if image is not None:
@@ -299,12 +290,12 @@ class ToolkitShellMixin:
             "checkbox_height": 18,
             "corner_radius": 1000,
             "border_width": 2,
-            "fg_color": (self.colors.get("primary", "#2563EB"), self.colors.get("primary_hover", "#1D4ED8")),
-            "hover_color": ("#9CA3AF", "#4B5563"),
-            "border_color": ("#4B5563", "#9CA3AF"),
+            "fg_color": PHONTRACER_THEME["primary"],
+            "hover_color": PHONTRACER_THEME["border_strong"],
+            "border_color": PHONTRACER_THEME["text_muted"],
             "checkmark_color": "#FFFFFF",
-            "text_color": ("#1F2937", "#E5E7EB"),
-            "font": ctk.CTkFont(family=self.font_family, size=11),
+            "text_color": PHONTRACER_THEME["text_primary"],
+            "font": ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["caption"]),
         }
         if variable is not None:
             options["variable"] = variable
@@ -314,10 +305,10 @@ class ToolkitShellMixin:
         return ctk.CTkCheckBox(parent, **options)
 
 
-    def _make_card(self, parent, fg_color=None, width=None, height=None, corner_radius=18):
+    def _make_card(self, parent, fg_color=None, width=None, height=None, corner_radius=None):
         kwargs = {
             "fg_color": fg_color or self.colors["surface"],
-            "corner_radius": corner_radius,
+            "corner_radius": PHONTRACER_RADII["container"] if corner_radius is None else corner_radius,
             "border_width": 1,
             "border_color": self.colors["border"],
         }
@@ -335,12 +326,18 @@ class ToolkitShellMixin:
         title_row = ctk.CTkFrame(frame, fg_color="transparent")
         title_row.pack(fill=tk.X)
         if icon_text:
-            ctk.CTkLabel(
+            badge = ctk.CTkLabel(
                 title_row,
                 text=icon_text,
-                font=ctk.CTkFont(family=self.font_family, size=18, weight="bold"),
+                font=ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["small"], weight="bold"),
+                fg_color=self.colors["primary_soft"],
                 text_color=self.colors["primary"],
-            ).pack(side=tk.LEFT, padx=(0, 8))
+                corner_radius=PHONTRACER_RADII["badge"],
+                padx=8,
+                pady=2,
+            )
+            badge.pack(side=tk.LEFT, padx=(0, 8))
+            frame.section_badge = badge
         ctk.CTkLabel(title_row, text=title, font=self.font_title, text_color=self.colors["text"]).pack(side=tk.LEFT)
 
         if show_toggle and toggle_cmd:
@@ -377,14 +374,15 @@ class ToolkitShellMixin:
             row,
             textvariable=variable,
             width=width,
-            height=38,
-            corner_radius=19,
+            height=36,
+            corner_radius=PHONTRACER_RADII["control"],
             border_color=self.colors["border_strong"],
             fg_color=self.colors["surface"],
             text_color=self.colors["text"],
             font=self.font_main,
         )
         entry.pack(side=tk.LEFT)
+        bind_text_context_menu(entry)
         if suffix:
             ctk.CTkLabel(row, text=suffix, font=self.font_small, text_color=self.colors["muted"]).pack(side=tk.LEFT, padx=8)
         return entry
@@ -452,70 +450,18 @@ class ToolkitShellMixin:
 
     def setup_ui(self):
         self.btn_kwargs = {
-            "text_color": "white",
-            "corner_radius": 999,
+            "text_color": "#FFFFFF",
+            "corner_radius": PHONTRACER_RADII["control"],
             "height": 42,
-            "font": ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
+            "font": ctk.CTkFont(family=self.font_family, size=PHONTRACER_FONTS["sizes"]["body"], weight="bold"),
         }
 
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
 
         style = ttk.Style()
-        style.theme_use("default")
-        try:
-            style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
-        except Exception:
-            pass
-        style.configure(
-            "Treeview",
-            font=(self.font_family, 12),
-            rowheight=38,
-            background=self.colors["surface"],
-            fieldbackground=self.colors["surface"],
-            foreground=self.colors["text"],
-            borderwidth=0,
-            relief="flat",
-        )
-        style.configure(
-            "Treeview.Heading",
-            font=(self.font_family, 12, "bold"),
-            background=self.colors["surface_soft"],
-            foreground=self.colors["text_soft"],
-            padding=(12, 10),
-            borderwidth=0,
-            relief="flat",
-        )
-        style.map(
-            "Treeview",
-            background=[("selected", self.colors["primary"])],
-            foreground=[("selected", "#FFFFFF")],
-        )
-
-        style.configure(
-            "Converter.Treeview",
-            font=(self.font_family, 10),
-            rowheight=24,
-            background=self.colors["surface"],
-            fieldbackground=self.colors["surface"],
-            foreground=self.colors["text"],
-            borderwidth=0,
-            relief="flat",
-        )
-        style.configure(
-            "Converter.Treeview.Heading",
-            font=(self.font_family, 10, "bold"),
-            background=self.colors["surface_soft"],
-            foreground=self.colors["text_soft"],
-            padding=(8, 4),
-            borderwidth=0,
-            relief="flat",
-        )
-        style.map(
-            "Converter.Treeview",
-            background=[("selected", self.colors["primary"])],
-            foreground=[("selected", "#FFFFFF")],
-        )
+        configure_treeview_style(style, "Treeview", density="standard", font_family=self.font_family)
+        configure_treeview_style(style, "Converter.Treeview", density="compact", font_family=self.font_family)
 
         self.main_shell = ctk.CTkFrame(self, fg_color="transparent")
         self.main_shell.grid(row=0, column=0, sticky="nsew", padx=24, pady=20)
@@ -531,16 +477,16 @@ class ToolkitShellMixin:
 
         self.tabview = ctk.CTkTabview(
             self.main_shell,
-            corner_radius=20,
+            corner_radius=PHONTRACER_RADII["container"],
             fg_color=self.colors["surface"],
             border_width=1,
             border_color=self.colors["border"],
-            segmented_button_fg_color="#E2E8F0",
+            segmented_button_fg_color=self.colors["border"],
             segmented_button_selected_color=self.colors["primary"],
             segmented_button_selected_hover_color=self.colors["primary_hover"],
-            segmented_button_unselected_color="#E2E8F0",
-            segmented_button_unselected_hover_color="#CBD5E1",
-            text_color="#334155",
+            segmented_button_unselected_color=self.colors["border"],
+            segmented_button_unselected_hover_color=self.colors["border_strong"],
+            text_color=self.colors["text_soft"],
             text_color_disabled=self.colors["muted_soft"],
         )
         self.tabview.grid(row=0, column=0, sticky="nsew")
@@ -555,17 +501,16 @@ class ToolkitShellMixin:
         for tab in (self.tab_merge, self.tab_split, self.tab_textgrid, self.tab_wordlist, self.tab_project, self.tab_script):
             tab.configure(fg_color=self.colors["surface"])
 
-        # Patch segmented button: left-align, pill-shaped, wider, fix text colors
+        # Patch segmented button: left-align, unified container radius, fix text colors
         sb = self.tabview._segmented_button
-        # Configure overall size, pill shape (corner_radius), and doubled inner border (border_width=6)
-        sb.configure(width=980, height=40, corner_radius=20, border_width=6)
+        sb.configure(width=980, height=40, corner_radius=PHONTRACER_RADII["container"], border_width=6)
         # Cleanly left-align the segmented button in the grid without stretching
         sb.grid_configure(sticky="w", padx=20, pady=(12, 6))
 
         orig_sel = sb._select_button_by_value
         orig_unsel = sb._unselect_button_by_value
         sb._select_button_by_value = lambda v: (orig_sel(v), sb._buttons_dict[v].configure(text_color="#FFFFFF") if v in sb._buttons_dict else None)
-        sb._unselect_button_by_value = lambda v: (orig_unsel(v), sb._buttons_dict[v].configure(text_color="#334155") if v in sb._buttons_dict else None)
+        sb._unselect_button_by_value = lambda v: (orig_unsel(v), sb._buttons_dict[v].configure(text_color=self.colors["text_soft"]) if v in sb._buttons_dict else None)
 
         # Ensure initial tab text is white
         curr_val = sb.get()
@@ -579,7 +524,7 @@ class ToolkitShellMixin:
         self.build_project_tab()
         self.build_script_tab()
 
-        self.progress = ctk.CTkProgressBar(self, height=5, progress_color=self.colors["primary"], fg_color="#D8E0EA")
+        self.progress = ctk.CTkProgressBar(self, height=5, progress_color=self.colors["primary"], fg_color=self.colors["border"])
         self.progress.set(0)
         self.progress.grid(row=1, column=0, sticky="ew")
         self.progress.grid_remove()
@@ -634,7 +579,7 @@ class ToolkitShellMixin:
 
         if state:
             if hasattr(self, 'lbl_status'):
-                self.lbl_status.configure(text=msg or "处理中...", text_color="#1D4ED8")
+                self.lbl_status.configure(text=msg or "处理中...", text_color=self.colors["primary_hover"])
             self.progress.grid()
             self.progress.stop()
             self.progress.configure(mode="indeterminate" if indeterminate else "determinate")
@@ -645,7 +590,7 @@ class ToolkitShellMixin:
             self.update_idletasks()
         else:
             if hasattr(self, 'lbl_status'):
-                self.lbl_status.configure(text="就绪" if not msg else msg, text_color="#047857")
+                self.lbl_status.configure(text="就绪" if not msg else msg, text_color=self.colors["success_hover"])
             self.progress.stop()
             self.progress.configure(mode="determinate")
             self.progress.set(0)
@@ -655,7 +600,7 @@ class ToolkitShellMixin:
     def update_progress(self, val, msg=None):
         def apply_update():
             if msg and hasattr(self, 'lbl_status'):
-                self.lbl_status.configure(text=msg, text_color="#1D4ED8")
+                self.lbl_status.configure(text=msg, text_color=self.colors["primary_hover"])
             self.progress.stop()
             self.progress.configure(mode="determinate")
             self.progress.set(val)
@@ -666,7 +611,7 @@ class ToolkitShellMixin:
     def update_report_progress(self, _val, msg):
         def apply_update():
             if hasattr(self, 'lbl_status'):
-                self.lbl_status.configure(text=msg, text_color="#1D4ED8")
+                self.lbl_status.configure(text=msg, text_color=self.colors["primary_hover"])
 
         self.after(0, apply_update)
 

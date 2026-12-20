@@ -4,7 +4,6 @@ Context menu binding for text widgets.
 import tkinter as tk
 import customtkinter as ctk
 
-from .ctk_patches import PHONTRACER_THEME
 from .context_menu import (
     ModernContextMenu,
     post_context_menu,

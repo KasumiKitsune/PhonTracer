@@ -3,6 +3,12 @@ PhonTracer GUI widgets subpackage.
 """
 from .ctk_patches import (
     PHONTRACER_THEME,
+    PHONTRACER_FONTS,
+    PHONTRACER_RADII,
+    PHONTRACER_TABLE,
+    theme_color,
+    build_toolkit_colors,
+    configure_treeview_style,
     install_dynamic_checkbox_patch,
     CTkReleaseButton,
     ToolTip,
@@ -30,6 +36,12 @@ from .text_context_menu import (
 
 __all__ = [
     "PHONTRACER_THEME",
+    "PHONTRACER_FONTS",
+    "PHONTRACER_RADII",
+    "PHONTRACER_TABLE",
+    "theme_color",
+    "build_toolkit_colors",
+    "configure_treeview_style",
     "install_dynamic_checkbox_patch",
     "CTkReleaseButton",
     "ToolTip",

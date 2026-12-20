@@ -5,7 +5,14 @@ import tkinter as tk
 from tkinter import messagebox, filedialog
 import customtkinter as ctk
 
-from modules.ui_widgets import CTkReleaseButton
+from modules.ui_widgets import (
+    PHONTRACER_THEME,
+    PHONTRACER_FONTS,
+    PHONTRACER_RADII,
+    CTkReleaseButton,
+    ToolTip,
+    bind_text_context_menu,
+)
 from modules.version import APP_NAME, __version__
 from modules.data_utils import parse_wordlist, split_into_syllables, has_cjk
 from modules.wordlist_v2 import (
@@ -250,23 +257,30 @@ class AppLegacyTextDialogMixin:
 
 
 
-        btn_prompt = ctk.CTkButton(toolbar, text=" 复制整理提示词", image=self.icons.get("copy_white"), compound="left",
-                                   width=132, height=28, corner_radius=14, fg_color="#F59E0B", text_color="white",
-                                   hover_color="#D97706", command=copy_prompt)
+        btn_prompt = ctk.CTkButton(toolbar, text=" 复制整理提示词", image=self.icons.get("copy"), compound="left",
+                                   width=132, height=30, corner_radius=PHONTRACER_RADII["control"],
+                                   fg_color=PHONTRACER_THEME["accent_soft"], text_color=PHONTRACER_THEME["accent_text"],
+                                   hover_color=PHONTRACER_THEME["accent_hover"], border_width=1, border_color=PHONTRACER_THEME["accent_border"],
+                                   command=copy_prompt)
         btn_prompt.pack(side=tk.LEFT, padx=6)
+        ToolTip(btn_prompt, "复制 AI 字表整理提示词")
 
-        btn_v2_prompt = ctk.CTkButton(toolbar, text=" 高级字表提示词", image=self.icons.get("copy_white"), compound="left",
-                                      width=132, height=28, corner_radius=14, fg_color="#0D9488", text_color="white",
-                                      hover_color="#0F766E", command=lambda: self._copy_v2_agent_prompt(dlg))
+        btn_v2_prompt = ctk.CTkButton(toolbar, text=" 高级字表提示词", image=self.icons.get("copy"), compound="left",
+                                      width=132, height=30, corner_radius=PHONTRACER_RADII["control"],
+                                      fg_color=PHONTRACER_THEME["accent_soft"], text_color=PHONTRACER_THEME["accent_text"],
+                                      hover_color=PHONTRACER_THEME["accent_hover"], border_width=1, border_color=PHONTRACER_THEME["accent_border"],
+                                      command=lambda: self._copy_v2_agent_prompt(dlg))
         btn_v2_prompt.pack(side=tk.LEFT)
+        ToolTip(btn_v2_prompt, "复制高级字表 Agent 提示词")
 
         # 2. 文本输入区
         # 创建一个容器来包裹 Textbox 和 浮动占位符
         text_frame = ctk.CTkFrame(dlg, fg_color="transparent")
         text_frame.pack(padx=20, pady=(10, 5), fill=tk.BOTH, expand=True)
 
-        text_box = ctk.CTkTextbox(text_frame, width=380, height=180, corner_radius=8, border_width=1, border_color=("#D1D5DB", "#374151"), fg_color=("#FFFFFF", "#1E1E1E"))
+        text_box = ctk.CTkTextbox(text_frame, width=380, height=180, corner_radius=PHONTRACER_RADII["control"], border_width=1, border_color=PHONTRACER_THEME["border_strong"], fg_color=PHONTRACER_THEME["surface_card"])
         text_box.pack(fill=tk.BOTH, expand=True)
+        bind_text_context_menu(text_box)
 
         placeholder_text = "请在此处粘贴字表文本，或点击下方按钮导入文件。\n\n格式规范：\n1. 组别名称：使用 【】、[] 或 # 开头（如：【一组】）。\n2. 字/词项：组别下方的行即为字词，支持空格、逗号、分号或 Tab 分隔。\n3. 音节切分：可使用斜杠“/”手动分割音节，如 bro/ther 或 北/京。\n\n示例格式：\n【一组】\n妈 麻 马 骂\n#双音节\n北/京  bro/ther\n[三字项]\n录音笔；笔记本"
 

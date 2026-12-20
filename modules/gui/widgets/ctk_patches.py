@@ -2,31 +2,190 @@
 CustomTkinter widget patches and theme constants.
 """
 import tkinter as tk
+from tkinter import ttk
 import customtkinter as ctk
 
 PHONTRACER_THEME = {
     "bg_app": ("#F1F5F9", "#0F172A"),
     "surface_card": ("#FFFFFF", "#1E293B"),
     "surface_subtle": ("#F8FAFC", "#263244"),
+    "surface_warm": ("#FAFAF8", "#1E293B"),
+    "surface_muted": ("#F1F5F9", "#334155"),
+    "surface_hover": ("#E2E8F0", "#475569"),
     "border_subtle": ("#E2E8F0", "#334155"),
     "border_strong": ("#CBD5E1", "#475569"),
     "text_primary": ("#0F172A", "#F8FAFC"),
     "text_secondary": ("#334155", "#E2E8F0"),
     "text_muted": ("#64748B", "#94A3B8"),
+    "text_subtle": ("#94A3B8", "#64748B"),
+    "text_on_primary": ("#FFFFFF", "#FFFFFF"),
     "primary": ("#2563EB", "#3B82F6"),
     "primary_hover": ("#1D4ED8", "#2563EB"),
+    "primary_soft": ("#DBEAFE", "#1E3A8A"),
+    "primary_text": ("#1E40AF", "#93C5FD"),
     "success": ("#10B981", "#059669"),
     "success_hover": ("#059669", "#047857"),
+    "success_soft": ("#D1FAE5", "#064E3B"),
     "accent_soft": ("#EEF2FF", "#312E81"),
     "accent_text": ("#4338CA", "#A5B4FC"),
     "accent_hover": ("#E0E7FF", "#3730A3"),
+    "accent_border": ("#C7D2FE", "#4338CA"),
     "warning": ("#F59E0B", "#D97706"),
+    "warning_hover": ("#D97706", "#B45309"),
     "warning_soft": ("#FFFBEB", "#451A03"),
     "danger_soft": ("#FEE2E2", "#450A0A"),
+    "danger_soft_hover": ("#FECACA", "#7F1D1D"),
     "danger_text": ("#DC2626", "#FCA5A5"),
+    "danger_border": ("#FCA5A5", "#991B1B"),
     "danger": ("#EF4444", "#DC2626"),
     "danger_hover": ("#DC2626", "#B91C1C"),
+    "purple": ("#6366F1", "#818CF8"),
+    "purple_hover": ("#4F46E5", "#6366F1"),
+    "purple_soft": ("#EDE9FE", "#312E81"),
+    "tooltip_bg": ("#1E293B", "#0F172A"),
+    "tooltip_fg": ("#FFFFFF", "#F8FAFC"),
 }
+
+PHONTRACER_FONTS = {
+    "ui": "Microsoft YaHei",
+    "mono": "Consolas",
+    "sizes": {
+        "caption": 11,
+        "small": 12,
+        "body": 13,
+        "title": 15,
+        "section": 16,
+        "heading": 24,
+    },
+}
+
+PHONTRACER_RADII = {
+    "container": 12,
+    "card": 10,
+    "control": 8,
+    "badge": 6,
+    "pill": 999,
+}
+
+PHONTRACER_TABLE = {
+    "standard": {
+        "rowheight": 34,
+        "font_size": 12,
+        "heading_padding": (10, 8),
+    },
+    "compact": {
+        "rowheight": 26,
+        "font_size": 10,
+        "heading_padding": (8, 4),
+    },
+}
+
+
+def theme_color(key: str, mode: str = "light") -> str:
+    """Resolve a single hex color string from PHONTRACER_THEME for tk/ttk widgets."""
+    val = PHONTRACER_THEME[key]
+    if isinstance(val, (tuple, list)):
+        idx = 1 if str(mode).lower() == "dark" else 0
+        return val[idx]
+    return str(val)
+
+
+def build_toolkit_colors(mode: str = "light") -> dict:
+    """Build the toolkit color palette dictionary directly from PHONTRACER_THEME."""
+    c = lambda k: theme_color(k, mode=mode)
+    return {
+        "bg": c("bg_app"),
+        "surface": c("surface_card"),
+        "surface_soft": c("surface_subtle"),
+        "surface_warm": c("surface_warm"),
+        "surface_muted": c("surface_muted"),
+        "surface_hover": c("surface_hover"),
+        "border": c("border_subtle"),
+        "border_strong": c("border_strong"),
+        "text": c("text_primary"),
+        "text_soft": c("text_secondary"),
+        "muted": c("text_muted"),
+        "muted_soft": c("text_subtle"),
+        "primary": c("primary"),
+        "primary_hover": c("primary_hover"),
+        "primary_soft": c("primary_soft"),
+        "primary_text": c("primary_text"),
+        "success": c("success"),
+        "success_hover": c("success_hover"),
+        "success_soft": c("success_soft"),
+        "accent_soft": c("accent_soft"),
+        "accent_text": c("accent_text"),
+        "accent_hover": c("accent_hover"),
+        "accent_border": c("accent_border"),
+        "warning": c("warning"),
+        "warning_hover": c("warning_hover"),
+        "warning_soft": c("warning_soft"),
+        "danger": c("danger"),
+        "danger_hover": c("danger_hover"),
+        "danger_soft": c("danger_soft"),
+        "danger_soft_hover": c("danger_soft_hover"),
+        "danger_text": c("danger_text"),
+        "danger_border": c("danger_border"),
+        "purple": c("purple"),
+        "purple_hover": c("purple_hover"),
+        "purple_soft": c("purple_soft"),
+    }
+
+
+def configure_treeview_style(
+    style=None,
+    style_name: str = "Treeview",
+    density: str = "standard",
+    font_family: str = None,
+    bold_rows: bool = False,
+    layout_borderless: bool = True,
+    mode: str = "light",
+):
+    """Configure a unified ttk.Treeview style using PHONTRACER_THEME and PHONTRACER_TABLE."""
+    if style is None:
+        style = ttk.Style()
+    try:
+        if style.theme_use() != "default":
+            style.theme_use("default")
+    except Exception:
+        pass
+
+    spec = PHONTRACER_TABLE.get(density, PHONTRACER_TABLE["standard"])
+    family = font_family or PHONTRACER_FONTS["ui"]
+    row_font = (family, spec["font_size"], "bold") if bold_rows else (family, spec["font_size"])
+    heading_font = (family, spec["font_size"], "bold")
+
+    if layout_borderless and style_name == "Treeview":
+        try:
+            style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        except Exception:
+            pass
+
+    style.configure(
+        style_name,
+        font=row_font,
+        rowheight=spec["rowheight"],
+        background=theme_color("surface_card", mode),
+        fieldbackground=theme_color("surface_card", mode),
+        foreground=theme_color("text_primary", mode),
+        borderwidth=0,
+        relief="flat",
+    )
+    style.configure(
+        f"{style_name}.Heading",
+        font=heading_font,
+        background=theme_color("surface_subtle", mode),
+        foreground=theme_color("text_secondary", mode),
+        padding=spec["heading_padding"],
+        borderwidth=0,
+        relief="flat",
+    )
+    style.map(
+        style_name,
+        background=[("selected", theme_color("primary", mode))],
+        foreground=[("selected", theme_color("text_on_primary", mode))],
+    )
+    return style
 
 
 
@@ -238,8 +397,8 @@ class ToolTip:
         self.tipwindow = tw = tk.Toplevel(self.widget)
         tw.wm_overrideredirect(True)
         label = tk.Label(tw, text=self.text, justify=tk.LEFT,
-                         background="#374151", foreground="white", relief=tk.FLAT,
-                         borderwidth=0, font=("Microsoft YaHei", 10), padx=8, pady=5)
+                         background=theme_color("tooltip_bg"), foreground=theme_color("tooltip_fg"), relief=tk.FLAT,
+                         borderwidth=0, font=(PHONTRACER_FONTS["ui"], 10), padx=8, pady=5)
         label.pack(ipadx=1)
         try:
             tw.update_idletasks()

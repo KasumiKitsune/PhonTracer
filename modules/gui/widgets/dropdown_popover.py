@@ -7,8 +7,6 @@ import tkinter as tk
 import tkinter.font as tkfont
 import customtkinter as ctk
 
-from .ctk_patches import PHONTRACER_THEME
-
 
 def _close_active_context_menu():
     from .context_menu import _close_active_context_menu as _impl
