@@ -179,6 +179,21 @@ def test_ctk_release_button_enforces_min_target_floor(tk_root):
     assert btn.cget("height") >= MIN_TARGET_SIZE
 
 
+def test_configure_accessible_dialog_handles_uninitialized_toplevel():
+    """configure_accessible_dialog should not fail if CTkToplevel.__init__ was mocked out."""
+    dlg = ctk.CTkToplevel.__new__(ctk.CTkToplevel)
+    with (
+        patch.object(ctk.CTkToplevel, "resizable") as mock_resizable,
+        patch.object(ctk.CTkToplevel, "winfo_screenwidth", return_value=1920),
+        patch.object(ctk.CTkToplevel, "winfo_screenheight", return_value=1080),
+        patch.object(ctk.CTkToplevel, "geometry") as mock_geometry,
+    ):
+        result = configure_accessible_dialog(dlg, 480, 440)
+    assert result is None
+    mock_resizable.assert_called_once_with(True, True)
+    mock_geometry.assert_called_once()
+
+
 def test_configure_accessible_dialog_resizable_and_scrollable(tk_root):
     dlg = ctk.CTkToplevel(tk_root)
     scroll = configure_accessible_dialog(dlg, 400, 300, scrollable=True, center_on=tk_root)

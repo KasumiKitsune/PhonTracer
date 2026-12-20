@@ -413,7 +413,10 @@ def configure_accessible_dialog(
 
     eff_min_w = max(200, min(int(min_w), avail_w))
     eff_min_h = max(100, min(int(min_h), avail_h))
-    window.minsize(eff_min_w, eff_min_h)
+    try:
+        window.minsize(eff_min_w, eff_min_h)
+    except (AttributeError, tk.TclError):
+        pass
 
     target_w = max(eff_min_w, min(int(initial_w if initial_w is not None else min_w), avail_w))
     target_h = max(eff_min_h, min(int(initial_h if initial_h is not None else min_h), avail_h))
