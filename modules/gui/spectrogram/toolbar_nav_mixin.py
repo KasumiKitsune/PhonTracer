@@ -177,14 +177,27 @@ class ToolbarNavMixin:
         self.canvas.mpl_connect('figure_leave_event', self.on_leave_fig)
         self.canvas.mpl_connect('draw_event', self.on_draw)
 
-        try:
-            top_win = self.parent.winfo_toplevel()
-            top_win.bind("<Control-z>", lambda e: self.undo_last_action(), add="+")
-            top_win.bind("<Control-Z>", lambda e: self.undo_last_action(), add="+")
-            top_win.bind("<Control-y>", lambda e: self.redo_last_action(), add="+")
-            top_win.bind("<Control-Y>", lambda e: self.redo_last_action(), add="+")
-        except Exception:
-            pass
+        if not (self.app and hasattr(self.app, "_bind_global_shortcuts")):
+            def _on_standalone_undo(event=None):
+                if self._is_text_input_focused(event):
+                    return
+                self.undo_last_action()
+                return "break"
+
+            def _on_standalone_redo(event=None):
+                if self._is_text_input_focused(event):
+                    return
+                self.redo_last_action()
+                return "break"
+
+            try:
+                top_win = self.parent.winfo_toplevel()
+                top_win.bind("<Control-z>", _on_standalone_undo, add="+")
+                top_win.bind("<Control-Z>", _on_standalone_undo, add="+")
+                top_win.bind("<Control-y>", _on_standalone_redo, add="+")
+                top_win.bind("<Control-Y>", _on_standalone_redo, add="+")
+            except Exception:
+                pass
 
         # --- 底部第 2 排 (bottom_bar: 工程管理 + 自动保存) ---
         bottom_bar = ctk.CTkFrame(center_frame, fg_color="#F9FAFB", corner_radius=10, height=36)
@@ -236,6 +249,31 @@ class ToolbarNavMixin:
 
         # --- 底部第 1 排 (playback_bar: 播放 + 模式 + 循环) ---
         self.setup_playback_controls(center_frame)
+
+    def _is_text_input_focused(self, event=None):
+        candidates = []
+        ev_widget = getattr(event, "widget", None)
+        if ev_widget is not None:
+            candidates.append(ev_widget)
+        try:
+            focused = self.parent.winfo_toplevel().focus_get()
+            if focused is not None and focused not in candidates:
+                candidates.append(focused)
+        except Exception:
+            pass
+        for widget in candidates:
+            cur = widget
+            while cur is not None:
+                if isinstance(cur, (tk.Entry, tk.Text, ctk.CTkEntry, ctk.CTkTextbox)):
+                    return True
+                try:
+                    wclass = str(cur.winfo_class())
+                    if wclass in ("Entry", "TEntry", "Text", "Spinbox"):
+                        return True
+                except Exception:
+                    pass
+                cur = getattr(cur, "master", None)
+        return False
 
     def setup_playback_controls(self, center_frame):
         playback_bar = ctk.CTkFrame(center_frame, fg_color="#F8FAFC", corner_radius=10, height=42)
