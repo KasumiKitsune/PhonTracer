@@ -435,7 +435,7 @@ class ScriptWorkbenchMixin:
 
         self.btn_stop_script = self._make_button(
             self.script_control_bar, " 停止", self.stop_current_script,
-            tone="danger_soft", image=self.icons.get("pause_white"), height=34, width=74
+            tone="danger", image=self.icons.get("stop_white"), height=32, width=72
         )
         self.btn_stop_script.pack(side=tk.LEFT, padx=(0, 6))
         self.btn_stop_script.configure(state="disabled")
@@ -452,9 +452,11 @@ class ScriptWorkbenchMixin:
         # 工程补丁操作条（仅在选中数据处理脚本或返回 ProjectPatchResult 时显示）
         self.project_patch_bar = ctk.CTkFrame(self.script_control_bar, fg_color="transparent")
 
-        self.btn_apply_project_patch = ctk.CTkButton(
+        self.btn_apply_project_patch = self._make_button(
             self.project_patch_bar,
-            text="应用补丁并另存工程 (.teproj)",
+            "应用补丁并另存工程 (.teproj)",
+            self.apply_pending_project_patch,
+            tone="success",
             height=30,
             corner_radius=15,
             font=ctk.CTkFont(family=self.font_family, size=12, weight="bold"),
@@ -462,7 +464,6 @@ class ScriptWorkbenchMixin:
             hover_color=self.colors["success_hover"],
             text_color="#FFFFFF",
             state="disabled",
-            command=self.apply_pending_project_patch,
         )
         self.btn_apply_project_patch.pack(side=tk.LEFT, padx=(0, 8))
 
@@ -1474,6 +1475,11 @@ class ScriptWorkbenchMixin:
             self.btn_goto_error_line.pack_forget()
         self.btn_run_script.configure(state="disabled")
         self.btn_stop_script.configure(state="normal")
+        if hasattr(self, "set_loading") and hasattr(self, "progress"):
+            try:
+                self.set_loading(True, "正在运行自定义脚本...", indeterminate=True)
+            except Exception:
+                pass
         self._update_chart_preview("正在运行脚本，等待输出...", None)
         self.script_output_dir = None
         self.script_figure_results = []
@@ -1539,6 +1545,11 @@ class ScriptWorkbenchMixin:
 
     def on_script_finished(self, res, logs, err):
         self.is_script_running = False
+        if hasattr(self, "set_loading") and hasattr(self, "progress"):
+            try:
+                self.set_loading(False, "脚本运行失败" if err else "脚本运行完成")
+            except Exception:
+                pass
         if hasattr(self, "btn_run_script") and self.btn_run_script:
             self.btn_run_script.configure(state="normal")
         if hasattr(self, "btn_stop_script") and self.btn_stop_script:

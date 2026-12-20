@@ -36,7 +36,7 @@ class ToolbarNavMixin:
         frame_tune.pack(side=tk.TOP, fill=tk.X, pady=(0, 6))
 
         # 右侧按钮先 pack(side=tk.RIGHT)，确保小窗口下绝不被左侧挤出
-        btn_apply_time = CTkReleaseButton(
+        self.btn_apply_manual = CTkReleaseButton(
             frame_tune,
             text="应用",
             image=self.icons.get("check"),
@@ -51,8 +51,8 @@ class ToolbarNavMixin:
             border_width=1,
             border_color=PHONTRACER_THEME["border_subtle"],
         )
-        btn_apply_time.pack(side=tk.RIGHT, padx=(2, 6), pady=6)
-        ToolTip(btn_apply_time, "应用手动输入的起止时间区间")
+        self.btn_apply_manual.pack(side=tk.RIGHT, padx=(2, 6), pady=6)
+        ToolTip(self.btn_apply_manual, "应用手动输入的起止时间区间")
 
         self.btn_undo = CTkReleaseButton(
             frame_tune,
@@ -112,7 +112,7 @@ class ToolbarNavMixin:
         frame_actions = ctk.CTkFrame(top_bar, fg_color="transparent")
         frame_actions.pack(side=tk.TOP, fill=tk.X, pady=(2, 0))
 
-        btn_auto_detect = CTkReleaseButton(
+        self.btn_auto_detect = CTkReleaseButton(
             frame_actions,
             text="自动识别",
             image=self.icons.get("bulb"),
@@ -127,8 +127,8 @@ class ToolbarNavMixin:
             border_width=1,
             border_color=PHONTRACER_THEME["accent_border"],
         )
-        btn_auto_detect.pack(side=tk.LEFT, padx=(0, 6))
-        ToolTip(btn_auto_detect, "自动识别当前条目的有效发声区间")
+        self.btn_auto_detect.pack(side=tk.LEFT, padx=(0, 6))
+        ToolTip(self.btn_auto_detect, "自动识别当前条目的有效发声区间")
 
         self.btn_eraser = CTkReleaseButton(
             frame_actions,
@@ -152,10 +152,11 @@ class ToolbarNavMixin:
         self.playback_status_var = ctk.StringVar(value="0.000 / 0.000 s")
 
         # 右侧导出按钮先于 status_frame 执行 pack(side=tk.RIGHT)
-        btn_export = CTkReleaseButton(
+        self.btn_export = CTkReleaseButton(
             frame_actions,
             text=" 导出",
             image=self.icons.get("save"),
+            disabled_image=self.icons.get("save_black"),
             compound="left",
             command=self.on_export_callback,
             font=ctk.CTkFont(family=PHONTRACER_FONTS["ui"], size=PHONTRACER_FONTS["sizes"]["small"], weight="bold"),
@@ -166,8 +167,8 @@ class ToolbarNavMixin:
             text_color=PHONTRACER_THEME["text_on_primary"],
             hover_color=PHONTRACER_THEME["success_hover"],
         )
-        btn_export.pack(side=tk.RIGHT, padx=(6, 0))
-        ToolTip(btn_export, "导出当前项目或发音人的声学数据与图表")
+        self.btn_export.pack(side=tk.RIGHT, padx=(6, 0))
+        ToolTip(self.btn_export, "导出当前项目或发音人的声学数据与图表")
 
         status_frame = ctk.CTkFrame(
             frame_actions, fg_color=PHONTRACER_THEME["bg_app"], corner_radius=PHONTRACER_RADII["control"], height=30
@@ -295,6 +296,36 @@ class ToolbarNavMixin:
 
         # --- 底部第 1 排 (playback_bar: 播放 + 模式 + 循环) ---
         self.setup_playback_controls(center_frame)
+        self.sync_toolbar_states()
+
+    def _is_app_loading(self):
+        return bool(getattr(self.app, "_is_loading", False)) if self.app is not None else False
+
+    def sync_toolbar_states(self, is_loading=None, has_items=None):
+        """同步语谱图工具栏中所有操作按钮的可用状态。"""
+        if is_loading is None:
+            is_loading = self._is_app_loading()
+        if has_items is None:
+            if self.app is not None and hasattr(self.app, "items"):
+                has_items = bool(self.app.items)
+            else:
+                has_items = self.current_item is not None
+
+        has_current = self.current_item is not None
+        has_undo = bool(getattr(self, "undo_stack", None))
+
+        btn_states = {
+            "btn_apply_manual": "normal" if (has_current and not is_loading) else "disabled",
+            "btn_undo": "normal" if (has_current and has_undo and not is_loading) else "disabled",
+            "btn_auto_detect": "normal" if (has_current and not is_loading) else "disabled",
+            "btn_eraser": "normal" if (has_current and not is_loading) else "disabled",
+            "btn_export": "normal" if (has_items and not is_loading) else "disabled",
+            "btn_play": "normal" if (has_current and not is_loading) else "disabled",
+        }
+        for attr, state in btn_states.items():
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.configure(state=state)
 
     def _is_text_input_focused(self, event=None):
         candidates = []
@@ -329,7 +360,7 @@ class ToolbarNavMixin:
         self.playback_loop_var = ctk.BooleanVar(value=False)
         self.playback_mode_buttons = {}
 
-        self.btn_play = ctk.CTkButton(
+        self.btn_play = CTkReleaseButton(
             playback_bar,
             text=" 播放",
             image=self.icons.get("play"),
@@ -526,6 +557,7 @@ class ToolbarNavMixin:
         if len(self.undo_stack) > 50:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
+        self.sync_toolbar_states()
 
     def _restore_item_snapshot(self, snap):
         item = self.current_item
@@ -565,22 +597,24 @@ class ToolbarNavMixin:
                     panel.update_preview()
 
     def undo_last_action(self):
-        if not self.current_item or not self.undo_stack:
+        if self._is_app_loading() or not self.current_item or not self.undo_stack:
             return
         cur_snap = self._capture_item_snapshot(self.current_item)
         prev_snap = self.undo_stack.pop()
         if cur_snap is not None:
             self.redo_stack.append(cur_snap)
         self._restore_item_snapshot(prev_snap)
+        self.sync_toolbar_states()
 
     def redo_last_action(self):
-        if not self.current_item or not self.redo_stack:
+        if self._is_app_loading() or not self.current_item or not self.redo_stack:
             return
         cur_snap = self._capture_item_snapshot(self.current_item)
         next_snap = self.redo_stack.pop()
         if cur_snap is not None:
             self.undo_stack.append(cur_snap)
         self._restore_item_snapshot(next_snap)
+        self.sync_toolbar_states()
 
     def on_empty_import_audio_clicked(self):
         if self.app and hasattr(self.app, 'load_long_audio'):
@@ -663,7 +697,7 @@ class ToolbarNavMixin:
             self.on_time_changed(item)
 
     def apply_manual_time(self):
-        if not self.current_item:
+        if self._is_app_loading() or not self.current_item:
             return
         try:
             item = self.current_item
