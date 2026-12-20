@@ -253,6 +253,24 @@ def _extract_item_pitch_and_formant_payload(
     return preview_f0, has_empty_data, formant_data, preview_formants
 
 
+def build_worker_params_fingerprint(
+    params: Dict[str, Any],
+    trim_silence: bool,
+    label: str = "",
+    path: str = "",
+) -> Dict[str, Any]:
+    """Build a canonical parameter fingerprint describing the worker DSP inputs."""
+    effective_label = str(label) if label else os.path.splitext(os.path.basename(str(path or "")))[0]
+    return {
+        "pitch_floor": params.get("pitch_floor"),
+        "pitch_ceiling": params.get("pitch_ceiling"),
+        "voicing_threshold": params.get("voicing_threshold", 0.25),
+        "analysis_mode": params.get("analysis_mode", "f0"),
+        "trim_silence": bool(trim_silence),
+        "label": effective_label,
+    }
+
+
 def batch_process_worker(
     path: str,
     params: Dict[str, float],
@@ -312,6 +330,9 @@ def batch_process_worker(
             "pitch_data": pitch_data,
             "formant_data": formant_data,
             "preview_formants": preview_formants,
+            "params_fingerprint": build_worker_params_fingerprint(
+                params, trim_silence, label=label_for_split, path=path
+            ),
             "success": True,
             "has_empty_data": has_empty_data,
             "split_warnings": split_warnings,
