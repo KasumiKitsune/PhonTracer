@@ -107,6 +107,8 @@ class AppRecalcMixin:
                     'formant_pre_emphasis': self.last_params.get('formant_pre_emphasis', 50.0),
                     'formant_sample_strategy': self.last_params.get('formant_sample_strategy', '整段11点'),
                     'pts': self.last_params.get('pts', 11),
+                    'vad_engine': self.last_params.get('vad_engine', 'auto'),
+                    'split_engine': self.last_params.get('split_engine', 'auto'),
                 }
 
                 valid_items = []
@@ -410,11 +412,20 @@ class AppRecalcMixin:
                         split_confidence = 1.0
                         if len(syls) > 1:
                             meta = {}
-                            item['inner_splits'] = auto_split_inner_word(item['snd'], raw_s, raw_e, len(syls), pitch_data=current_pitch, output_meta=meta)
+                            split_engine = worker_params.get('split_engine', self.last_params.get('split_engine', 'auto'))
+                            item['inner_splits'] = auto_split_inner_word(
+                                item['snd'], raw_s, raw_e, len(syls),
+                                pitch_data=current_pitch, output_meta=meta,
+                                text=label, engine=split_engine,
+                            )
                             split_warnings = meta.get('split_warnings', [])
                             split_confidence = meta.get('split_confidence', 1.0)
                             from modules.audio_core import auto_split_to_chars_bounds
-                            item['chars_bounds'] = auto_split_to_chars_bounds(item['snd'], raw_s, raw_e, item['inner_splits'], len(syls), worker_params, pitch_data=current_pitch)
+                            item['chars_bounds'] = auto_split_to_chars_bounds(
+                                item['snd'], raw_s, raw_e, item['inner_splits'], len(syls),
+                                worker_params, pitch_data=current_pitch,
+                                text=label, engine=split_engine,
+                            )
                             if item['chars_bounds']:
                                 item['start'] = item['chars_bounds'][0][0]
                                 item['end'] = item['chars_bounds'][-1][1]

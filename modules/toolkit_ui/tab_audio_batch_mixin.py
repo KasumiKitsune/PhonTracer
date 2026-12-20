@@ -222,6 +222,25 @@ class AudioBatchTabMixin:
         self.var_buffer = ctk.StringVar(value="0.1")
         self._make_labeled_entry(settings, "保存区段首尾缓冲", self.var_buffer, width=110, suffix="秒")
 
+        engine_wrap = ctk.CTkFrame(settings, fg_color="transparent")
+        engine_wrap.pack(fill=tk.X, pady=(4, 14))
+        ctk.CTkLabel(engine_wrap, text="切分方式", font=self.font_small, text_color=self.colors["text_soft"]).pack(anchor="w")
+        self.var_split_engine_label = ctk.StringVar(value="智能声学（推荐）")
+        self.option_split_engine = ctk.CTkOptionMenu(
+            engine_wrap,
+            values=["智能声学（推荐）", "经典能量"],
+            variable=self.var_split_engine_label,
+            height=36,
+            corner_radius=12,
+            font=self.font_main,
+            dropdown_font=self.font_main,
+            fg_color=self.colors["surface"],
+            text_color=self.colors["text"],
+            button_color=("#E2E8F0", "#334155"),
+            button_hover_color=("#CBD5E1", "#475569"),
+        )
+        self.option_split_engine.pack(fill=tk.X, pady=(6, 0))
+
         actions = ctk.CTkFrame(right_panel, fg_color="transparent")
         actions.pack(side=tk.BOTTOM, fill=tk.X, padx=20, pady=20)
         self._make_button(actions, "匹配字表", self.match_segments_to_wordlist, tone="warning", image=self.icons.get("check")).pack(fill=tk.X, pady=(0, 10))
@@ -419,6 +438,12 @@ class AudioBatchTabMixin:
             self.lbl_wordlist_status.configure(text="字表为空", text_color="#6B7280")
 
 
+    def _get_split_engine(self) -> str:
+        var = getattr(self, "var_split_engine_label", None)
+        label = var.get() if var is not None else "智能声学（推荐）"
+        return "classic" if str(label).strip() == "经典能量" else "auto"
+
+
     def match_segments_to_wordlist(self):
         if not self.split_source:
             return messagebox.showwarning("提示", "请先选择长音频源文件")
@@ -427,11 +452,13 @@ class AudioBatchTabMixin:
         if not self.wordlist:
             return messagebox.showwarning("提示", "字表为空，请先输入或导入字表")
 
+        engine = self._get_split_engine()
+
         def run():
-            self.set_loading(True, "正在进行 VAD 检测与匹配...")
+            self.set_loading(True, "正在进行音频区段检测与匹配...")
             try:
                 snd = load_compatible_sound(self.split_source)
-                vad_segs = macroscopic_vad(snd)
+                vad_segs = macroscopic_vad(snd, engine=engine)
                 self.custom_segments = vad_segs
 
                 msg = f"匹配完成！\n检测到音频段落：{len(vad_segs)} 个\n字表{TERM_ITEM}：{len(self.wordlist)} 个"
@@ -452,6 +479,8 @@ class AudioBatchTabMixin:
         if not self.split_source:
             return messagebox.showwarning("提示", "请先选择长音频源文件")
 
+        engine = self._get_split_engine()
+
         def run():
             self.set_loading(True, "正在加载并检测音频区段...")
             try:
@@ -459,10 +488,10 @@ class AudioBatchTabMixin:
 
                 if self.custom_segments:
                     existing_items = [{'id': i, 'label': f'#{i+1}', 'start': s, 'end': e} for i, (s, e) in enumerate(self.custom_segments)]
-                    self.after(0, lambda: VisualSplitter(self, snd, {}, self.on_visual_split_confirm, existing_items=existing_items, wordlist=self.wordlist))
+                    self.after(0, lambda: VisualSplitter(self, snd, {}, self.on_visual_split_confirm, existing_items=existing_items, wordlist=self.wordlist, split_engine=engine))
                 else:
-                    vad_segs = macroscopic_vad(snd, expected_count=len(self.wordlist) or None)
-                    self.after(0, lambda: VisualSplitter(self, snd, {}, self.on_visual_split_confirm, vad_segments=vad_segs, wordlist=self.wordlist))
+                    vad_segs = macroscopic_vad(snd, expected_count=len(self.wordlist) or None, engine=engine)
+                    self.after(0, lambda: VisualSplitter(self, snd, {}, self.on_visual_split_confirm, vad_segments=vad_segs, wordlist=self.wordlist, split_engine=engine))
             except Exception as e:
                 error_message = f"加载失败：{e}"
                 self.after(0, lambda msg=error_message: messagebox.showerror("错误", msg))
@@ -548,6 +577,7 @@ class AudioBatchTabMixin:
         if not out_dir: return
 
         do_trim = self.var_trim.get()
+        engine = self._get_split_engine()
 
         def run():
             self.set_loading(True, "正在分析并拆分音频...")
@@ -557,16 +587,16 @@ class AudioBatchTabMixin:
                 if self.custom_segments:
                     segs = self.custom_segments
                 elif wordlist:
-                    natural_segs = macroscopic_vad(snd)
+                    natural_segs = macroscopic_vad(snd, engine=engine)
                     if len(natural_segs) > len(wordlist):
                         gaps = [float(natural_segs[k + 1][0] - natural_segs[k][1]) for k in range(len(natural_segs) - 1)]
                         inter_gaps = [g for g in gaps if g >= 0.30]
                         med_inter = float(np.median(inter_gaps)) if len(inter_gaps) >= 3 else 0.50
-                        segs = macroscopic_vad(snd, expected_count=len(wordlist), max_merge_gap=min(0.28, max(0.20, 0.48 * med_inter)))
+                        segs = macroscopic_vad(snd, expected_count=len(wordlist), max_merge_gap=min(0.28, max(0.20, 0.48 * med_inter)), engine=engine)
                     else:
                         segs = natural_segs
                 else:
-                    segs = macroscopic_vad(snd)
+                    segs = macroscopic_vad(snd, engine=engine)
 
                 if not segs:
                     self.after(0, lambda: messagebox.showwarning("警告", "未能在音频中检测到任何有效发音段！"))
