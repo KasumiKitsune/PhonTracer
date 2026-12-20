@@ -3,6 +3,7 @@ import queue
 import threading
 import tkinter as tk
 import customtkinter as ctk
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.version import APP_NAME, __version__
 from modules.project_manager import read_project_metadata_from_archive
 from modules.core.ui_copy import TERM_ITEM
@@ -224,7 +225,7 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
             lbl_mode = ctk.CTkLabel(scroll_frame, text=mode_str, font=self.font_main, text_color=("#4B5563", "#9CA3AF"), anchor="w")
             lbl_mode.grid(row=row_idx, column=1, padx=8, pady=3, sticky="w")
             
-            lbl_detail = ctk.CTkLabel(scroll_frame, text=f"{item_cnt} 个{TERM_ITEM} / {audios_str}", font=self.font_detail, text_color=("#10B981", "#34D399"), anchor="w")
+            lbl_detail = ctk.CTkLabel(scroll_frame, text=f"{item_cnt} 个{TERM_ITEM} / {audios_str}", font=self.font_detail, text_color=PHONTRACER_THEME["success_text"], anchor="w")
             lbl_detail.grid(row=row_idx, column=2, padx=8, pady=3, sticky="w")
             
             row_idx += 1
@@ -285,7 +286,7 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
                 info_banner,
                 text="✅ 当前工程为空，将直接导入新工程数据。",
                 font=self.font_main,
-                text_color=("#059669", "#34D399"),
+                text_color=PHONTRACER_THEME["success_text"],
                 justify="left"
             )
             lbl_info.pack(padx=15, pady=8, fill="x")

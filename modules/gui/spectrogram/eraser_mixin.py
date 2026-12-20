@@ -6,6 +6,8 @@ import tkinter as tk
 import numpy as np
 import matplotlib.patches as mpatches
 
+from modules.gui.theme_tokens import PHONTRACER_THEME
+
 
 class EraserMixin:
 
@@ -257,9 +259,9 @@ class EraserMixin:
         if self.eraser_mode:
             self._reset_eraser_session()
             self.btn_eraser.configure(
-                fg_color="#FEE2E2",
-                text_color="#DC2626",
-                hover_color="#FCA5A5",
+                fg_color=PHONTRACER_THEME["danger_soft"][0],
+                text_color=PHONTRACER_THEME["danger_text"][0],
+                hover_color=PHONTRACER_THEME["danger_soft_hover"][0],
             )
             self.canvas.get_tk_widget().config(cursor="crosshair")
             self.plot_item_spectrogram()

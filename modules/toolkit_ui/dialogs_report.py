@@ -5,6 +5,8 @@ import tkinter as tk
 from tkinter import ttk
 import customtkinter as ctk
 
+from modules.gui.theme_tokens import PHONTRACER_THEME
+
 class ExportReportDialog(ctk.CTkToplevel):
     def __init__(self, parent, callback):
         super().__init__(parent)
@@ -141,9 +143,9 @@ class ExportReportDialog(ctk.CTkToplevel):
             width=100,
             height=32,
             corner_radius=16,
-            fg_color=("#10B981", "#059669"),
-            hover_color=("#059669", "#047857"),
-            text_color="white",
+            fg_color=PHONTRACER_THEME["success"],
+            hover_color=PHONTRACER_THEME["success_hover"],
+            text_color=PHONTRACER_THEME["text_on_accent"][0],
             font=ctk.CTkFont(family="Microsoft YaHei", size=12, weight="bold"),
             command=self.on_confirm
         )

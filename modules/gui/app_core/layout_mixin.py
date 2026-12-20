@@ -6,7 +6,8 @@ from PIL import Image
 import tkinter as tk
 import customtkinter as ctk
 
-from modules.ui_widgets import CTkReleaseButton, PHONTRACER_THEME, ToolTip
+from modules.gui.theme_tokens import PHONTRACER_THEME
+from modules.ui_widgets import CTkReleaseButton, ToolTip
 from modules.project_tree import ProjectTreePanel
 from modules.spectrogram_panel import SpectrogramPanel
 from modules.core.paths import get_asset_path
@@ -202,7 +203,7 @@ class AppLayoutMixin:
         status_container = ctk.CTkFrame(header_frame, fg_color="transparent")
         status_container.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        self.lbl_status = ctk.CTkLabel(status_container, text=" 就绪", image=self.icons.get("status_success"), compound="left", text_color="#10B981", font=ctk.CTkFont(family="Microsoft YaHei", size=12), wraplength=120)
+        self.lbl_status = ctk.CTkLabel(status_container, text=" 就绪", image=self.icons.get("status_success"), compound="left", text_color=PHONTRACER_THEME["success_text"][0], font=ctk.CTkFont(family="Microsoft YaHei", size=12), wraplength=120)
         self.lbl_status.pack(pady=(5, 5), expand=True)
 
         self.progress_bar = ctk.CTkProgressBar(status_container, height=6, corner_radius=10,
@@ -269,9 +270,9 @@ class AppLayoutMixin:
             height=32,
             corner_radius=16,
             font=self.font_main,
-            fg_color="#FEE2E2",
-            text_color="#DC2626",
-            hover_color="#FCA5A5"
+            fg_color=PHONTRACER_THEME["danger_soft"][0],
+            text_color=PHONTRACER_THEME["danger_text"][0],
+            hover_color=PHONTRACER_THEME["danger_soft_hover"][0]
         ).pack(side=tk.LEFT, expand=True, padx=(5, 0), fill=tk.X)
 
         switch_row = ctk.CTkFrame(self.speaker_frame, fg_color="transparent")
@@ -720,7 +721,7 @@ class AppLayoutMixin:
             pass
 
 
-    def set_status(self, text, color="#10B981", icon_key="status_success"):
+    def set_status(self, text, color=PHONTRACER_THEME["success_text"][0], icon_key="status_success"):
         self.lbl_status.configure(text=f" {text}", text_color=color, image=self.icons.get(icon_key))
 
 
@@ -749,7 +750,7 @@ class AppLayoutMixin:
                 pass
             self._progress_hide_timer = None
         self.set_progress(1.0)
-        self.set_status(text, "#10B981", "status_success")
+        self.set_status(text, PHONTRACER_THEME["success_text"][0], "status_success")
         self._progress_hide_timer = self.root.after(1500, lambda: self.progress_bar.pack_forget())
 
 

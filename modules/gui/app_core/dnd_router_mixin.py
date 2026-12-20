@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import messagebox
 
 from modules.audio_core import check_audio_segments, load_compatible_sound
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.data_utils import split_into_syllables
 from modules.wordlist_v2 import load_wordlist_document, flatten_wordlist_document, document_to_v1_text
 from modules.core.ui_copy import TERM_ITEM, TERM_WORDLIST
@@ -153,7 +154,7 @@ class AppDragDropMixin:
                 self.tabview.set("多条独立音频")
                 self.pending_batch_paths = audio_paths
                 self.lbl_batch_files.configure(text=f"已选 {len(audio_paths)} 个文件 (从拖拽)", text_color="#2563EB")
-                self.lbl_status.configure(text="独立音频与 TextGrid 就绪，正在匹配分析...", text_color="#10B981")
+                self.lbl_status.configure(text="独立音频与 TextGrid 就绪，正在匹配分析...", text_color=PHONTRACER_THEME["success_text"][0])
                 self.process_batch_with_textgrid(tg_only)
                 return
 
@@ -221,7 +222,7 @@ class AppDragDropMixin:
                             self.tabview.set("多条独立音频")
                             self.pending_batch_paths = [path]
                             self.lbl_batch_files.configure(text=f"已选 1 个文件 (从拖拽)", text_color="#2563EB")
-                            self.lbl_status.configure(text="独立音频就绪", text_color="#10B981")
+                            self.lbl_status.configure(text="独立音频就绪", text_color=PHONTRACER_THEME["success_text"][0])
                             if self._has_unified_wordlist():
                                 self._process_unified_wordlist('batch', match_mode='fuzzy')
                         else:
@@ -229,7 +230,7 @@ class AppDragDropMixin:
                             self.pending_long_snd = snd
                             self.long_audio_path = path
                             self.lbl_long_file.configure(text=audio_name + " (从拖拽)", text_color="#2563EB")
-                            self.lbl_status.configure(text="长音频就绪", text_color="#10B981")
+                            self.lbl_status.configure(text="长音频就绪", text_color=PHONTRACER_THEME["success_text"][0])
                             if self._has_unified_wordlist():
                                 self._process_unified_wordlist('long')
                     self.root.after(0, update_ui)
@@ -242,7 +243,7 @@ class AppDragDropMixin:
             self.tabview.set("多条独立音频")
             self.pending_batch_paths = paths
             self.lbl_batch_files.configure(text=f"已选 {len(paths)} 个文件 (从拖拽)", text_color="#2563EB")
-            self.lbl_status.configure(text="独立音频就绪，正在后台分析...", text_color="#10B981")
+            self.lbl_status.configure(text="独立音频就绪，正在后台分析...", text_color=PHONTRACER_THEME["success_text"][0])
             self.start_background_batch_processing(paths)
 
 

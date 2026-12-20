@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import messagebox, filedialog
 import customtkinter as ctk
 
+from modules.gui.theme_tokens import PHONTRACER_THEME
 from modules.ui_widgets import CTkReleaseButton, show_error_dialog
 from modules.version import APP_NAME, __version__
 from modules.core.ui_copy import (
@@ -165,13 +166,13 @@ class AppLegacyTextDialogMixin:
 
 
         btn_prompt = ctk.CTkButton(toolbar, text=" 复制整理提示词", image=self.icons.get("copy_white"), compound="left",
-                                   width=132, height=28, corner_radius=14, fg_color="#F59E0B", text_color="white",
-                                   hover_color="#D97706", command=copy_prompt)
+                                   width=132, height=28, corner_radius=14, fg_color=PHONTRACER_THEME["warning"], text_color=PHONTRACER_THEME["text_on_accent"][0],
+                                   hover_color=PHONTRACER_THEME["warning_hover"], command=copy_prompt)
         btn_prompt.pack(side=tk.LEFT, padx=6)
 
         btn_v2_prompt = ctk.CTkButton(toolbar, text=" 高级字表提示词", image=self.icons.get("copy_white"), compound="left",
-                                      width=132, height=28, corner_radius=14, fg_color="#0D9488", text_color="white",
-                                      hover_color="#0F766E", command=lambda: self._copy_v2_agent_prompt(dlg))
+                                      width=132, height=28, corner_radius=14, fg_color=PHONTRACER_THEME["teal"], text_color=PHONTRACER_THEME["text_on_accent"][0],
+                                      hover_color=PHONTRACER_THEME["teal_hover"], command=lambda: self._copy_v2_agent_prompt(dlg))
         btn_v2_prompt.pack(side=tk.LEFT)
 
         # 2. 文本输入区
@@ -185,7 +186,7 @@ class AppLegacyTextDialogMixin:
         placeholder_text = f"请在此处粘贴字表文本，或点击顶部“{TERM_IMPORT_WORDLIST_FILE}”按钮导入文件。\n\n格式规范：\n1. 组别名称：使用 【】、[] 或 # 开头（如：【一组】）。\n2. 词条行：组别下方的行即为词条，支持空格、逗号、分号或 Tab 分隔。\n3. 音节切分：可使用斜杠“/”手动分割音节，如 bro/ther 或 北/京。\n\n示例格式：\n【一组】\n妈 麻 马 骂\n#双音节\n北/京  bro/ther\n[三字词]\n录音笔；笔记本"
 
         # 创建浮动占位符标签
-        placeholder_label = ctk.CTkLabel(text_box, text=placeholder_text, text_color="#9CA3AF",
+        placeholder_label = ctk.CTkLabel(text_box, text=placeholder_text, text_color=PHONTRACER_THEME["muted_soft"],
                                          justify=tk.LEFT, font=("Microsoft YaHei", 12), anchor="nw")
         placeholder_label.place(x=10, y=10)
 
@@ -244,7 +245,7 @@ class AppLegacyTextDialogMixin:
                     groups, flat_words = parse_wordlist(raw_text)
             else:
                 groups, flat_words = parse_wordlist(raw_text)
-            color = "#10B981" if flat_words else "#6B7280"
+            color = PHONTRACER_THEME["success_text"] if flat_words else PHONTRACER_THEME["text_muted"]
             lbl_stats.configure(text=f"实时统计：已识别 {len(groups)} 个组别 | {len(flat_words)} 个{TERM_ITEM}", text_color=color)
 
             text_box.tag_remove("group_title", "1.0", tk.END)
@@ -260,10 +261,10 @@ class AppLegacyTextDialogMixin:
             else:
                 placeholder_label.place_forget()
 
-            text_box.tag_config("group_title", foreground="#2563EB")
-            text_box.tag_config("word_item", foreground="#10B981")
-            text_box.tag_config("separator", foreground="#2563EB")
-            text_box.tag_config("excluded", foreground="#9CA3AF")
+            text_box.tag_config("group_title", foreground=PHONTRACER_THEME["primary"][0])
+            text_box.tag_config("word_item", foreground=PHONTRACER_THEME["success_text"][0])
+            text_box.tag_config("separator", foreground=PHONTRACER_THEME["primary"][0])
+            text_box.tag_config("excluded", foreground=PHONTRACER_THEME["excluded_text"][0])
             text_box.tag_raise("separator")
             text_box.tag_raise("excluded")
 
@@ -388,8 +389,8 @@ class AppLegacyTextDialogMixin:
         btn_row.pack(fill=tk.X, padx=20, pady=(5, 15))
 
         btn_import_tg = ctk.CTkButton(btn_row, text="导入 .TextGrid",
-                                      width=120, height=40, corner_radius=20, fg_color="#8B5CF6", text_color="white",
-                                      hover_color="#7C3AED", command=load_textgrid, font=self.font_main)
+                                      width=120, height=40, corner_radius=20, fg_color=PHONTRACER_THEME["violet"], text_color=PHONTRACER_THEME["text_on_accent"][0],
+                                      hover_color=PHONTRACER_THEME["violet_hover"], command=load_textgrid, font=self.font_main)
         btn_import_tg.pack(side=tk.LEFT)
 
         CTkReleaseButton(
@@ -496,7 +497,7 @@ class RenameSpeakerDialog(ctk.CTkToplevel):
             corner_radius=18,
             border_spacing=0,
             fg_color=("#F3F4F6", "#374151"),
-            text_color=("#EF4444", "#F87171"),
+            text_color=PHONTRACER_THEME["danger_text"],
             hover_color=("#E5E7EB", "#4B5563"),
             font=ctk.CTkFont(family="Microsoft YaHei", size=14, weight="bold"),
             command=self.on_cancel
@@ -511,9 +512,9 @@ class RenameSpeakerDialog(ctk.CTkToplevel):
             height=36,
             corner_radius=18,
             border_spacing=0,
-            fg_color=("#10B981", "#059669"),
-            text_color="white",
-            hover_color=("#059669", "#047857"),
+            fg_color=PHONTRACER_THEME["success"],
+            text_color=PHONTRACER_THEME["text_on_accent"][0],
+            hover_color=PHONTRACER_THEME["success_hover"],
             font=ctk.CTkFont(family="Microsoft YaHei", size=14, weight="bold"),
             command=self.on_ok
         )
