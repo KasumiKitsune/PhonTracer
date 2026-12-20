@@ -154,6 +154,8 @@ class AppSpeakerParamMixin:
 
     def on_clear_canvas_callback(self):
         self.spectrogram_panel.clear_canvas()
+        if hasattr(self, "sync_action_states"):
+            self.sync_action_states()
 
 
     def on_spectrogram_auto_detect(self):
@@ -382,6 +384,8 @@ class AppSpeakerParamMixin:
         self.speaker_option_var.set(new_speaker.name)
         self.on_speaker_changed(new_speaker.name)
         self.mark_modified()
+        if hasattr(self, "sync_action_states"):
+            self.sync_action_states()
 
 
     def on_rename_speaker(self):
@@ -414,6 +418,8 @@ class AppSpeakerParamMixin:
             self.speaker_option_var.set(self.active_speaker.name)
             self.on_speaker_changed(self.active_speaker.name)
             self.mark_modified()
+            if hasattr(self, "sync_action_states"):
+                self.sync_action_states()
 
 
     def _update_speaker_dropdown(self):
@@ -543,6 +549,8 @@ class AppSpeakerParamMixin:
             else:
                 self.tree_panel.select_first_item()
 
+        if hasattr(self, "sync_action_states"):
+            self.sync_action_states()
         self.root.after(100, self._maybe_refresh_formants_after_import)
 
 

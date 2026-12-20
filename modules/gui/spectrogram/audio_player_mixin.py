@@ -238,6 +238,8 @@ class AudioPlayerMixin:
         self._start_playback_range(*play_range)
 
     def play_selected(self):
+        if hasattr(self, "_is_app_loading") and self._is_app_loading():
+            return
         item = self.current_item
         if not item:
             return

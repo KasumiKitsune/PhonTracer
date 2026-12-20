@@ -65,6 +65,7 @@ class AppBootstrapMixin:
         self.export_numbering_rule_value = "continuous"
         self.export_numbering_rule_var = ctk.StringVar(value=self.export_numbering_rule_value)
         self.has_changes = False
+        self._is_loading = False
         self.current_project_path = None
         self.active_chart_dialog = None
         self.custom_script_runs = []
@@ -638,6 +639,8 @@ class AppBootstrapMixin:
         self.spectrogram_panel.clear_canvas()
         self._refresh_ui_for_speaker()
         self._maybe_refresh_formants_after_import()
+        if hasattr(self, "sync_action_states"):
+            self.sync_action_states()
 
         target_item = getattr(self, '_startup_target_item', None)
         if target_item:

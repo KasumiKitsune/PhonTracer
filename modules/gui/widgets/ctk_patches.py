@@ -53,17 +53,77 @@ install_dynamic_checkbox_patch()
 
 class CTkReleaseButton(ctk.CTkButton):
     """
-    自定义按钮类，将 command 触发时机从“按下”改为“松开且在按钮范围内”。
+    自定义按钮类，将 command 触发时机从“按下”改为“松开且在按钮范围内”，
+    并在 state="disabled" 时自动降饱和切换为低饱和中性禁用视觉，恢复 "normal" 时还原。
     """
+
+    DEFAULT_DISABLED_FG_COLOR = ("#F1F5F9", "#1E293B")
+    DEFAULT_DISABLED_TEXT_COLOR = ("#94A3B8", "#64748B")
+    DEFAULT_DISABLED_BORDER_COLOR = ("#E2E8F0", "#334155")
+
     def __init__(self, master=None, **kwargs):
-        # 1. 拦截 command 参数，防止父类在按下时触发
+        # 1. 拦截 command 与禁用态自定义视觉参数
         self._release_command = kwargs.pop("command", None)
-        # 2. 调用父类初始化
-        super().__init__(master, **kwargs)
+        self._disabled_fg_color = kwargs.pop("disabled_fg_color", self.DEFAULT_DISABLED_FG_COLOR)
+        self._disabled_text_color = kwargs.pop("disabled_text_color", self.DEFAULT_DISABLED_TEXT_COLOR)
+        self._disabled_border_color = kwargs.pop("disabled_border_color", self.DEFAULT_DISABLED_BORDER_COLOR)
+        self._disabled_image = kwargs.pop("disabled_image", None)
+        initial_state = kwargs.pop("state", "normal")
+
+        # 2. 以 normal 状态初始化父类，确保完整捕获启用态默认配色
+        super().__init__(master, state="normal", **kwargs)
+
         # 3. 绑定左键按下与松开事件至控件及其子控件，以防止下拉菜单等浮层关闭时产生的释放穿透问题
         self._is_pressed = False
+        self._is_disabled_visual = False
+        self._enabled_style = self._snapshot_enabled_style()
+
         if self._release_command:
             self._bind_release_events()
+
+        if initial_state == "disabled":
+            self.configure(state="disabled")
+
+    def _snapshot_enabled_style(self):
+        return {
+            "fg_color": super().cget("fg_color"),
+            "text_color": super().cget("text_color"),
+            "text_color_disabled": super().cget("text_color_disabled"),
+            "border_color": super().cget("border_color"),
+            "border_width": super().cget("border_width"),
+            "image": super().cget("image"),
+        }
+
+    def _apply_disabled_visual(self, extra_kwargs=None):
+        if not self._is_disabled_visual:
+            self._enabled_style = self._snapshot_enabled_style()
+            self._is_disabled_visual = True
+
+        enabled_fg = self._enabled_style.get("fg_color")
+        enabled_bw = self._enabled_style.get("border_width", 0) or 0
+        is_transparent = enabled_fg == "transparent"
+
+        apply_kwargs = dict(extra_kwargs or {})
+        apply_kwargs["state"] = "disabled"
+        apply_kwargs["fg_color"] = "transparent" if is_transparent else self._disabled_fg_color
+        apply_kwargs["text_color"] = self._disabled_text_color
+        apply_kwargs["text_color_disabled"] = self._disabled_text_color
+        if not is_transparent:
+            apply_kwargs["border_color"] = self._disabled_border_color
+            apply_kwargs["border_width"] = max(1, enabled_bw)
+        if self._disabled_image is not None:
+            apply_kwargs["image"] = self._disabled_image
+        return apply_kwargs
+
+    def _apply_enabled_visual(self, extra_kwargs=None):
+        apply_kwargs = dict(extra_kwargs or {})
+        apply_kwargs["state"] = "normal"
+        if self._is_disabled_visual:
+            self._is_disabled_visual = False
+            for key in ("fg_color", "text_color", "text_color_disabled", "border_color", "border_width", "image"):
+                if key not in apply_kwargs and key in self._enabled_style:
+                    apply_kwargs[key] = self._enabled_style[key]
+        return apply_kwargs
 
     def _bind_release_events(self):
         widgets = [self]
@@ -84,6 +144,40 @@ class CTkReleaseButton(ctk.CTkButton):
     def configure(self, require_redraw=False, **kwargs):
         if "command" in kwargs:
             self._release_command = kwargs.pop("command")
+        if "disabled_fg_color" in kwargs:
+            self._disabled_fg_color = kwargs.pop("disabled_fg_color")
+        if "disabled_text_color" in kwargs:
+            self._disabled_text_color = kwargs.pop("disabled_text_color")
+        if "disabled_border_color" in kwargs:
+            self._disabled_border_color = kwargs.pop("disabled_border_color")
+        if "disabled_image" in kwargs:
+            self._disabled_image = kwargs.pop("disabled_image")
+
+        target_state = kwargs.pop("state", None)
+        currently_disabled = self._is_disabled_visual
+
+        if target_state == "disabled":
+            # 若调用方同时传入了启用态样式，先记录到 _enabled_style，再渲染禁用态
+            for key in ("fg_color", "text_color", "text_color_disabled", "border_color", "border_width", "image"):
+                if key in kwargs:
+                    self._enabled_style[key] = kwargs.pop(key)
+            kwargs = self._apply_disabled_visual(kwargs)
+        elif target_state == "normal":
+            kwargs = self._apply_enabled_visual(kwargs)
+            for key in ("fg_color", "text_color", "text_color_disabled", "border_color", "border_width", "image"):
+                if key in kwargs:
+                    self._enabled_style[key] = kwargs[key]
+        elif currently_disabled:
+            # 按钮当前已处于禁用态，若外部修改配色或图标，仅更新保存的启用态配置并维持禁用外观
+            for key in ("fg_color", "text_color", "text_color_disabled", "border_color", "border_width", "image"):
+                if key in kwargs:
+                    self._enabled_style[key] = kwargs.pop(key)
+            kwargs = self._apply_disabled_visual(kwargs)
+        else:
+            for key in ("fg_color", "text_color", "text_color_disabled", "border_color", "border_width", "image"):
+                if key in kwargs:
+                    self._enabled_style[key] = kwargs[key]
+
         res = super().configure(require_redraw=require_redraw, **kwargs)
         if self._release_command:
             self._bind_release_events()
@@ -94,6 +188,14 @@ class CTkReleaseButton(ctk.CTkButton):
     def cget(self, attribute_name: str):
         if attribute_name == "command":
             return self._release_command
+        if attribute_name == "disabled_fg_color":
+            return self._disabled_fg_color
+        if attribute_name == "disabled_text_color":
+            return self._disabled_text_color
+        if attribute_name == "disabled_border_color":
+            return self._disabled_border_color
+        if attribute_name == "disabled_image":
+            return self._disabled_image
         return super().cget(attribute_name)
 
     def _on_press(self, event):

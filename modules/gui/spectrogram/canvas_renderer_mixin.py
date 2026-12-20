@@ -49,6 +49,10 @@ class CanvasRendererMixin:
         self.var_t_start.set("0.000")
         self.var_t_end.set("0.000")
         self._update_playback_status()
+        if self.app and hasattr(self.app, "sync_action_states"):
+            self.app.sync_action_states()
+        elif hasattr(self, "sync_toolbar_states"):
+            self.sync_toolbar_states()
 
     def load_item(self, item):
         self.dragging = None
@@ -63,6 +67,10 @@ class CanvasRendererMixin:
         self.current_item_iid = None
         self.undo_stack.clear()
         self.redo_stack.clear()
+        if self.app and hasattr(self.app, "sync_action_states"):
+            self.app.sync_action_states()
+        elif hasattr(self, "sync_toolbar_states"):
+            self.sync_toolbar_states()
         if self.app and hasattr(self.app, 'items'):
             for k, v in self.app.items.items():
                 if v is item:

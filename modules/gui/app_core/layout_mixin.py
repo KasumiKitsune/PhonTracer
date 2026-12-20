@@ -251,7 +251,7 @@ class AppLayoutMixin:
             pass
         speaker_actions = ctk.CTkFrame(self.speaker_frame, fg_color="transparent")
         speaker_actions.pack(fill=tk.X, padx=15, pady=(0, 10))
-        CTkReleaseButton(
+        self.btn_rename_speaker = CTkReleaseButton(
             speaker_actions,
             text="重命名",
             command=self.on_rename_speaker,
@@ -261,8 +261,9 @@ class AppLayoutMixin:
             fg_color="#F3F4F6",
             text_color="#4B5563",
             hover_color="#E5E7EB"
-        ).pack(side=tk.LEFT, expand=True, padx=(0, 5), fill=tk.X)
-        CTkReleaseButton(
+        )
+        self.btn_rename_speaker.pack(side=tk.LEFT, expand=True, padx=(0, 5), fill=tk.X)
+        self.btn_delete_speaker = CTkReleaseButton(
             speaker_actions,
             text="删除",
             command=self.on_delete_speaker,
@@ -272,7 +273,8 @@ class AppLayoutMixin:
             fg_color="#FEE2E2",
             text_color="#DC2626",
             hover_color="#FCA5A5"
-        ).pack(side=tk.LEFT, expand=True, padx=(5, 0), fill=tk.X)
+        )
+        self.btn_delete_speaker.pack(side=tk.LEFT, expand=True, padx=(5, 0), fill=tk.X)
 
         switch_row = ctk.CTkFrame(self.speaker_frame, fg_color="transparent")
         switch_row.pack(fill=tk.X, padx=15, pady=(0, 10))
@@ -588,7 +590,8 @@ class AppLayoutMixin:
         ).pack(side=tk.LEFT)
 
         # 全局应用按钮 (固定在底部)
-        self.btn_apply_all = CTkReleaseButton(sidebar_frame, text="  全局应用", image=self.icons.get("check_white"), compound="left",
+        self.btn_apply_all = CTkReleaseButton(sidebar_frame, text="  全局应用", image=self.icons.get("check_white"),
+                                              disabled_image=self.icons.get("check"), compound="left",
                                               command=self.recalculate_all_audio, corner_radius=20, height=44, font=self.font_title,
                                               fg_color="#2563EB", hover_color="#1D4ED8")
         self.btn_apply_all.pack(fill=tk.X, pady=(10, 15))
@@ -616,6 +619,38 @@ class AppLayoutMixin:
         )
         self.spectrogram_panel.switch_trim_silence = self.switch_trim_silence
         self._bind_global_shortcuts()
+        self.sync_action_states()
+
+
+    def sync_action_states(self):
+        """集中同步主界面与语谱图工具栏所有操作按钮的可用状态。"""
+        is_loading = bool(getattr(self, "_is_loading", False))
+        items = getattr(self, "items", None)
+        has_items = bool(items)
+        speaker_manager = getattr(self, "speaker_manager", None)
+        if speaker_manager is not None:
+            try:
+                speaker_count = len(speaker_manager.get_all_speakers())
+            except Exception:
+                speaker_count = len(getattr(speaker_manager, "speakers", {}) or {})
+        else:
+            speaker_count = 1
+
+        btn_delete = getattr(self, "btn_delete_speaker", None)
+        if btn_delete is not None:
+            btn_delete.configure(state="normal" if (speaker_count > 1 and not is_loading) else "disabled")
+
+        btn_rename = getattr(self, "btn_rename_speaker", None)
+        if btn_rename is not None:
+            btn_rename.configure(state="normal" if (speaker_count >= 1 and not is_loading) else "disabled")
+
+        btn_apply_all = getattr(self, "btn_apply_all", None)
+        if btn_apply_all is not None:
+            btn_apply_all.configure(state="normal" if (has_items and not is_loading) else "disabled")
+
+        panel = getattr(self, "spectrogram_panel", None)
+        if panel is not None and hasattr(panel, "sync_toolbar_states"):
+            panel.sync_toolbar_states(is_loading=is_loading, has_items=has_items)
 
 
     def _is_text_input_focused(self, event=None):
@@ -643,31 +678,44 @@ class AppLayoutMixin:
             return
 
         def on_space(event=None):
-            if self._is_text_input_focused(event):
+            if self._is_text_input_focused(event) or getattr(self, "_is_loading", False):
                 return
-            if hasattr(self, "spectrogram_panel") and self.spectrogram_panel and hasattr(self.spectrogram_panel, "play_selected"):
-                self.spectrogram_panel.play_selected()
+            panel = getattr(self, "spectrogram_panel", None)
+            if panel and getattr(panel, "current_item", None) is not None and hasattr(panel, "play_selected"):
+                btn_play = getattr(panel, "btn_play", None)
+                if btn_play is not None and btn_play.cget("state") == "disabled":
+                    return "break"
+                panel.play_selected()
                 return "break"
 
         def on_eraser(event=None):
-            if self._is_text_input_focused(event):
+            if self._is_text_input_focused(event) or getattr(self, "_is_loading", False):
                 return
-            if hasattr(self, "spectrogram_panel") and self.spectrogram_panel and hasattr(self.spectrogram_panel, "toggle_eraser_mode"):
-                self.spectrogram_panel.toggle_eraser_mode()
+            panel = getattr(self, "spectrogram_panel", None)
+            if panel and getattr(panel, "current_item", None) is not None and hasattr(panel, "toggle_eraser_mode"):
+                btn_eraser = getattr(panel, "btn_eraser", None)
+                if btn_eraser is not None and btn_eraser.cget("state") == "disabled":
+                    return "break"
+                panel.toggle_eraser_mode()
                 return "break"
 
         def on_undo(event=None):
-            if self._is_text_input_focused(event):
+            if self._is_text_input_focused(event) or getattr(self, "_is_loading", False):
                 return
-            if hasattr(self, "spectrogram_panel") and self.spectrogram_panel and hasattr(self.spectrogram_panel, "undo_last_action"):
-                self.spectrogram_panel.undo_last_action()
+            panel = getattr(self, "spectrogram_panel", None)
+            if panel and getattr(panel, "current_item", None) is not None and getattr(panel, "undo_stack", None) and hasattr(panel, "undo_last_action"):
+                btn_undo = getattr(panel, "btn_undo", None)
+                if btn_undo is not None and btn_undo.cget("state") == "disabled":
+                    return "break"
+                panel.undo_last_action()
                 return "break"
 
         def on_redo(event=None):
-            if self._is_text_input_focused(event):
+            if self._is_text_input_focused(event) or getattr(self, "_is_loading", False):
                 return
-            if hasattr(self, "spectrogram_panel") and self.spectrogram_panel and hasattr(self.spectrogram_panel, "redo_last_action"):
-                self.spectrogram_panel.redo_last_action()
+            panel = getattr(self, "spectrogram_panel", None)
+            if panel and getattr(panel, "current_item", None) is not None and getattr(panel, "redo_stack", None) and hasattr(panel, "redo_last_action"):
+                panel.redo_last_action()
                 return "break"
 
         try:
@@ -691,6 +739,7 @@ class AppLayoutMixin:
 
 
     def start_loading(self, text="正在处理..."):
+        self._is_loading = True
         if getattr(self, '_progress_hide_timer', None) is not None:
             try:
                 self.root.after_cancel(self._progress_hide_timer)
@@ -701,9 +750,11 @@ class AppLayoutMixin:
         self.progress_bar.set(0)
         if self.progress_bar.winfo_manager() == "":
             self.progress_bar.pack(fill=tk.X, padx=(0, 15), pady=(0, 8))
+        self.sync_action_states()
 
 
     def stop_loading(self, text="完成"):
+        self._is_loading = False
         if getattr(self, '_progress_hide_timer', None) is not None:
             try:
                 self.root.after_cancel(self._progress_hide_timer)
@@ -713,6 +764,7 @@ class AppLayoutMixin:
         self.set_progress(1.0)
         self.set_status(text, "#10B981", "status_success")
         self._progress_hide_timer = self.root.after(1500, lambda: self.progress_bar.pack_forget())
+        self.sync_action_states()
 
 
     def _make_scrollable_auto(self, scrollable_frame):

@@ -253,6 +253,8 @@ class EraserMixin:
             self.canvas.draw_idle()
 
     def toggle_eraser_mode(self):
+        if not self.eraser_mode and (not self.current_item or (hasattr(self, "_is_app_loading") and self._is_app_loading())):
+            return
         self.eraser_mode = not self.eraser_mode
         if self.eraser_mode:
             self._reset_eraser_session()

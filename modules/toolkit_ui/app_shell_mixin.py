@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 import customtkinter as ctk
 import numpy as np
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from modules.core.paths import get_asset_path
 from modules.ui_widgets import (
@@ -98,6 +98,7 @@ class ToolkitShellMixin:
         self.textgrid_wordlist_records = []
         self.textgrid_wordlist_path = None
 
+        self._is_loading = False
         self.setup_icons()
         self.setup_ui()
 
@@ -248,6 +249,20 @@ class ToolkitShellMixin:
                 self.icons[f"{key}_white"] = None
                 self.icons[f"{key}_dark"] = None
 
+        # 合成规范的方形停止图标 (stop_white / stop_dark)
+        stop_canvas = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(stop_canvas)
+        draw.rounded_rectangle((14, 14, 50, 50), radius=6, fill=(255, 255, 255, 255))
+        stop_img = stop_canvas.resize((20, 20), Image.Resampling.LANCZOS)
+        stop_white_img = make_white(stop_img)
+        stop_dark_img = make_dark(stop_img)
+        ctk_stop_white = ctk.CTkImage(light_image=stop_white_img, dark_image=stop_white_img, size=(20, 20))
+        ctk_stop_dark = ctk.CTkImage(light_image=stop_dark_img, dark_image=stop_dark_img, size=(20, 20))
+        self.icons["stop"] = ctk_stop_white
+        self.icons["stop_white"] = ctk_stop_white
+        self.icons["stop_dark"] = ctk_stop_dark
+        self._icon_dark_map[ctk_stop_white] = ctk_stop_dark
+
         # 加载软件 Logo
         logo_path = get_asset_path("toolkit.png")
         if os.path.exists(logo_path):
@@ -256,29 +271,41 @@ class ToolkitShellMixin:
 
 
     def _button_colors(self, tone="primary"):
+        disabled_fg = ("#F1F5F9", "#1E293B")
+        disabled_text = ("#94A3B8", "#64748B")
+        disabled_border = ("#E2E8F0", "#334155")
         palette = {
-            "primary": (self.colors["primary"], self.colors["primary_hover"], "white"),
-            "success": (self.colors["success"], self.colors["success_hover"], "white"),
-            "warning": (self.colors["warning"], self.colors["warning_hover"], "white"),
-            "danger": (self.colors["danger"], self.colors["danger_hover"], "white"),
-            "purple": (self.colors["purple"], self.colors["purple_hover"], "white"),
-            "secondary": ("#E2E8F0", "#CBD5E1", self.colors["text_soft"]),
-            "ghost": (self.colors["surface"], "#F1F5F9", self.colors["text_soft"]),
+            "primary": (self.colors["primary"], self.colors["primary_hover"], "white", disabled_fg, disabled_text, disabled_border),
+            "success": (self.colors["success"], self.colors["success_hover"], "white", disabled_fg, disabled_text, disabled_border),
+            "warning": (self.colors["warning"], self.colors["warning_hover"], "white", disabled_fg, disabled_text, disabled_border),
+            "danger": (self.colors["danger"], self.colors["danger_hover"], "white", disabled_fg, disabled_text, disabled_border),
+            "purple": (self.colors["purple"], self.colors["purple_hover"], "white", disabled_fg, disabled_text, disabled_border),
+            "secondary": ("#E2E8F0", "#CBD5E1", self.colors["text_soft"], disabled_fg, disabled_text, disabled_border),
+            "ghost": (self.colors["surface"], "#F1F5F9", self.colors["text_soft"], ("#F8FAFC", "#1E293B"), disabled_text, disabled_border),
         }
         return palette.get(tone, palette["primary"])
 
 
     def _make_button(self, parent, text, command, tone="primary", image=None, width=None, height=42, **kwargs):
-        fg, hover, text_color = self._button_colors(tone)
-        if tone in ("secondary", "ghost") and image is not None:
-            if hasattr(self, "_icon_dark_map") and image in self._icon_dark_map:
-                image = self._icon_dark_map[image]
+        fg, hover, text_color, disabled_fg, disabled_text, disabled_border = self._button_colors(tone)
+        disabled_image = kwargs.pop("disabled_image", None)
+        if image is not None and hasattr(self, "_icon_dark_map"):
+            if tone in ("secondary", "ghost"):
+                if image in self._icon_dark_map:
+                    image = self._icon_dark_map[image]
+                if disabled_image is None:
+                    disabled_image = image
+            elif disabled_image is None and image in self._icon_dark_map:
+                disabled_image = self._icon_dark_map[image]
         options = {
             "text": text,
             "command": command,
             "fg_color": fg,
             "hover_color": hover,
             "text_color": text_color,
+            "disabled_fg_color": disabled_fg,
+            "disabled_text_color": disabled_text,
+            "disabled_border_color": disabled_border,
             "corner_radius": 999,
             "height": height,
             "font": ctk.CTkFont(family=self.font_family, size=13, weight="bold"),
@@ -288,6 +315,8 @@ class ToolkitShellMixin:
         if image is not None:
             options["image"] = image
             options["compound"] = "left"
+        if disabled_image is not None:
+            options["disabled_image"] = disabled_image
         options.update(kwargs)
         return CTkReleaseButton(parent, **options)
 
@@ -518,7 +547,7 @@ class ToolkitShellMixin:
         )
 
         self.main_shell = ctk.CTkFrame(self, fg_color="transparent")
-        self.main_shell.grid(row=0, column=0, sticky="nsew", padx=24, pady=20)
+        self.main_shell.grid(row=0, column=0, sticky="nsew", padx=24, pady=(16, 8))
         self.main_shell.grid_columnconfigure(0, weight=1)
         self.main_shell.grid_rowconfigure(0, weight=1)
 
@@ -579,10 +608,58 @@ class ToolkitShellMixin:
         self.build_project_tab()
         self.build_script_tab()
 
-        self.progress = ctk.CTkProgressBar(self, height=5, progress_color=self.colors["primary"], fg_color="#D8E0EA")
+        # 紧凑型底部状态栏（单行 <=28px 状态文案区 + 5px 进度条）
+        self.status_bar = ctk.CTkFrame(
+            self,
+            fg_color=("#FFFFFF", "#1E293B"),
+            corner_radius=0,
+            border_width=0,
+        )
+        self.status_bar.grid(row=1, column=0, sticky="ew")
+        self.status_bar.grid_columnconfigure(0, weight=1)
+
+        status_divider = ctk.CTkFrame(
+            self.status_bar,
+            height=1,
+            fg_color=(self.colors["border"], "#334155"),
+            corner_radius=0,
+        )
+        status_divider.grid(row=0, column=0, sticky="ew")
+
+        status_row = ctk.CTkFrame(self.status_bar, fg_color="transparent", height=26)
+        status_row.grid(row=1, column=0, sticky="ew", padx=20, pady=(2, 2))
+        status_row.grid_propagate(False)
+        status_row.grid_columnconfigure(1, weight=1)
+
+        self.lbl_status_dot = ctk.CTkLabel(
+            status_row,
+            text="●",
+            font=ctk.CTkFont(family=self.font_family, size=10),
+            text_color="#10B981",
+            width=12,
+            height=20,
+        )
+        self.lbl_status_dot.grid(row=0, column=0, sticky="w", padx=(0, 6), pady=2)
+
+        self.lbl_status = ctk.CTkLabel(
+            status_row,
+            text="就绪",
+            font=self.font_caption,
+            text_color="#047857",
+            anchor="w",
+            height=20,
+        )
+        self.lbl_status.grid(row=0, column=1, sticky="ew", pady=2)
+
+        self.progress = ctk.CTkProgressBar(
+            self.status_bar,
+            height=5,
+            corner_radius=0,
+            progress_color=self.colors["primary"],
+            fg_color=("#E2E8F0", "#334155"),
+        )
         self.progress.set(0)
-        self.progress.grid(row=1, column=0, sticky="ew")
-        self.progress.grid_remove()
+        self.progress.grid(row=2, column=0, sticky="ew")
 
 
     def on_files_dropped(self, files):
@@ -632,7 +709,10 @@ class ToolkitShellMixin:
             self.after(0, lambda: self.set_loading(state, msg, indeterminate))
             return
 
+        self._is_loading = bool(state)
         if state:
+            if hasattr(self, 'lbl_status_dot'):
+                self.lbl_status_dot.configure(text_color="#2563EB")
             if hasattr(self, 'lbl_status'):
                 self.lbl_status.configure(text=msg or "处理中...", text_color="#1D4ED8")
             self.progress.grid()
@@ -644,16 +724,29 @@ class ToolkitShellMixin:
                 self.progress.set(0.06)
             self.update_idletasks()
         else:
+            if hasattr(self, 'lbl_status_dot'):
+                self.lbl_status_dot.configure(text_color="#10B981")
             if hasattr(self, 'lbl_status'):
                 self.lbl_status.configure(text="就绪" if not msg else msg, text_color="#047857")
             self.progress.stop()
             self.progress.configure(mode="determinate")
             self.progress.set(0)
-            self.progress.grid_remove()
+        self.sync_toolkit_action_states()
+
+
+    def sync_toolkit_action_states(self):
+        is_loading = bool(getattr(self, "_is_loading", False))
+        is_script_running = bool(getattr(self, "is_script_running", False))
+        if hasattr(self, "btn_run_script") and self.btn_run_script:
+            self.btn_run_script.configure(state="disabled" if (is_loading or is_script_running) else "normal")
+        if hasattr(self, "btn_stop_script") and self.btn_stop_script:
+            self.btn_stop_script.configure(state="normal" if is_script_running else "disabled")
 
 
     def update_progress(self, val, msg=None):
         def apply_update():
+            if hasattr(self, 'lbl_status_dot'):
+                self.lbl_status_dot.configure(text_color="#2563EB")
             if msg and hasattr(self, 'lbl_status'):
                 self.lbl_status.configure(text=msg, text_color="#1D4ED8")
             self.progress.stop()
@@ -665,6 +758,8 @@ class ToolkitShellMixin:
 
     def update_report_progress(self, _val, msg):
         def apply_update():
+            if hasattr(self, 'lbl_status_dot'):
+                self.lbl_status_dot.configure(text_color="#2563EB")
             if hasattr(self, 'lbl_status'):
                 self.lbl_status.configure(text=msg, text_color="#1D4ED8")
 

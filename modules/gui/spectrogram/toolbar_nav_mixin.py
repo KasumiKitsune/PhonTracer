@@ -28,7 +28,7 @@ class ToolbarNavMixin:
         frame_tune.pack(side=tk.TOP, fill=tk.X, pady=(0, 6))
 
         # 右侧按钮先 pack(side=tk.RIGHT)，确保小窗口下绝不被左侧挤出
-        CTkReleaseButton(
+        self.btn_apply_manual = CTkReleaseButton(
             frame_tune,
             text="应用",
             image=self.icons.get("check"),
@@ -40,7 +40,8 @@ class ToolbarNavMixin:
             fg_color="#E5E7EB",
             text_color="#1F2937",
             hover_color="#D1D5DB",
-        ).pack(side=tk.RIGHT, padx=(2, 6), pady=6)
+        )
+        self.btn_apply_manual.pack(side=tk.RIGHT, padx=(2, 6), pady=6)
 
         self.btn_undo = CTkReleaseButton(
             frame_tune,
@@ -92,7 +93,7 @@ class ToolbarNavMixin:
         frame_actions = ctk.CTkFrame(top_bar, fg_color="transparent")
         frame_actions.pack(side=tk.TOP, fill=tk.X, pady=(2, 0))
 
-        CTkReleaseButton(
+        self.btn_auto_detect = CTkReleaseButton(
             frame_actions,
             text="自动识别",
             image=self.icons.get("bulb"),
@@ -104,7 +105,8 @@ class ToolbarNavMixin:
             fg_color=("#EEF2FF", "#312E81"),
             text_color=("#4338CA", "#A5B4FC"),
             hover_color=("#E0E7FF", "#3730A3"),
-        ).pack(side=tk.LEFT, padx=(0, 6))
+        )
+        self.btn_auto_detect.pack(side=tk.LEFT, padx=(0, 6))
 
         self.btn_eraser = CTkReleaseButton(
             frame_actions,
@@ -125,10 +127,11 @@ class ToolbarNavMixin:
         self.playback_status_var = ctk.StringVar(value="0.000 / 0.000 s")
 
         # 右侧导出按钮先于 status_frame 执行 pack(side=tk.RIGHT)
-        CTkReleaseButton(
+        self.btn_export = CTkReleaseButton(
             frame_actions,
             text=" 导出",
             image=self.icons.get("save"),
+            disabled_image=self.icons.get("save_black"),
             compound="left",
             command=self.on_export_callback,
             font=ctk.CTkFont(family="Microsoft YaHei", size=12, weight="bold"),
@@ -138,7 +141,8 @@ class ToolbarNavMixin:
             fg_color="#10B981",
             text_color="#FFFFFF",
             hover_color="#059669",
-        ).pack(side=tk.RIGHT, padx=(6, 0))
+        )
+        self.btn_export.pack(side=tk.RIGHT, padx=(6, 0))
 
         status_frame = ctk.CTkFrame(
             frame_actions, fg_color=("#F1F5F9", "#1E293B"), corner_radius=8, height=30
@@ -236,6 +240,36 @@ class ToolbarNavMixin:
 
         # --- 底部第 1 排 (playback_bar: 播放 + 模式 + 循环) ---
         self.setup_playback_controls(center_frame)
+        self.sync_toolbar_states()
+
+    def _is_app_loading(self):
+        return bool(getattr(self.app, "_is_loading", False)) if self.app is not None else False
+
+    def sync_toolbar_states(self, is_loading=None, has_items=None):
+        """同步语谱图工具栏中所有操作按钮的可用状态。"""
+        if is_loading is None:
+            is_loading = self._is_app_loading()
+        if has_items is None:
+            if self.app is not None and hasattr(self.app, "items"):
+                has_items = bool(self.app.items)
+            else:
+                has_items = self.current_item is not None
+
+        has_current = self.current_item is not None
+        has_undo = bool(getattr(self, "undo_stack", None))
+
+        btn_states = {
+            "btn_apply_manual": "normal" if (has_current and not is_loading) else "disabled",
+            "btn_undo": "normal" if (has_current and has_undo and not is_loading) else "disabled",
+            "btn_auto_detect": "normal" if (has_current and not is_loading) else "disabled",
+            "btn_eraser": "normal" if (has_current and not is_loading) else "disabled",
+            "btn_export": "normal" if (has_items and not is_loading) else "disabled",
+            "btn_play": "normal" if (has_current and not is_loading) else "disabled",
+        }
+        for attr, state in btn_states.items():
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.configure(state=state)
 
     def setup_playback_controls(self, center_frame):
         playback_bar = ctk.CTkFrame(center_frame, fg_color="#F8FAFC", corner_radius=10, height=42)
@@ -246,7 +280,7 @@ class ToolbarNavMixin:
         self.playback_loop_var = ctk.BooleanVar(value=False)
         self.playback_mode_buttons = {}
 
-        self.btn_play = ctk.CTkButton(
+        self.btn_play = CTkReleaseButton(
             playback_bar,
             text=" 播放",
             image=self.icons.get("play"),
@@ -443,6 +477,7 @@ class ToolbarNavMixin:
         if len(self.undo_stack) > 50:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
+        self.sync_toolbar_states()
 
     def _restore_item_snapshot(self, snap):
         item = self.current_item
@@ -482,22 +517,24 @@ class ToolbarNavMixin:
                     panel.update_preview()
 
     def undo_last_action(self):
-        if not self.current_item or not self.undo_stack:
+        if self._is_app_loading() or not self.current_item or not self.undo_stack:
             return
         cur_snap = self._capture_item_snapshot(self.current_item)
         prev_snap = self.undo_stack.pop()
         if cur_snap is not None:
             self.redo_stack.append(cur_snap)
         self._restore_item_snapshot(prev_snap)
+        self.sync_toolbar_states()
 
     def redo_last_action(self):
-        if not self.current_item or not self.redo_stack:
+        if self._is_app_loading() or not self.current_item or not self.redo_stack:
             return
         cur_snap = self._capture_item_snapshot(self.current_item)
         next_snap = self.redo_stack.pop()
         if cur_snap is not None:
             self.undo_stack.append(cur_snap)
         self._restore_item_snapshot(next_snap)
+        self.sync_toolbar_states()
 
     def on_import_project_clicked(self):
         if self.app and hasattr(self.app, 'on_import_project'):
@@ -574,7 +611,7 @@ class ToolbarNavMixin:
             self.on_time_changed(item)
 
     def apply_manual_time(self):
-        if not self.current_item:
+        if self._is_app_loading() or not self.current_item:
             return
         try:
             item = self.current_item
