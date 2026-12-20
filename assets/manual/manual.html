@@ -2953,8 +2953,11 @@
       align-items: flex-end;
     }
     .pt-field { display: flex; flex-direction: column; gap: 4px; }
+    fieldset.pt-field { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
     .pt-field.is-hidden { display: none; }
-    .pt-field label { font-size: 0.78rem; font-weight: 600; color: var(--ink-2); }
+    .pt-field label,
+    .pt-field > legend { font-size: 0.78rem; font-weight: 600; color: var(--ink-2); }
+    .pt-field > legend { padding: 0; margin-bottom: 4px; }
     .pt-inline-inputs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
     .pt-input, .pt-select {
       height: 32px;
@@ -4403,13 +4406,13 @@
 
           <div class="pt-filter-bar" role="region" aria-label="按手头材料筛选导入方式">
             <div class="pt-filter-btns" role="tablist" aria-label="录音材料类型筛选">
-              <button type="button" class="pt-filter-btn is-active" data-filter="all" role="tab" aria-selected="true">全部情况</button>
-              <button type="button" class="pt-filter-btn" data-filter="long" role="tab" aria-selected="false">一条长录音</button>
-              <button type="button" class="pt-filter-btn" data-filter="short" role="tab" aria-selected="false">多个短音频</button>
-              <button type="button" class="pt-filter-btn" data-filter="textgrid" role="tab" aria-selected="false">已有 TextGrid</button>
-              <button type="button" class="pt-filter-btn" data-filter="batch" role="tab" aria-selected="false">多人对比或批量跑</button>
+              <button type="button" class="pt-filter-btn is-active" data-filter="all" role="tab" aria-selected="true" tabindex="0">全部情况</button>
+              <button type="button" class="pt-filter-btn" data-filter="long" role="tab" aria-selected="false" tabindex="-1">一条长录音</button>
+              <button type="button" class="pt-filter-btn" data-filter="short" role="tab" aria-selected="false" tabindex="-1">多个短音频</button>
+              <button type="button" class="pt-filter-btn" data-filter="textgrid" role="tab" aria-selected="false" tabindex="-1">已有 TextGrid</button>
+              <button type="button" class="pt-filter-btn" data-filter="batch" role="tab" aria-selected="false" tabindex="-1">多人对比或批量跑</button>
             </div>
-            <span class="pt-filter-count" id="pt-route-count">当前显示 6 / 6 种常见情况</span>
+            <span class="pt-filter-count" id="pt-route-count" role="status" aria-live="polite" aria-atomic="true">当前显示 6 / 6 种常见情况</span>
           </div>
 
           <div class="pt-table-wrap">
@@ -5439,7 +5442,7 @@
                 <div class="pt-dd-field">
                   <span class="pt-dd-field-label" id="lblRealSeries">选择图表类型（14 类 · 共 21 张实测图）</span>
                   <div class="pt-dropdown pt-dropdown--wide" id="ddRealSeries" data-value="mono_contour">
-                    <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblRealSeries">
+                    <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblRealSeries ddRealSeriesPrefix ddRealSeriesLabel">
                       <span class="pt-dropdown-btn-main">
                         <span class="pt-dropdown-prefix" id="ddRealSeriesPrefix">声调 01</span>
                         <span class="pt-dropdown-label" id="ddRealSeriesLabel">普通话单字调五度折线图</span>
@@ -5453,7 +5456,7 @@
                 <div class="pt-dd-field" id="fieldRealVariant">
                   <span class="pt-dd-field-label" id="lblRealVariant">同源数据版式 / 归一化对比</span>
                   <div class="pt-dropdown pt-dropdown--mid" id="ddRealVariant" data-value="0">
-                    <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblRealVariant">
+                    <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblRealVariant ddRealVariantPrefix ddRealVariantLabel">
                       <span class="pt-dropdown-btn-main">
                         <span class="pt-dropdown-prefix" id="ddRealVariantPrefix">预设 A</span>
                         <span class="pt-dropdown-label" id="ddRealVariantLabel">中文期刊规范（五度 T 值）</span>
@@ -5692,32 +5695,32 @@
               <div class="pt-panel-header">
                 <h3 class="pt-panel-title">可填空的「论文研究方法」段落生成器</h3>
                 <div class="pt-mode-tabs" role="tablist" aria-label="实验类型切换">
-                  <button type="button" class="pt-mode-btn is-active" data-exp-mode="tone">声调实验 (F0 · 五度 T 值)</button>
-                  <button type="button" class="pt-mode-btn" data-exp-mode="vowel">元音实验 (F1/F2 · Lobanov)</button>
+                  <button type="button" class="pt-mode-btn is-active" data-exp-mode="tone" role="tab" aria-selected="true" tabindex="0">声调实验 (F0 · 五度 T 值)</button>
+                  <button type="button" class="pt-mode-btn" data-exp-mode="vowel" role="tab" aria-selected="false" tabindex="-1">元音实验 (F1/F2 · Lobanov)</button>
                 </div>
               </div>
 
               <div class="pt-panel-body">
                 <div class="pt-form-strip">
-                  <div class="pt-field" id="ptFieldToneMale">
-                    <label for="ptMaleF0Min">男声基频范围</label>
+                  <fieldset class="pt-field" id="ptFieldToneMale">
+                    <legend>男声基频范围</legend>
                     <div class="pt-inline-inputs">
-                      <input type="number" id="ptMaleF0Min" class="pt-input pt-input-xs" value="70" min="30" max="500" />
-                      <span>–</span>
-                      <input type="number" id="ptMaleF0Max" class="pt-input pt-input-xs" value="250" min="80" max="800" />
-                      <span class="pt-unit">Hz</span>
+                      <input type="number" id="ptMaleF0Min" class="pt-input pt-input-xs" value="70" min="30" max="500" aria-label="男声基频下限（Hz）" />
+                      <span aria-hidden="true">–</span>
+                      <input type="number" id="ptMaleF0Max" class="pt-input pt-input-xs" value="250" min="80" max="800" aria-label="男声基频上限（Hz）" />
+                      <span class="pt-unit" aria-hidden="true">Hz</span>
                     </div>
-                  </div>
+                  </fieldset>
 
-                  <div class="pt-field" id="ptFieldToneFemale">
-                    <label for="ptFemaleF0Min">女声基频范围</label>
+                  <fieldset class="pt-field" id="ptFieldToneFemale">
+                    <legend>女声基频范围</legend>
                     <div class="pt-inline-inputs">
-                      <input type="number" id="ptFemaleF0Min" class="pt-input pt-input-xs" value="120" min="50" max="600" />
-                      <span>–</span>
-                      <input type="number" id="ptFemaleF0Max" class="pt-input pt-input-xs" value="420" min="150" max="1000" />
-                      <span class="pt-unit">Hz</span>
+                      <input type="number" id="ptFemaleF0Min" class="pt-input pt-input-xs" value="120" min="50" max="600" aria-label="女声基频下限（Hz）" />
+                      <span aria-hidden="true">–</span>
+                      <input type="number" id="ptFemaleF0Max" class="pt-input pt-input-xs" value="420" min="150" max="1000" aria-label="女声基频上限（Hz）" />
+                      <span class="pt-unit" aria-hidden="true">Hz</span>
                     </div>
-                  </div>
+                  </fieldset>
 
                   <div class="pt-field is-hidden" id="ptFieldVowelMale">
                     <label for="ptMaleFormant">男声共振峰上限</label>
@@ -5759,7 +5762,7 @@
                   <div class="pt-field">
                     <label id="lblNormMethod">跨人归一化方式</label>
                     <div class="pt-dropdown pt-dropdown--compact" id="ddNormMethod" data-value="t_value">
-                      <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblNormMethod">
+                      <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblNormMethod ddNormMethodLabel">
                         <span class="pt-dropdown-btn-main">
                           <span class="pt-dropdown-label" id="ddNormMethodLabel">五度 T 值 (0–5)</span>
                         </span>
@@ -5772,7 +5775,7 @@
                   <div class="pt-field">
                     <label id="lblStatSoftware">后续统计软件</label>
                     <div class="pt-dropdown pt-dropdown--compact" id="ddStatSoftware" data-value="R">
-                      <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblStatSoftware">
+                      <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="lblStatSoftware ddStatSoftwareLabel">
                         <span class="pt-dropdown-btn-main">
                           <span class="pt-dropdown-label" id="ddStatSoftwareLabel">R 统计环境</span>
                         </span>
@@ -5919,11 +5922,11 @@
             </div>
 
             <div class="pt-qa-cats" id="ptQaCatBar" role="tablist" aria-label="问题分类筛选">
-              <button type="button" class="pt-qa-cat-btn is-active" data-qa-cat="all">全部 (20)</button>
-              <button type="button" class="pt-qa-cat-btn" data-qa-cat="import">录音与导入 (5)</button>
-              <button type="button" class="pt-qa-cat-btn" data-qa-cat="param">切分与调参 (5)</button>
-              <button type="button" class="pt-qa-cat-btn" data-qa-cat="fix">修线与气泡音 (5)</button>
-              <button type="button" class="pt-qa-cat-btn" data-qa-cat="export">导出与图表 (5)</button>
+              <button type="button" class="pt-qa-cat-btn is-active" data-qa-cat="all" role="tab" aria-selected="true" tabindex="0">全部 (20)</button>
+              <button type="button" class="pt-qa-cat-btn" data-qa-cat="import" role="tab" aria-selected="false" tabindex="-1">录音与导入 (5)</button>
+              <button type="button" class="pt-qa-cat-btn" data-qa-cat="param" role="tab" aria-selected="false" tabindex="-1">切分与调参 (5)</button>
+              <button type="button" class="pt-qa-cat-btn" data-qa-cat="fix" role="tab" aria-selected="false" tabindex="-1">修线与气泡音 (5)</button>
+              <button type="button" class="pt-qa-cat-btn" data-qa-cat="export" role="tab" aria-selected="false" tabindex="-1">导出与图表 (5)</button>
             </div>
           </div>
 
@@ -6209,7 +6212,7 @@
             </details>
           </div>
 
-          <div class="pt-qa-empty" id="ptQaEmpty">
+          <div class="pt-qa-empty" id="ptQaEmpty" role="status" aria-live="polite" aria-atomic="true">
             <p style="margin-bottom:10px;">没有找到包含该关键词的问答，试试换个日常词（如「红线」「气泡音」「合并」「保存进度」）。</p>
             <button type="button" class="pt-btn" id="ptQaResetEmptyBtn">清空搜索并显示全部 20 题</button>
           </div>
@@ -6279,7 +6282,7 @@
         <div class="pt-md-topbar-left">
           <span id="pt-md-reader-tag" class="pt-md-reader-tag">分册详版全文</span>
           <div class="pt-dropdown pt-dropdown--wide" id="ddMdDoc" data-value="00_快速上手与实验全景导航.md">
-            <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="切换阅读的分册">
+            <button type="button" class="pt-dropdown-btn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="pt-md-reader-tag ddMdDocPrefix ddMdDocLabel">
               <span class="pt-dropdown-btn-main">
                 <span class="pt-dropdown-prefix" id="ddMdDocPrefix">第 00 册</span>
                 <span class="pt-dropdown-label" id="ddMdDocLabel">00 · 快速上手与实验全景导航</span>
@@ -6293,7 +6296,7 @@
         <div class="pt-md-topbar-right">
           <div class="pt-md-search-box">
             <input type="search" id="ptMdSearchInput" class="pt-md-search-input" placeholder="在当前分册内查找字词…" aria-label="在当前章节内查找" />
-            <span class="pt-md-search-count" id="ptMdSearchCount"></span>
+            <span class="pt-md-search-count" id="ptMdSearchCount" role="status" aria-live="polite" aria-atomic="true"></span>
           </div>
           <button type="button" class="pt-btn pt-btn-primary" id="btnMdClose" style="background-color:var(--vermilion);border-color:var(--vermilion);">关闭阅读器 (Esc)</button>
         </div>
@@ -6869,7 +6872,7 @@
             var titleEl = chosen.querySelector('.pt-dropdown-opt-title');
             if (labelEl && titleEl) labelEl.textContent = titleEl.textContent;
             var pfx = chosen.getAttribute('data-prefix');
-            if (prefixEl && pfx) prefixEl.textContent = pfx;
+            if (prefixEl && pfx !== null) prefixEl.textContent = pfx;
             if (!silent && typeof onSelect === 'function') onSelect(strVal, chosen);
           }
         }
@@ -6951,6 +6954,56 @@
           closeAllDropdowns();
         }
       });
+
+      function bindTablist(container, onSelect) {
+        if (!container) return null;
+        var tabs = Array.prototype.slice.call(container.querySelectorAll('[role="tab"]'));
+        if (!tabs.length) return null;
+
+        function setActive(targetTab, shouldFocus, notify) {
+          if (!targetTab) return;
+          tabs.forEach(function (t) {
+            var active = t === targetTab;
+            t.classList.toggle('is-active', active);
+            t.setAttribute('aria-selected', active ? 'true' : 'false');
+            t.setAttribute('tabindex', active ? '0' : '-1');
+          });
+          if (shouldFocus) targetTab.focus();
+          if (notify && typeof onSelect === 'function') onSelect(targetTab);
+        }
+
+        var initialTab = tabs.filter(function (t) { return t.classList.contains('is-active'); })[0] || tabs[0];
+        setActive(initialTab, false, false);
+
+        tabs.forEach(function (tab, idx) {
+          tab.addEventListener('click', function () {
+            setActive(tab, false, true);
+          });
+          tab.addEventListener('keydown', function (e) {
+            var nextIdx = -1;
+            if (e.key === 'ArrowRight' || e.key === 'Right') {
+              nextIdx = (idx + 1) % tabs.length;
+            } else if (e.key === 'ArrowLeft' || e.key === 'Left') {
+              nextIdx = (idx - 1 + tabs.length) % tabs.length;
+            } else if (e.key === 'Home') {
+              nextIdx = 0;
+            } else if (e.key === 'End') {
+              nextIdx = tabs.length - 1;
+            }
+            if (nextIdx !== -1) {
+              e.preventDefault();
+              setActive(tabs[nextIdx], true, true);
+            }
+          });
+        });
+
+        return {
+          tabs: tabs,
+          setActive: function (targetTab, shouldFocus, notify) {
+            setActive(targetTab, !!shouldFocus, !!notify);
+          }
+        };
+      }
 
       /* 为所有数字输入框挂载无原生微调箭头的档案风 - / + 步进按钮 */
       document.querySelectorAll('input[type="number"].pt-input').forEach(function (numInp) {
@@ -8044,26 +8097,19 @@
       /* =====================================================================
          4. 第 02 节：材料导入筛选栏 + 七步标准流程
          ===================================================================== */
-      var filterBtns = Array.prototype.slice.call(document.querySelectorAll('.pt-filter-btn[data-filter]'));
+      var filterTablistEl = document.querySelector('.pt-filter-btns');
       var routeRows = Array.prototype.slice.call(document.querySelectorAll('#pt-route-tbody tr[data-category]'));
       var routeCountEl = document.getElementById('pt-route-count');
 
-      filterBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var category = btn.getAttribute('data-filter');
-          var shown = 0;
-          routeRows.forEach(function (row) {
-            var match = category === 'all' || row.getAttribute('data-category') === category;
-            row.hidden = !match;
-            if (match) shown += 1;
-          });
-          filterBtns.forEach(function (b) {
-            var active = b === btn;
-            b.classList.toggle('is-active', active);
-            b.setAttribute('aria-selected', active ? 'true' : 'false');
-          });
-          if (routeCountEl) routeCountEl.textContent = '当前显示 ' + shown + ' / ' + routeRows.length + ' 种常见情况';
+      bindTablist(filterTablistEl, function (btn) {
+        var category = btn.getAttribute('data-filter');
+        var shown = 0;
+        routeRows.forEach(function (row) {
+          var match = category === 'all' || row.getAttribute('data-category') === category;
+          row.hidden = !match;
+          if (match) shown += 1;
         });
+        if (routeCountEl) routeCountEl.textContent = '当前显示 ' + shown + ' / ' + routeRows.length + ' 种常见情况';
       });
 
       var workflowSteps = [
@@ -9120,21 +9166,17 @@
         }
       }
 
-      document.querySelectorAll('[data-exp-mode]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          document.querySelectorAll('[data-exp-mode]').forEach(function (b) { b.classList.remove('is-active'); });
-          btn.classList.add('is-active');
-          expMode = btn.getAttribute('data-exp-mode') || 'tone';
-          var isTone = expMode === 'tone';
-          fieldToneMale.classList.toggle('is-hidden', !isTone);
-          fieldToneFemale.classList.toggle('is-hidden', !isTone);
-          fieldVowelMale.classList.toggle('is-hidden', isTone);
-          fieldVowelFemale.classList.toggle('is-hidden', isTone);
-          if (ddNormCtrl) {
-            ddNormCtrl.setOptions(isTone ? TONE_NORM_OPTS : VOWEL_NORM_OPTS, isTone ? 't_value' : 'lobanov');
-          }
-          updateMethodParagraph();
-        });
+      bindTablist(document.querySelector('.pt-mode-tabs'), function (btn) {
+        expMode = btn.getAttribute('data-exp-mode') || 'tone';
+        var isTone = expMode === 'tone';
+        fieldToneMale.classList.toggle('is-hidden', !isTone);
+        fieldToneFemale.classList.toggle('is-hidden', !isTone);
+        fieldVowelMale.classList.toggle('is-hidden', isTone);
+        fieldVowelFemale.classList.toggle('is-hidden', isTone);
+        if (ddNormCtrl) {
+          ddNormCtrl.setOptions(isTone ? TONE_NORM_OPTS : VOWEL_NORM_OPTS, isTone ? 't_value' : 'lobanov');
+        }
+        updateMethodParagraph();
       });
 
       var ddNormCtrl = bindDropdownElement(ddNormEl, function () { updateMethodParagraph(); });
@@ -9293,13 +9335,9 @@
 
       qaSearchInput.addEventListener('input', applyQaFilter);
       qaClearBtn.addEventListener('click', function () { qaSearchInput.value = ''; qaSearchInput.focus(); applyQaFilter(); });
-      qaCatBtns.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          qaCatBtns.forEach(function (b) { b.classList.remove('is-active'); });
-          btn.classList.add('is-active');
-          currentQaCat = btn.getAttribute('data-qa-cat') || 'all';
-          applyQaFilter();
-        });
+      var qaCatTablist = bindTablist(document.getElementById('ptQaCatBar'), function (btn) {
+        currentQaCat = btn.getAttribute('data-qa-cat') || 'all';
+        applyQaFilter();
       });
       qaToggleAllBtn.addEventListener('click', function () {
         var visibleItems = qaItems.filter(function (it) { return !it.classList.contains('is-hidden'); });
@@ -9311,7 +9349,10 @@
       document.getElementById('ptQaResetEmptyBtn').addEventListener('click', function () {
         qaSearchInput.value = '';
         currentQaCat = 'all';
-        qaCatBtns.forEach(function (b) { b.classList.toggle('is-active', b.getAttribute('data-qa-cat') === 'all'); });
+        var allTab = document.querySelector('#ptQaCatBar [data-qa-cat="all"]');
+        if (qaCatTablist && allTab) {
+          qaCatTablist.setActive(allTab, false, false);
+        }
         qaItems.forEach(function (it, idx) { it.open = idx === 0; });
         applyQaFilter();
       });
