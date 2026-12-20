@@ -99,6 +99,8 @@ class TreePanelUIMixin:
         self.entry_search.bind("<KeyRelease>", self._on_search_entry_changed, add="+")
         self.entry_search.bind("<<Paste>>", lambda e: self.parent.after(1, self._on_search_entry_changed), add="+")
         self.entry_search.bind("<<Cut>>", lambda e: self.parent.after(1, self._on_search_entry_changed), add="+")
+        self.entry_search.bind("<<Undo>>", lambda e: self.parent.after(1, self._on_search_entry_changed), add="+")
+        self.entry_search.bind("<<Redo>>", lambda e: self.parent.after(1, self._on_search_entry_changed), add="+")
         self.entry_search.bind("<FocusOut>", self._on_search_entry_changed, add="+")
 
         self.btn_clear_search = CTkReleaseButton(
@@ -1116,6 +1118,7 @@ class TreePanelUIMixin:
         if raw_text is None:
             raw_text = self.entry_search.get() if hasattr(self, "entry_search") and self.entry_search is not None else ""
         if raw_text:
+            self._set_search_entry_right_pad(26)
             btn.place(relx=1.0, rely=0.5, x=-6, anchor="e")
             try:
                 btn.lift()
@@ -1123,6 +1126,34 @@ class TreePanelUIMixin:
                 pass
         else:
             btn.place_forget()
+            self._set_search_entry_right_pad(None)
+
+    def _set_search_entry_right_pad(self, right_pad):
+        entry = getattr(self, "entry_search", None)
+        inner = getattr(entry, "_entry", None) if entry is not None else None
+        if inner is None:
+            return
+        try:
+            if not hasattr(self, "_search_entry_orig_padx"):
+                info = inner.grid_info()
+                if info and "padx" in info:
+                    self._search_entry_orig_padx = info["padx"]
+            orig = getattr(self, "_search_entry_orig_padx", None)
+            if orig is None:
+                return
+            if isinstance(orig, (tuple, list)):
+                left_pad, orig_right = int(orig[0]), int(orig[1])
+            elif isinstance(orig, str) and " " in orig.strip():
+                parts = orig.strip().split()
+                left_pad, orig_right = int(parts[0]), int(parts[1])
+            else:
+                left_pad = orig_right = int(orig)
+            if right_pad is None:
+                inner.grid_configure(padx=(left_pad, orig_right))
+            else:
+                inner.grid_configure(padx=(left_pad, max(orig_right, int(right_pad))))
+        except Exception:
+            pass
 
     def _on_search_entry_changed(self, event=None):
         if getattr(self, "_syncing_search_var", False):
@@ -1149,6 +1180,10 @@ class TreePanelUIMixin:
                 if self.entry_search.get() != raw_text:
                     self._syncing_search_var = True
                     try:
+                        if raw_text:
+                            deactivate = getattr(self.entry_search, "_deactivate_placeholder", None)
+                            if callable(deactivate):
+                                deactivate()
                         self.entry_search.delete(0, tk.END)
                         if raw_text:
                             self.entry_search.insert(0, raw_text)
