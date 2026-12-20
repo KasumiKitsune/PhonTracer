@@ -70,10 +70,17 @@ def _make_wav_bytes(freq=440.0, sr=16000, duration=0.05, fmt="i16", channels=1):
     return buf.getvalue()
 
 
-def _create_synthetic_teproj(teproj_path, n_items=10, sr=16000, duration=0.05, freq_base=220.0):
+def _create_synthetic_teproj(
+    teproj_path,
+    n_items=10,
+    sr=16000,
+    duration=0.05,
+    freq_base=220.0,
+    compression=zipfile.ZIP_STORED,
+):
     items_project = {}
     snapshot_items = []
-    with zipfile.ZipFile(teproj_path, "w", compression=zipfile.ZIP_STORED) as zf:
+    with zipfile.ZipFile(teproj_path, "w", compression=compression) as zf:
         for i in range(n_items):
             item_id = f"item_{i:04d}"
             rel_audio = f"audio/{item_id}.wav"
@@ -372,20 +379,32 @@ def run(ctx):
 
 def test_synthetic_lru_cache_speedup(tmp_path):
     teproj = tmp_path / "speedup.teproj"
-    items = _create_synthetic_teproj(teproj, n_items=8, duration=0.2)
+    items = _create_synthetic_teproj(
+        teproj,
+        n_items=16,
+        duration=1.0,
+        compression=zipfile.ZIP_DEFLATED,
+    )
 
     with ScriptContext(items, teproj_path=str(teproj)) as ctx1:
         t0 = time.perf_counter()
         for it in items:
             snd = ctx1.load_item_sound(it)
-            assert snd.get_total_duration() > 0.1
+            assert snd.get_total_duration() > 0.5
         first_time = time.perf_counter() - t0
 
     with ScriptContext(items, teproj_path=str(teproj)) as ctx2:
-        t1 = time.perf_counter()
-        for it in items:
-            snd = ctx2.load_item_sound(it)
-            assert snd.get_total_duration() > 0.1
-        second_time = time.perf_counter() - t1
+        with (
+            mock.patch.object(ctx2, "_read_audio_resource", wraps=ctx2._read_audio_resource) as read_spy,
+            mock.patch.object(ctx2, "_get_open_zip_and_lookup", wraps=ctx2._get_open_zip_and_lookup) as zip_spy,
+        ):
+            t1 = time.perf_counter()
+            for it in items:
+                snd = ctx2.load_item_sound(it)
+                assert snd.get_total_duration() > 0.5
+            second_time = time.perf_counter() - t1
 
-    assert second_time < first_time * 0.2, f"Expected >80% speedup, got {first_time:.4f}s -> {second_time:.4f}s"
+        assert read_spy.call_count == 0
+        assert zip_spy.call_count == 0
+
+    assert second_time < first_time * 0.5, f"Expected >50% speedup, got {first_time:.4f}s -> {second_time:.4f}s"
