@@ -1,0 +1,21 @@
+[package]
+name = "tg-bridge"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "C-ABI dynamic library bridge exposing tg-core to PhonTracer via Python ctypes."
+
+[lib]
+name = "tg_bridge"
+crate-type = ["cdylib"]
+
+[dependencies]
+tg-core = { path = "../tg-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = false

@@ -487,3 +487,125 @@ def test_app_startup_speaker_and_item_arguments():
     assert cleaned_dummy == ["handoff.teproj"]
     assert dummy._startup_target_speaker == "spk_abc"
     assert dummy._startup_target_item == "item_xyz"
+
+
+def test_expansion_ratio_enforcement_and_small_file_floor(tmp_path, monkeypatch):
+    import copy
+    import io
+    from modules.storage import archive_security
+    from modules.storage.archive_security import ArchiveSecurityError, safe_read_zip_member
+
+    # Highly compressible payload (32 KiB of zeros -> compresses to ~50 bytes, ratio > 500x)
+    payload = b"\x00" * (32 * 1024)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("project.json", "{}")
+        zf.writestr("data/zeros.bin", payload)
+    buf.seek(0)
+
+    # Below the default 1 MiB floor, small highly-compressible files are accepted.
+    with zipfile.ZipFile(buf, "r") as zf:
+        validate_project_archive_members(zf)
+        extracted_count = safe_extract_zip(zf, str(tmp_path / "ok_extract"))
+        assert extracted_count == 2
+        assert safe_read_zip_member(zf, "data/zeros.bin", max_bytes=64 * 1024) == payload
+
+    # Lowering the floor and ratio limit rejects the high-ratio entry during validation, extraction, and reads.
+    monkeypatch.setattr(archive_security, "MIN_ARCHIVE_EXPANSION_CHECK_BYTES", 4 * 1024)
+    monkeypatch.setattr(archive_security, "MAX_ARCHIVE_EXPANSION_RATIO", 10.0)
+
+    buf.seek(0)
+    with zipfile.ZipFile(buf, "r") as zf:
+        with pytest.raises(ArchiveSecurityError, match="压缩比"):
+            validate_project_archive_members(zf)
+        with pytest.raises(ArchiveSecurityError, match="压缩比"):
+            safe_extract_zip(zf, str(tmp_path / "rejected_extract"))
+        with pytest.raises(ArchiveSecurityError, match="压缩比"):
+            safe_read_zip_member(zf, "data/zeros.bin", max_bytes=64 * 1024)
+
+    # Header-spoofed file_size below floor must still be caught during streaming extraction and read.
+    class _SpoofedHeaderZip:
+        def __init__(self, real_zf, spoofed_sizes):
+            self._zf = real_zf
+            self._spoofed = spoofed_sizes
+
+        def infolist(self):
+            out = []
+            for item in self._zf.infolist():
+                clone = copy.copy(item)
+                if clone.filename in self._spoofed:
+                    clone.file_size = self._spoofed[clone.filename]
+                out.append(clone)
+            return out
+
+        def getinfo(self, name):
+            clone = copy.copy(self._zf.getinfo(name))
+            if clone.filename in self._spoofed:
+                clone.file_size = self._spoofed[clone.filename]
+            return clone
+
+        def open(self, member, mode="r"):
+            name = member.filename if isinstance(member, zipfile.ZipInfo) else member
+            return self._zf.open(name, mode)
+
+    buf.seek(0)
+    with zipfile.ZipFile(buf, "r") as real_zf:
+        spoofed_zf = _SpoofedHeaderZip(real_zf, {"data/zeros.bin": 128})
+        validate_project_archive_members(spoofed_zf)
+
+        dest = tmp_path / "spoof_extract"
+        with pytest.raises(ArchiveSecurityError, match="压缩比"):
+            safe_extract_zip(spoofed_zf, str(dest))
+        assert not (dest / "data" / "zeros.bin").exists()
+
+        with pytest.raises(ArchiveSecurityError, match="压缩比"):
+            safe_read_zip_member(spoofed_zf, "data/zeros.bin", max_bytes=64 * 1024)
+
+
+def test_safe_read_zip_member_enforces_max_bytes_and_item_inspector_cache_cap(monkeypatch):
+    import copy
+    import io
+    from modules.reporting.item_inspector import load_item_cache_if_any
+    from modules.storage import archive_security
+    from modules.storage.archive_security import ArchiveSecurityError, safe_read_zip_member
+
+    npz_buf = io.BytesIO()
+    np.savez(npz_buf, xs=np.linspace(0.0, 1.0, 200), freqs=np.full(200, 200.0))
+    npz_bytes = npz_buf.getvalue()
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("project.json", "{}")
+        zf.writestr("data/pitch.npz", npz_bytes)
+
+    class _SpoofedHeaderZip:
+        def __init__(self, real_zf, spoofed_sizes):
+            self._zf = real_zf
+            self._spoofed = spoofed_sizes
+
+        def getinfo(self, name):
+            clone = copy.copy(self._zf.getinfo(name))
+            if clone.filename in self._spoofed:
+                clone.file_size = self._spoofed[clone.filename]
+            return clone
+
+        def open(self, member, mode="r"):
+            name = member.filename if isinstance(member, zipfile.ZipInfo) else member
+            return self._zf.open(name, mode)
+
+    zip_buf.seek(0)
+    with zipfile.ZipFile(zip_buf, "r") as zf:
+        assert safe_read_zip_member(zf, "data/pitch.npz", max_bytes=len(npz_bytes)) == npz_bytes
+        with pytest.raises(ArchiveSecurityError, match="安全上限"):
+            safe_read_zip_member(zf, "data/pitch.npz", max_bytes=64)
+
+        # Spoofed header file_size must still be caught during streaming read.
+        spoofed_zf = _SpoofedHeaderZip(zf, {"data/pitch.npz": 16})
+        with pytest.raises(ArchiveSecurityError, match="安全上限"):
+            safe_read_zip_member(spoofed_zf, "data/pitch.npz", max_bytes=64)
+
+    monkeypatch.setattr(archive_security, "MAX_CACHE_MEMBER_BYTES", 64)
+    zip_buf.seek(0)
+    with zipfile.ZipFile(zip_buf, "r") as zf:
+        with pytest.raises(ArchiveSecurityError, match="安全上限"):
+            load_item_cache_if_any({"pitch_data_file": "data/pitch.npz"}, zf)

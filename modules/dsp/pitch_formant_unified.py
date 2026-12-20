@@ -3,7 +3,7 @@
 PhonTracer 统一基频 (F0) 与共振峰 (Formant) 提取及批处理/长音频并发工作函数模块 (modules.dsp.pitch_formant_unified)
 """
 import os
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -22,6 +22,7 @@ from .segmentation import (
     auto_split_to_chars_bounds,
     core_microscopic_vowel_nucleus,
     find_minimum_intensity_valley,
+    snap_boundary_acoustic,
 )
 from .sound_loader import load_compatible_sound
 
@@ -158,21 +159,50 @@ def _sample_preview_f0(
     pts: int = 11,
 ) -> List[float]:
     """统一 11 点（或指定点数）基频采样逻辑：使用 np.interp 线性插值，并在有效点距离 > 25ms 时归零。"""
-    preview_times = np.linspace(mic_s, mic_e, pts)
-    p_xs_arr = np.asarray(p_xs, dtype=float)
-    p_freqs_arr = np.asarray(p_freqs, dtype=float)
-    p_freqs_clean = np.where(np.isnan(p_freqs_arr) | (p_freqs_arr <= 0), 0.0, p_freqs_arr)
-
-    if len(p_xs_arr) == 0:
+    if pts <= 0:
+        return []
+    if p_xs is None or p_freqs is None:
         return [0.0] * pts
 
-    preview_f0 = np.interp(preview_times, p_xs_arr, p_freqs_clean).tolist()
-    valid_xs = p_xs_arr[p_freqs_clean > 0]
+    p_xs_arr = np.asarray(p_xs, dtype=float)
+    p_freqs_arr = np.asarray(p_freqs, dtype=float)
+    if p_xs_arr.ndim != 1:
+        p_xs_arr = p_xs_arr.ravel()
+    if p_freqs_arr.ndim != 1:
+        p_freqs_arr = p_freqs_arr.ravel()
+
+    n_pitch = min(len(p_xs_arr), len(p_freqs_arr))
+    if n_pitch == 0:
+        return [0.0] * pts
+    p_xs_arr = p_xs_arr[:n_pitch]
+    p_freqs_arr = p_freqs_arr[:n_pitch]
+
+    preview_times = np.linspace(mic_s, mic_e, pts)
+    t_lo = min(mic_s, mic_e)
+    t_hi = max(mic_s, mic_e)
+
+    lo = max(0, int(np.searchsorted(p_xs_arr, t_lo - 0.025, side="left")) - 1)
+    hi = min(n_pitch, int(np.searchsorted(p_xs_arr, t_hi + 0.025, side="right")) + 1)
+    local_xs = p_xs_arr[lo:hi]
+    local_freqs = p_freqs_arr[lo:hi]
+    local_freqs_clean = np.where(np.isnan(local_freqs) | (local_freqs <= 0), 0.0, local_freqs)
+
+    valid_xs = local_xs[local_freqs_clean > 0]
     if len(valid_xs) == 0:
         return [0.0] * pts
 
-    for j, t in enumerate(preview_times):
-        if np.min(np.abs(valid_xs - t)) > 0.025:
+    preview_f0 = np.interp(preview_times, local_xs, local_freqs_clean).tolist()
+    idxs = np.searchsorted(valid_xs, preview_times)
+    n_valid = len(valid_xs)
+    for j, (t, idx) in enumerate(zip(preview_times, idxs)):
+        dist = float("inf")
+        if idx < n_valid:
+            dist = valid_xs[idx] - t
+        if idx > 0:
+            left_dist = t - valid_xs[idx - 1]
+            if left_dist < dist:
+                dist = left_dist
+        if dist > 0.025:
             preview_f0[j] = 0.0
     return preview_f0
 
@@ -253,6 +283,33 @@ def _extract_item_pitch_and_formant_payload(
     return preview_f0, has_empty_data, formant_data, preview_formants
 
 
+def build_worker_params_fingerprint(
+    params: Dict[str, Any],
+    trim_silence: bool,
+    label: str = "",
+    path: str = "",
+) -> Dict[str, Any]:
+    """Build a canonical parameter fingerprint describing the worker DSP inputs."""
+    effective_label = str(label) if label else os.path.splitext(os.path.basename(str(path or "")))[0]
+    return {
+        "pitch_floor": params.get("pitch_floor"),
+        "pitch_ceiling": params.get("pitch_ceiling"),
+        "voicing_threshold": params.get("voicing_threshold", 0.25),
+        "analysis_mode": params.get("analysis_mode", "f0"),
+        "trim_silence": bool(trim_silence),
+        "db": params.get("db"),
+        "skip_front": params.get("skip_front"),
+        "max_formant": params.get("max_formant"),
+        "num_formants": params.get("num_formants"),
+        "formant_window_length": params.get("formant_window_length"),
+        "formant_time_step": params.get("formant_time_step"),
+        "pre_emphasis_from": params.get("pre_emphasis_from"),
+        "vad_engine": params.get("vad_engine"),
+        "split_engine": params.get("split_engine"),
+        "label": effective_label,
+    }
+
+
 def batch_process_worker(
     path: str,
     params: Dict[str, float],
@@ -277,13 +334,31 @@ def batch_process_worker(
         chars_bounds = []
         split_warnings = []
         split_confidence = 1.0
+        split_engine = params.get("split_engine", "auto") if isinstance(params, dict) else "auto"
         if len(syls) > 1:
             meta: Dict[str, Any] = {}
-            inner_splits = auto_split_inner_word(snd, raw_s, raw_e, len(syls), pitch_data=pitch_data, output_meta=meta)
+            inner_splits = auto_split_inner_word(
+                snd,
+                raw_s,
+                raw_e,
+                len(syls),
+                pitch_data=pitch_data,
+                output_meta=meta,
+                text=label_for_split,
+                engine=split_engine,
+            )
             split_warnings = meta.get("split_warnings", [])
             split_confidence = meta.get("split_confidence", 1.0)
             chars_bounds = auto_split_to_chars_bounds(
-                snd, raw_s, raw_e, inner_splits, len(syls), params, pitch_data=pitch_data
+                snd,
+                raw_s,
+                raw_e,
+                inner_splits,
+                len(syls),
+                params,
+                pitch_data=pitch_data,
+                text=label_for_split,
+                engine=split_engine,
             )
             if chars_bounds:
                 mic_s = chars_bounds[0][0]
@@ -312,6 +387,9 @@ def batch_process_worker(
             "pitch_data": pitch_data,
             "formant_data": formant_data,
             "preview_formants": preview_formants,
+            "params_fingerprint": build_worker_params_fingerprint(
+                params, trim_silence, label=label_for_split, path=path
+            ),
             "success": True,
             "has_empty_data": has_empty_data,
             "split_warnings": split_warnings,
@@ -363,19 +441,45 @@ def long_process_worker(
                 split_warnings.append("TextGrid chars 层数量与标签音节数不一致，已按 TextGrid 原边界保留。")
                 split_confidence = 0.0
         elif syls and len(syls) > 1:
+            split_engine = params.get("split_engine", "auto") if isinstance(params, dict) else "auto"
             if ref_splits:
                 local_ref_splits = [t - ms for t in ref_splits]
-                splits = [find_minimum_intensity_valley(snd_part, t_ref) for t_ref in local_ref_splits]
+                part_dur = snd_part.get_total_duration()
+                splits = [
+                    snap_boundary_acoustic(
+                        snd_part,
+                        t_ref,
+                        max(0.0, raw_s),
+                        min(part_dur, raw_e),
+                        engine=split_engine,
+                    )
+                    for t_ref in local_ref_splits
+                ]
             else:
                 meta: Dict[str, Any] = {}
                 splits = auto_split_inner_word(
-                    snd_part, raw_s, raw_e, len(syls), pitch_data=local_p_data, output_meta=meta
+                    snd_part,
+                    raw_s,
+                    raw_e,
+                    len(syls),
+                    pitch_data=local_p_data,
+                    output_meta=meta,
+                    text=word_label,
+                    engine=split_engine,
                 )
                 split_warnings = meta.get("split_warnings", [])
                 split_confidence = meta.get("split_confidence", 1.0)
 
             local_chars_bounds = auto_split_to_chars_bounds(
-                snd_part, raw_s, raw_e, splits, len(syls), params, pitch_data=local_p_data
+                snd_part,
+                raw_s,
+                raw_e,
+                splits,
+                len(syls),
+                params,
+                pitch_data=local_p_data,
+                text=word_label,
+                engine=split_engine,
             )
             chars_bounds = [[s + ms, e + ms] for s, e in local_chars_bounds]
             inner_splits = [t + ms for t in splits]
@@ -463,44 +567,48 @@ def process_single_long_word(
 
 
 def batch_process_worker_with_textgrid(
-    path: str,
-    tg_path: str,
-    params: Dict[str, float],
-    trim_silence: bool,
+    path: Any,
+    tg_path: Optional[str] = None,
+    params: Optional[Dict[str, float]] = None,
+    trim_silence: bool = True,
+    tg_import_options: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     try:
-        import textgrid
-        tg = textgrid.TextGrid.fromFile(tg_path)
+        if isinstance(path, (tuple, list)) and tg_path is None:
+            if len(path) == 4:
+                path, tg_path, params, trim_silence = path
+            elif len(path) == 5:
+                path, tg_path, params, trim_silence, tg_import_options = path
+            else:
+                raise ValueError(f"Unsupported tuple length for batch_process_worker_with_textgrid: {len(path)}")
 
-        words_tier = None
-        chars_tier = None
-        groups_tier = None
-        for t in tg.tiers:
-            name_lower = t.name.strip().lower()
-            if name_lower in ["words", "word"] and words_tier is None:
-                words_tier = t
-            elif name_lower in ["chars", "char"] and chars_tier is None:
-                chars_tier = t
-            elif name_lower in ["groups", "group"] and groups_tier is None:
-                groups_tier = t
-
-        if not words_tier:
-            for t in tg.tiers:
-                if isinstance(t, textgrid.IntervalTier):
-                    words_tier = t
-                    break
-
-        interval = None
-        if words_tier:
-            for iv in words_tier:
-                if iv.mark.strip():
-                    interval = iv
-                    break
+        params = params or {}
+        opts = dict(tg_import_options) if isinstance(tg_import_options, dict) else {}
+        word_tier_name = opts.get("word_tier_name")
+        char_tier_name = opts.get("char_tier_name")
+        group_tier_name = opts.get("group_tier_name")
+        fix_overlaps = bool(opts.get("fix_overlaps", True))
+        shift_nonzero_xmin = bool(opts.get("shift_nonzero_xmin", False))
+        clamp_to_audio = bool(opts.get("clamp_to_audio", True))
 
         snd = load_compatible_sound(path)
         total_dur = snd.get_total_duration()
 
-        if not interval:
+        from ..core.textgrid_codec import extract_segments_from_document, load_textgrid_document
+
+        doc = load_textgrid_document(tg_path, audio_duration=total_dur)
+        segments = extract_segments_from_document(
+            doc,
+            word_tier_name=word_tier_name,
+            char_tier_name=char_tier_name,
+            group_tier_name=group_tier_name,
+            audio_duration=total_dur,
+            fix_overlaps=fix_overlaps,
+            shift_nonzero_xmin=shift_nonzero_xmin,
+            clamp_to_audio=clamp_to_audio,
+        )
+
+        if not segments:
             lbl = os.path.splitext(os.path.basename(path))[0]
             t_s, t_e = 0.0, total_dur
             grp_name = "导入内容"
@@ -508,40 +616,29 @@ def batch_process_worker_with_textgrid(
             chars_bounds = [[0.0, total_dur]]
             has_locked_chars_bounds = False
         else:
-            lbl = interval.mark.strip()
-            t_s = max(0.0, interval.minTime)
-            t_e = min(total_dur, interval.maxTime)
+            seg = segments[0]
+            lbl = str(seg.get("label") or "").strip() or os.path.splitext(os.path.basename(path))[0]
+            t_s = max(0.0, float(seg.get("start", 0.0)))
+            t_e = min(total_dur, float(seg.get("end", total_dur)))
+            if t_e <= t_s:
+                t_s, t_e = 0.0, total_dur
+            grp_name = str(seg.get("group") or "导入内容").strip() or "导入内容"
 
-            grp_name = "导入内容"
-            if groups_tier:
-                center = (t_s + t_e) / 2.0
-                for g_interval in groups_tier:
-                    if g_interval.minTime <= center <= g_interval.maxTime:
-                        g_lbl = g_interval.mark.strip()
-                        if g_lbl:
-                            grp_name = g_lbl
-                            break
-
-            chars_bounds = []
-            inner_splits = []
-            has_locked_chars_bounds = False
-            if chars_tier:
-                overlapping_chars = []
-                for c_interval in chars_tier:
-                    c_lbl = c_interval.mark.strip()
-                    if c_lbl:
-                        center = (c_interval.minTime + c_interval.maxTime) / 2.0
-                        if t_s <= center <= t_e:
-                            overlapping_chars.append(c_interval)
-                overlapping_chars.sort(key=lambda c: c.minTime)
-                if overlapping_chars:
-                    for c in overlapping_chars:
-                        chars_bounds.append([c.minTime, c.maxTime])
-                    for j in range(len(overlapping_chars) - 1):
-                        inner_splits.append(overlapping_chars[j].maxTime)
-                    has_locked_chars_bounds = True
-
-            if not chars_bounds:
+            seg_chars_bounds = list(seg.get("chars_bounds") or [])
+            seg_inner_splits = list(seg.get("inner_splits") or [])
+            effective_word_tier = word_tier_name if word_tier_name is not None else getattr(doc, "recommended_word_tier", None)
+            effective_char_tier = char_tier_name if char_tier_name is not None else getattr(doc, "recommended_char_tier", None)
+            char_tier_disabled = (
+                effective_char_tier is None
+                or str(effective_char_tier).strip().lower() in ("", "none", "__none__", "无", "自动切分", "null", "false", "0")
+                or (char_tier_name is None and effective_char_tier == effective_word_tier)
+            )
+            if seg_chars_bounds:
+                chars_bounds = seg_chars_bounds
+                inner_splits = seg_inner_splits if seg_inner_splits else [b[1] for b in chars_bounds[:-1]]
+                has_locked_chars_bounds = not char_tier_disabled
+            else:
+                has_locked_chars_bounds = False
                 syls = split_into_syllables(lbl)
                 w_len = len(syls)
                 if w_len > 1:
@@ -563,7 +660,7 @@ def batch_process_worker_with_textgrid(
         else:
             mic_s, mic_e, raw_s, raw_e = core_microscopic_vowel_nucleus(
                 snd, pitch_data, t_s, t_e,
-                params["db"], params["skip_front"], trim_silence,
+                params.get("db", 25.0), params.get("skip_front", 0.0), trim_silence,
             )
 
         p_xs = pitch_data["xs"]

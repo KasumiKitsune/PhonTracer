@@ -33,6 +33,8 @@ def _extract_item_acoustic_record(
     spk_params: Dict[str, Any],
     zip_ref: Optional[zipfile.ZipFile] = None,
     spk: Optional[Dict[str, Any]] = None,
+    export_context: Optional[Any] = None,
+    spk_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     label = str(item.get("label") or item.get("word") or item_id)
     group = str(item.get("group") or "默认组")
@@ -49,8 +51,14 @@ def _extract_item_acoustic_record(
         except (TypeError, ValueError):
             duration_ms = None
 
-    pitch_data, formant_data, p_status, f_status = load_item_cache_if_any(item, zip_ref, spk=spk)
-    warnings_list = analyze_item_anomalies(item, pitch_data, formant_data, spk_params, p_status, f_status)
+    if export_context is not None:
+        cache_spk_id = spk_id if spk_id is not None else spk_name
+        pitch_data, formant_data, p_status, f_status, warnings_list = export_context.get_or_inspect_item(
+            cache_spk_id, item_id, item, spk_params, spk=spk
+        )
+    else:
+        pitch_data, formant_data, p_status, f_status = load_item_cache_if_any(item, zip_ref, spk=spk)
+        warnings_list = analyze_item_anomalies(item, pitch_data, formant_data, spk_params, p_status, f_status)
     if item.get("has_empty_data") and not any("无基频帧" in w for w in warnings_list):
         warnings_list.append("[复核] 采样点含无基频帧")
     for w in (item.get("warnings") or []):
@@ -429,6 +437,8 @@ def compute_acoustic_statistics(
     by: str = "group",
     scope: str = "integrated",
     active_speaker_id: Optional[str] = None,
+    export_context: Optional[Any] = None,
+    preloaded_records: Optional[Dict[str, Tuple[List[Dict[str, Any]], Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     """
     计算结构化声学统计摘要（支持 by=group|item|speaker 与 scope=active|integrated）。
@@ -462,11 +472,31 @@ def compute_acoustic_statistics(
 
     speaker_baselines = {}
     all_records = []
+    effective_zip_ref = (
+        export_context.zip_ref
+        if (export_context is not None and export_context.zip_ref is not None)
+        else zip_ref
+    )
+    bounds_method = (state.get("f0_bounds_method") if isinstance(state, dict) else None) or "p5_p95_iqr"
 
     for sid, spk in selected_speakers:
         if not isinstance(spk, dict):
             continue
         spk_name = str(spk.get("name") or sid)
+        cache_key = (str(sid), bounds_method)
+
+        cached_speaker = None
+        if preloaded_records is not None and sid in preloaded_records:
+            cached_speaker = preloaded_records[sid]
+        elif export_context is not None and cache_key in export_context.speaker_stats_cache:
+            cached_speaker = export_context.speaker_stats_cache[cache_key]
+
+        if cached_speaker is not None:
+            spk_records, spk_baseline = cached_speaker
+            speaker_baselines[spk_name] = dict(spk_baseline)
+            all_records.extend(spk_records)
+            continue
+
         spk_params = spk.get("last_params", {}) or {}
         items = spk.get("items", {}) or {}
         if isinstance(items, list):
@@ -483,7 +513,16 @@ def compute_acoustic_statistics(
                 continue
             if item.get("is_excluded", False) or item.get("missing", False) or not item.get("success", True):
                 continue
-            rec = _extract_item_acoustic_record(str(item_id), item, spk_name, spk_params, zip_ref=zip_ref, spk=spk)
+            rec = _extract_item_acoustic_record(
+                str(item_id),
+                item,
+                spk_name,
+                spk_params,
+                zip_ref=effective_zip_ref,
+                spk=spk,
+                export_context=export_context,
+                spk_id=str(sid),
+            )
             spk_records.append(rec)
             if rec["has_valid_f0"]:
                 for sr in (rec.get("syllable_records") or []):
@@ -494,7 +533,6 @@ def compute_acoustic_statistics(
                     spk_f0_values.extend(v11.tolist())
 
         from ..data_utils import compute_speaker_f0_bounds
-        bounds_method = (state.get("f0_bounds_method") if isinstance(state, dict) else None) or "p5_p95_iqr"
         if spk_f0_values:
             raw_min = float(np.min(spk_f0_values))
             raw_max = float(np.max(spk_f0_values))
@@ -505,7 +543,7 @@ def compute_acoustic_statistics(
             s_p5 = float(np.percentile(spk_f0_values, 5))
             s_p95 = float(np.percentile(spk_f0_values, 95))
             s_q25, s_q75 = np.percentile(spk_f0_values, [25, 75])
-            speaker_baselines[spk_name] = {
+            spk_baseline = {
                 "min_f0": round(raw_min, 2),
                 "max_f0": round(raw_max, 2),
                 "t_bounds_min_f0": round(s_min, 2),
@@ -522,7 +560,7 @@ def compute_acoustic_statistics(
             }
         else:
             s_min, s_max = 75.0, 600.0
-            speaker_baselines[spk_name] = {
+            spk_baseline = {
                 "min_f0": None,
                 "max_f0": None,
                 "mean_f0": None,
@@ -535,6 +573,8 @@ def compute_acoustic_statistics(
                 "count": len(spk_records),
                 "valid_f0_count": 0,
             }
+
+        speaker_baselines[spk_name] = dict(spk_baseline)
 
         for rec in spk_records:
             if rec["has_valid_f0"]:
@@ -581,6 +621,11 @@ def compute_acoustic_statistics(
                 rec["t_code"] = ""
             all_records.append(rec)
 
+        if export_context is not None:
+            export_context.speaker_stats_cache[cache_key] = (spk_records, spk_baseline)
+        if preloaded_records is not None:
+            preloaded_records[sid] = (spk_records, spk_baseline)
+
     buckets: Dict[str, List[Dict[str, Any]]] = {}
     for rec in all_records:
         if by_norm == "group":
@@ -621,7 +666,7 @@ def compute_acoustic_statistics(
             "t_start": rec["t_start"],
             "t_mid": rec["t_mid"],
             "t_end": rec["t_end"],
-            "t_contour": rec["t_contour"],
+            "t_contour": list(rec["t_contour"]),
             "t_code": rec["t_code"],
             "f1_mean": _round_or_none(rec["f1_mean"], 1),
             "f2_mean": _round_or_none(rec["f2_mean"], 1),
