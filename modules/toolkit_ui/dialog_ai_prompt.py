@@ -646,7 +646,7 @@ class AIPromptDialog(ctk.CTkToplevel):
 
         self._section_label(agent_tab, "4. 给 Agent 的额外提示")
         self.placeholder_agent_extra = (
-            "可选。例如：优先帮我重算失败条目；按词项标签拆成干净工程；裁剪每个条目音频；把 CSV 里的实验条件合并进 item_meta。"
+            "可选。例如：优先帮我重算失败词条；按词条标签拆成干净工程；裁剪每个词条音频；把 CSV 里的实验条件合并进 item_meta。"
             if is_data_process else
             "可选。例如：优先考虑论文图；先帮我判断哪些图适合当前工程；不要推荐结构类图表，除非数据里真的有结构字段。"
         )

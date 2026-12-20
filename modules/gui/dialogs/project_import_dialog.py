@@ -5,6 +5,7 @@ import tkinter as tk
 import customtkinter as ctk
 from modules.version import APP_NAME, __version__
 from modules.project_manager import read_project_metadata_from_archive
+from modules.core.ui_copy import TERM_ITEM
 
 class ProjectImportPreviewDialog(ctk.CTkToplevel):
     def __init__(self, parent, app, zip_path):
@@ -173,7 +174,7 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
         lbl_items_val.grid(row=2, column=1, padx=5, pady=(4, 10), sticky="w")
         
         # Speakers detail list
-        lbl_list_title = ctk.CTkLabel(main_frame, text="包含发音人及音频详情: ", font=self.font_subtitle, text_color=("#4B5563", "#9CA3AF"))
+        lbl_list_title = ctk.CTkLabel(main_frame, text="包含发音人及音频详情：", font=self.font_subtitle, text_color=("#4B5563", "#9CA3AF"))
         lbl_list_title.pack(anchor="w", padx=5, pady=(4, 2))
         
         # 自适应列表高度：保证 1~3 位发音人完整展示不截断且无冗余空白
@@ -192,7 +193,7 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
         h_name.grid(row=0, column=0, padx=8, pady=2, sticky="ew")
         h_mode = ctk.CTkLabel(scroll_frame, text="音频工作模式", font=self.font_small, text_color="#64748B", anchor="w")
         h_mode.grid(row=0, column=1, padx=8, pady=2, sticky="ew")
-        h_detail = ctk.CTkLabel(scroll_frame, text="详情信息 (分析项 / 音频)", font=self.font_small, text_color="#64748B", anchor="w")
+        h_detail = ctk.CTkLabel(scroll_frame, text=f"详情信息 ({TERM_ITEM} / 音频)", font=self.font_small, text_color="#64748B", anchor="w")
         h_detail.grid(row=0, column=2, padx=8, pady=2, sticky="ew")
         
         sep = ctk.CTkFrame(scroll_frame, height=1, fg_color=("#E5E7EB", "#374151"))
@@ -217,7 +218,7 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
             lbl_mode = ctk.CTkLabel(scroll_frame, text=mode_str, font=self.font_main, text_color=("#4B5563", "#9CA3AF"), anchor="w")
             lbl_mode.grid(row=row_idx, column=1, padx=8, pady=3, sticky="w")
             
-            lbl_detail = ctk.CTkLabel(scroll_frame, text=f"{item_cnt} 项 / {audios_str}", font=self.font_detail, text_color=("#10B981", "#34D399"), anchor="w")
+            lbl_detail = ctk.CTkLabel(scroll_frame, text=f"{item_cnt} 个{TERM_ITEM} / {audios_str}", font=self.font_detail, text_color=("#10B981", "#34D399"), anchor="w")
             lbl_detail.grid(row=row_idx, column=2, padx=8, pady=3, sticky="w")
             
             row_idx += 1

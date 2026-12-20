@@ -22,6 +22,12 @@ from modules.audio_core import load_compatible_sound, trim_bounds_by_amplitude, 
 from modules.visual_splitter import VisualSplitter
 from modules.data_utils import fuzzy_match_word_to_path, parse_wordlist as parse_grouped_wordlist
 from modules.core.text_io import parse_flat_wordlist, read_text_file_with_fallback
+from modules.core.ui_copy import (
+    FILETYPES_AUDIO,
+    FILETYPES_WAV,
+    FILETYPES_WORDLIST_IMPORT,
+    TERM_ITEM,
+)
 from modules.wordlist_v2 import (
     build_document_from_csv_text,
     build_document_from_messy_text,
@@ -223,7 +229,7 @@ class AudioBatchTabMixin:
 
 
     def add_merge_files(self):
-        files = filedialog.askopenfilenames(filetypes=[("Audio Files", "*.wav *.mp3")])
+        files = filedialog.askopenfilenames(filetypes=list(FILETYPES_AUDIO))
         for f in files:
             if f not in self.merge_files:
                 self.merge_files.append(f)
@@ -340,7 +346,7 @@ class AudioBatchTabMixin:
         if not self.merge_files:
             return messagebox.showwarning("提示", "合并列表为空，请先添加音频文件")
 
-        path = filedialog.askopenfilename(filetypes=[("Supported Files", "*.txt *.csv *.ptwl"), ("Text/CSV Files", "*.txt *.csv"), ("高级字表", "*.ptwl"), ("All Files", "*.*")])
+        path = filedialog.askopenfilename(filetypes=list(FILETYPES_WORDLIST_IMPORT))
         if not path:
             return
 
@@ -376,7 +382,7 @@ class AudioBatchTabMixin:
 
 
     def select_split_source(self):
-        f = filedialog.askopenfilename(filetypes=[("Audio Files", "*.wav *.mp3")])
+        f = filedialog.askopenfilename(filetypes=list(FILETYPES_AUDIO))
         if f:
             self.split_source = f
             self.lbl_split_source.configure(text=self._short_path(f, max_parts=3), text_color=self.colors["text_soft"])
@@ -384,7 +390,7 @@ class AudioBatchTabMixin:
 
 
     def import_wordlist(self):
-        path = filedialog.askopenfilename(filetypes=[("Supported Files", "*.txt *.csv *.ptwl"), ("Text/CSV Files", "*.txt *.csv"), ("高级字表", "*.ptwl"), ("All Files", "*.*")])
+        path = filedialog.askopenfilename(filetypes=list(FILETYPES_WORDLIST_IMPORT))
         if not path: return
         try:
             loaded = self._load_wordlist_source(path)
@@ -394,7 +400,7 @@ class AudioBatchTabMixin:
                 self.wordlist_editor.set_document(doc, path=path if path.lower().endswith(".ptwl") else None)
             self._set_split_wordlist_document(doc, text)
         except Exception as e:
-            return messagebox.showerror("错误", f"读取字表失败: {e}")
+            return messagebox.showerror("错误", f"读取字表失败：{e}")
         self.txt_wordlist.delete("1.0", tk.END)
         self.txt_wordlist.insert("1.0", text)
         self.validate_wordlist()
@@ -408,7 +414,7 @@ class AudioBatchTabMixin:
             self.split_wordlist_text_snapshot = ""
         count = len(self.wordlist)
         if count > 0:
-            self.lbl_wordlist_status.configure(text=f"已加载 {count} 个词汇", text_color="#10B981")
+            self.lbl_wordlist_status.configure(text=f"已加载 {count} 个{TERM_ITEM}", text_color="#10B981")
         else:
             self.lbl_wordlist_status.configure(text="字表为空", text_color="#6B7280")
 
@@ -428,13 +434,13 @@ class AudioBatchTabMixin:
                 vad_segs = macroscopic_vad(snd)
                 self.custom_segments = vad_segs
 
-                msg = f"匹配完成！\n检测到音频段落: {len(vad_segs)} 个\n字表词汇: {len(self.wordlist)} 个"
+                msg = f"匹配完成！\n检测到音频段落：{len(vad_segs)} 个\n字表{TERM_ITEM}：{len(self.wordlist)} 个"
                 if len(vad_segs) != len(self.wordlist):
                     msg += "\n\n注意：数量不一致，可能需要手动调整。"
 
                 self.after(0, lambda: messagebox.showinfo("匹配结果", msg))
             except Exception as e:
-                error_message = f"匹配失败: {e}"
+                error_message = f"匹配失败：{e}"
                 self.after(0, lambda msg=error_message: messagebox.showerror("错误", msg))
             finally:
                 self.after(0, lambda: self.set_loading(False))
@@ -458,7 +464,7 @@ class AudioBatchTabMixin:
                     vad_segs = macroscopic_vad(snd, expected_count=len(self.wordlist) or None)
                     self.after(0, lambda: VisualSplitter(self, snd, {}, self.on_visual_split_confirm, vad_segments=vad_segs, wordlist=self.wordlist))
             except Exception as e:
-                error_message = f"加载失败: {e}"
+                error_message = f"加载失败：{e}"
                 self.after(0, lambda msg=error_message: messagebox.showerror("错误", msg))
             finally:
                 self.after(0, lambda: self.set_loading(False))
@@ -482,7 +488,7 @@ class AudioBatchTabMixin:
         try: gap_sec = float(self.var_gap.get())
         except ValueError: return messagebox.showwarning("提示", "间隔时间必须为数字")
 
-        out_path = filedialog.asksaveasfilename(defaultextension=".wav", filetypes=[("WAV Audio", "*.wav")], title="保存合并后的音频")
+        out_path = filedialog.asksaveasfilename(defaultextension=".wav", filetypes=list(FILETYPES_WAV), title="保存合并后的音频")
         if not out_path: return
 
         def run():

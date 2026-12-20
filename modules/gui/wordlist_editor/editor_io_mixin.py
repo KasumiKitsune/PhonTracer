@@ -6,6 +6,12 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from modules.core.text_io import read_text_file_with_fallback
+from modules.core.ui_copy import (
+    FILETYPES_CSV,
+    FILETYPES_PTWL,
+    FILETYPES_TEXT,
+    FILETYPES_WORDLIST_TEXT_CSV,
+)
 from modules.wordlist_v2 import (
     build_document_from_csv_text,
     build_document_from_structured_text,
@@ -37,7 +43,7 @@ class EditorIOMixin:
         return read_text_file_with_fallback(path, encodings=encodings, strict=True)
 
     def import_v1_dialog(self):
-        path = filedialog.askopenfilename(filetypes=[("Text Files", "*.txt"), ("All Files", "*.*")])
+        path = filedialog.askopenfilename(filetypes=list(FILETYPES_TEXT))
         if not path:
             return None
         try:
@@ -114,7 +120,7 @@ class EditorIOMixin:
         def import_from_file():
             path = filedialog.askopenfilename(
                 parent=popup,
-                filetypes=[("字表文件", "*.txt *.csv"), ("普通字表", "*.txt"), ("CSV 文件", "*.csv")],
+                filetypes=list(FILETYPES_WORDLIST_TEXT_CSV),
             )
             if not path:
                 return
@@ -142,7 +148,7 @@ class EditorIOMixin:
         return None
 
     def load_ptwl_dialog(self):
-        path = filedialog.askopenfilename(filetypes=[("PhonTracer 高级字表", "*.ptwl"), ("All Files", "*.*")])
+        path = filedialog.askopenfilename(filetypes=list(FILETYPES_PTWL))
         if not path:
             return None
         try:
@@ -158,7 +164,7 @@ class EditorIOMixin:
         if not path:
             path = filedialog.asksaveasfilename(
                 defaultextension=".ptwl",
-                filetypes=[("PhonTracer 高级字表", "*.ptwl"), ("All Files", "*.*")],
+                filetypes=list(FILETYPES_PTWL),
                 initialfile=f"{doc.get('title', '高级字表')}.ptwl",
             )
         if not path:
@@ -173,7 +179,7 @@ class EditorIOMixin:
             return None
 
     def export_v1_dialog(self):
-        path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Text Files", "*.txt"), ("All Files", "*.*")])
+        path = filedialog.asksaveasfilename(defaultextension=".txt", filetypes=list(FILETYPES_TEXT))
         if not path:
             return None
         try:
@@ -186,7 +192,7 @@ class EditorIOMixin:
             return None
 
     def export_csv_dialog(self):
-        path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=[("CSV Files", "*.csv"), ("All Files", "*.*")])
+        path = filedialog.asksaveasfilename(defaultextension=".csv", filetypes=list(FILETYPES_CSV))
         if not path:
             return None
         try:

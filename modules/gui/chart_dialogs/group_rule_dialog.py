@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 import numpy as np
+from modules.core.ui_copy import TERM_GROUP_TAG, TERM_ITEM, TERM_ITEM_TAG
 
 try:
     import tkinter as tk
@@ -45,11 +46,11 @@ class ChartGroupRuleDialogMixin:
 
         source_to_label = {
             "default": "默认组",
-            "item_tags": "词项标签",
-            "group_tags": "组标签",
+            "item_tags": TERM_ITEM_TAG,
+            "group_tags": TERM_GROUP_TAG,
             "item_meta": "自定义字段",
             "metadata_source": "复核状态",
-            "label": "词项",
+            "label": TERM_ITEM,
             "speaker_name": "发音人",
         }
         label_to_source = {label: source for source, label in source_to_label.items()}

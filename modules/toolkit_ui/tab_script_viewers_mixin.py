@@ -21,6 +21,11 @@ from PIL import Image, ImageTk
 
 from modules.ui_widgets import bind_text_context_menu
 from modules.toolkit_ui.tk_utils import start_safe_thread
+from modules.core.ui_copy import (
+    FILETYPES_SCRIPT_FIGURE,
+    FILETYPES_SCRIPT_TABLE,
+    LOG_SCRIPT_ARCHIVE_HINT,
+)
 
 
 class ScriptResultViewersMixin:
@@ -469,12 +474,7 @@ class ScriptResultViewersMixin:
                 title="另存图表为...",
                 initialfile=default_name,
                 defaultextension=os.path.splitext(default_name)[1] or ".png",
-                filetypes=[
-                    ("PNG 高清位图", "*.png"),
-                    ("PDF 矢量图", "*.pdf"),
-                    ("SVG 矢量图", "*.svg"),
-                    ("JPEG 图像", "*.jpg"),
-                ],
+                filetypes=list(FILETYPES_SCRIPT_FIGURE),
             )
         if not dest_path:
             return None
@@ -716,7 +716,7 @@ class ScriptResultViewersMixin:
                 title="另存数据表为...",
                 initialfile=default_name,
                 defaultextension=".csv",
-                filetypes=[("CSV 表格 (UTF-8 BOM)", "*.csv"), ("Excel 工作簿", "*.xlsx")],
+                filetypes=list(FILETYPES_SCRIPT_TABLE),
             )
         if not dest_path:
             return None
@@ -1058,5 +1058,5 @@ class ScriptResultViewersMixin:
             if auto_archive:
                 self.archive_last_script_run_to_project()
             else:
-                self.append_script_log("提示：如需将本次运行写入工程记录，可点击右下角 [归档本次运行到工程] 或勾选 [自动归档到当前工程]。\n")
+                self.append_script_log(LOG_SCRIPT_ARCHIVE_HINT)
 

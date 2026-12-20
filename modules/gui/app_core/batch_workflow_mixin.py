@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, filedialog
 
 from modules.visual_splitter import VisualSplitter
+from modules.core.ui_copy import FILETYPES_AUDIO
 from modules.data_utils import parse_wordlist, fuzzy_match_word_to_path, split_into_syllables
 from modules.audio_core import (
     batch_process_worker,
@@ -36,7 +37,7 @@ class AppBatchWorkflowMixin:
         if self._has_active_chart_dialog():
             messagebox.showwarning("提示", "图表编辑器已打开，修改图表期间禁止导入音频文件。")
             return
-        path = filedialog.askopenfilename(filetypes=[("Audio Files", "*.wav *.mp3")])
+        path = filedialog.askopenfilename(filetypes=list(FILETYPES_AUDIO))
         if not path: return
         self.lbl_long_file.configure(text=os.path.basename(path), text_color="#9CA3AF")
         def run():
@@ -545,7 +546,7 @@ class AppBatchWorkflowMixin:
         if self._has_active_chart_dialog():
             messagebox.showwarning("提示", "图表编辑器已打开，修改图表期间禁止导入音频文件。")
             return
-        paths = filedialog.askopenfilenames(filetypes=[("Audio Files", "*.wav *.mp3")])
+        paths = filedialog.askopenfilenames(filetypes=list(FILETYPES_AUDIO))
         if not paths: return
         self.pending_batch_paths = list(paths)
         self.lbl_batch_files.configure(text=f"已选 {len(paths)} 个文件", text_color="#2563EB")

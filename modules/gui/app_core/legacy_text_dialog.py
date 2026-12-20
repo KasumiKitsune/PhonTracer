@@ -7,6 +7,14 @@ import customtkinter as ctk
 
 from modules.ui_widgets import CTkReleaseButton
 from modules.version import APP_NAME, __version__
+from modules.core.ui_copy import (
+    FILETYPES_LEGACY_WORDLIST_IMPORT,
+    FILETYPES_PTWL,
+    FILETYPES_TEXTGRID,
+    TERM_AI_PROMPT,
+    TERM_IMPORT_WORDLIST_FILE,
+    TERM_ITEM,
+)
 from modules.data_utils import parse_wordlist, split_into_syllables, has_cjk
 from modules.wordlist_v2 import (
     ADVANCED_WORDLIST_AGENT_PROMPT,
@@ -29,7 +37,7 @@ class AppLegacyTextDialogMixin:
         try:
             self.root.clipboard_clear()
             self.root.clipboard_append(prompt)
-            messagebox.showinfo("成功", "高级字表 Agent 提示词已复制。", parent=parent)
+            messagebox.showinfo("成功", f"高级字表 {TERM_AI_PROMPT}已复制。", parent=parent)
         except Exception as e:
             messagebox.showerror("错误", f"复制失败：{e}", parent=parent)
 
@@ -72,19 +80,13 @@ class AppLegacyTextDialogMixin:
         dlg.transient(self.root)
         dlg.focus_set()
 
-        # 1. 顶部工具栏 (导入文件 / 复制AI提示词)
+        # 1. 顶部工具栏 (导入文件 / 复制 AI 提示词)
         toolbar = ctk.CTkFrame(dlg, fg_color="transparent")
         toolbar.pack(fill=tk.X, padx=20, pady=(15, 0))
         active_wordlist_document = {"doc": None}
 
         def load_txt():
-            path = filedialog.askopenfilename(filetypes=[
-                ("支持的文件", "*.txt *.csv *.ptwl *.TextGrid"),
-                ("文本/CSV 文件", "*.txt *.csv"),
-                ("PhonTracer 高级字表", "*.ptwl"),
-                ("TextGrid 文件", "*.TextGrid"),
-                ("所有文件", "*.*")
-            ])
+            path = filedialog.askopenfilename(filetypes=list(FILETYPES_LEGACY_WORDLIST_IMPORT))
             if not path: return
             if path.lower().endswith('.ptwl'):
                 load_v2_wordlist(path)
@@ -100,27 +102,24 @@ class AppLegacyTextDialogMixin:
                     except UnicodeDecodeError:
                         with open(path, 'r', encoding='gbk') as f: text = f.read()
             except Exception as e:
-                return messagebox.showerror("错误", f"读取文件失败: {e}", parent=dlg)
+                return messagebox.showerror("错误", f"读取文件失败：{e}", parent=dlg)
             text_box.delete("1.0", tk.END)
             text_box.insert("1.0", text)
             update_stats()
 
         def load_v2_wordlist(path=None):
             if path is None:
-                path = filedialog.askopenfilename(filetypes=[
-                    ("PhonTracer 高级字表", "*.ptwl"),
-                    ("所有文件", "*.*")
-                ])
+                path = filedialog.askopenfilename(filetypes=list(FILETYPES_PTWL))
             if not path:
                 return
             try:
                 doc = load_wordlist_document(path)
                 _groups, flat_words, _records = flatten_wordlist_document(doc)
                 if not flat_words:
-                    return messagebox.showwarning("提示", "高级字表中没有可导入的词项。", parent=dlg)
+                    return messagebox.showwarning("提示", f"高级字表中没有可导入的{TERM_ITEM}。", parent=dlg)
                 text = document_to_v1_text(doc)
             except Exception as e:
-                return messagebox.showerror("错误", f"读取高级字表失败: {e}", parent=dlg)
+                return messagebox.showerror("错误", f"读取高级字表失败：{e}", parent=dlg)
             active_wordlist_document["doc"] = doc
             text_box.delete("1.0", tk.END)
             text_box.insert("1.0", text)
@@ -130,7 +129,7 @@ class AppLegacyTextDialogMixin:
             prompt = (
                 "请帮我将下方的原始字表整理为 PhonTracer 标准字表格式，严格遵守以下规则：\n"
                 "1. 组别行：每个组别名称用【】包裹并独占一行，例如：【阴平】。\n"
-                "2. 词项行：组别下方的词或字可以一行一个，也可以用空格、逗号或分号分隔。\n"
+                "2. 词条行：组别下方的词或字可以一行一个，也可以用空格、逗号或分号分隔。\n"
                 "3. 多音节非汉字词：纯汉字词无需加分隔符；若包含英语、拼音或国际音标等多音节非汉字词，请用斜杠 / 标注音节分界（例如：bro/ther、ma1/ma0）。\n"
                 "4. 清理杂项：去除所有序号、题号、解释性说明及多余空行。\n"
                 "5. 纯文本输出：直接输出整理后的字表正文，不要输出任何开场白、解释文字，也不要使用 ``` 代码块包裹。\n\n"
@@ -146,7 +145,7 @@ class AppLegacyTextDialogMixin:
             self.root.clipboard_append(prompt)
             messagebox.showinfo("成功", "AI 整理提示词已复制！\n您可以前往 ChatGPT / 豆包 / DeepSeek 等平台粘贴使用。", parent=dlg)
 
-        btn_import = ctk.CTkButton(toolbar, text=" 导入词表文件", image=self.icons.get("import_white"), compound="left",
+        btn_import = ctk.CTkButton(toolbar, text=f" {TERM_IMPORT_WORDLIST_FILE}", image=self.icons.get("import_white"), compound="left",
                                    width=120, height=28, corner_radius=14, fg_color="#2563EB", text_color="white",
                                    hover_color="#1D4ED8", command=load_txt)
         btn_import.pack(side=tk.LEFT)
@@ -154,12 +153,12 @@ class AppLegacyTextDialogMixin:
         def load_textgrid():
             active_wordlist_document["doc"] = None
             if mode == 'batch':
-                paths = filedialog.askopenfilenames(filetypes=[("TextGrid Files", "*.TextGrid"), ("All Files", "*.*")])
+                paths = filedialog.askopenfilenames(filetypes=list(FILETYPES_TEXTGRID))
                 if not paths: return
                 dlg.destroy()
                 self.process_batch_with_textgrid(list(paths))
                 return
-            path = filedialog.askopenfilename(filetypes=[("TextGrid Files", "*.TextGrid"), ("All Files", "*.*")])
+            path = filedialog.askopenfilename(filetypes=list(FILETYPES_TEXTGRID))
             if not path: return
             try:
                 import textgrid
@@ -246,7 +245,7 @@ class AppLegacyTextDialogMixin:
                 dlg.destroy()
                 self.process_long_with_textgrid(tg_intervals)
             except Exception as e:
-                return messagebox.showerror("错误", f"解析 TextGrid 失败: {e}")
+                return messagebox.showerror("错误", f"解析 TextGrid 失败：{e}")
 
 
 
@@ -268,7 +267,7 @@ class AppLegacyTextDialogMixin:
         text_box = ctk.CTkTextbox(text_frame, width=380, height=180, corner_radius=8, border_width=1, border_color=("#D1D5DB", "#374151"), fg_color=("#FFFFFF", "#1E1E1E"))
         text_box.pack(fill=tk.BOTH, expand=True)
 
-        placeholder_text = "请在此处粘贴字表文本，或点击下方按钮导入文件。\n\n格式规范：\n1. 组别名称：使用 【】、[] 或 # 开头（如：【一组】）。\n2. 字/词项：组别下方的行即为字词，支持空格、逗号、分号或 Tab 分隔。\n3. 音节切分：可使用斜杠“/”手动分割音节，如 bro/ther 或 北/京。\n\n示例格式：\n【一组】\n妈 麻 马 骂\n#双音节\n北/京  bro/ther\n[三字项]\n录音笔；笔记本"
+        placeholder_text = f"请在此处粘贴字表文本，或点击顶部“{TERM_IMPORT_WORDLIST_FILE}”按钮导入文件。\n\n格式规范：\n1. 组别名称：使用 【】、[] 或 # 开头（如：【一组】）。\n2. 词条行：组别下方的行即为词条，支持空格、逗号、分号或 Tab 分隔。\n3. 音节切分：可使用斜杠“/”手动分割音节，如 bro/ther 或 北/京。\n\n示例格式：\n【一组】\n妈 麻 马 骂\n#双音节\n北/京  bro/ther\n[三字词]\n录音笔；笔记本"
 
         # 创建浮动占位符标签
         placeholder_label = ctk.CTkLabel(text_box, text=placeholder_text, text_color="#9CA3AF",
@@ -279,7 +278,7 @@ class AppLegacyTextDialogMixin:
         placeholder_label.bind("<Button-1>", lambda e: text_box.focus_set())
 
         # 3. 实时统计栏
-        lbl_stats = ctk.CTkLabel(dlg, text="实时统计：已识别 0 个组别 | 0 个项", text_color=("#6B7280", "#9CA3AF"), font=("Microsoft YaHei", 12))
+        lbl_stats = ctk.CTkLabel(dlg, text=f"实时统计：已识别 0 个组别 | 0 个{TERM_ITEM}", text_color=("#6B7280", "#9CA3AF"), font=("Microsoft YaHei", 12))
         lbl_stats.pack(pady=(0, 5), padx=20, anchor="w")
 
         # 3.5 规则说明 (折叠面板)
@@ -331,7 +330,7 @@ class AppLegacyTextDialogMixin:
             else:
                 groups, flat_words = parse_wordlist(raw_text)
             color = "#10B981" if flat_words else "#6B7280"
-            lbl_stats.configure(text=f"实时统计：已识别 {len(groups)} 个组别 | {len(flat_words)} 个项", text_color=color)
+            lbl_stats.configure(text=f"实时统计：已识别 {len(groups)} 个组别 | {len(flat_words)} 个{TERM_ITEM}", text_color=color)
 
             text_box.tag_remove("group_title", "1.0", tk.END)
             text_box.tag_remove("word_item", "1.0", tk.END)
