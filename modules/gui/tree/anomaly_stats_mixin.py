@@ -356,7 +356,14 @@ class AnomalyStatsMixin:
             short_w = self._shorten_warning(w)
             if short_w and short_w not in short_warns:
                 short_warns.append(short_w)
-        return self._format_tree_info_labels(short_warns)
+        base_text = self._format_tree_info_labels(short_warns)
+        has_param_override = any(
+            item.get(k) is not None for k in ("pitch_floor", "pitch_ceiling", "formant_max_hz")
+        )
+        if has_param_override:
+            badge = "[自定参]"
+            return f"{base_text} {badge}" if base_text else badge
+        return base_text
 
     def _compute_group_and_speaker_stats(self):
         # 计算项目统计信息以用于离群值检测

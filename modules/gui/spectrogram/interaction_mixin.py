@@ -330,26 +330,34 @@ class InteractionMixin:
                     self.dragging = ('overlap_pending', shared_left_idx, event.x)
                 self.bound_lines[shared_left_idx][1].set_color('#047857')
                 self.bound_lines[shared_left_idx][1].set_linewidth(4)
+                self.bound_lines[shared_left_idx][1].set_linestyle('--')
                 self.bound_lines[shared_left_idx + 1][0].set_color('#047857')
                 self.bound_lines[shared_left_idx + 1][0].set_linewidth(4)
+                self.bound_lines[shared_left_idx + 1][0].set_linestyle('--')
                 if shared_left_idx < len(self.nav_bound_lines):
                     self.nav_bound_lines[shared_left_idx][1].set_color('#047857')
                     self.nav_bound_lines[shared_left_idx][1].set_linewidth(2.5)
+                    self.nav_bound_lines[shared_left_idx][1].set_linestyle('--')
                 if shared_left_idx + 1 < len(self.nav_bound_lines):
                     self.nav_bound_lines[shared_left_idx + 1][0].set_color('#047857')
                     self.nav_bound_lines[shared_left_idx + 1][0].set_linewidth(2.5)
+                    self.nav_bound_lines[shared_left_idx + 1][0].set_linestyle('--')
             elif bound_type == 'start':
                 self.bound_lines[idx][0].set_color('#047857')
                 self.bound_lines[idx][0].set_linewidth(4)
+                self.bound_lines[idx][0].set_linestyle('--')
                 if idx < len(self.nav_bound_lines):
                     self.nav_bound_lines[idx][0].set_color('#047857')
                     self.nav_bound_lines[idx][0].set_linewidth(2.5)
+                    self.nav_bound_lines[idx][0].set_linestyle('--')
             elif bound_type == 'end':
                 self.bound_lines[idx][1].set_color('#047857')
                 self.bound_lines[idx][1].set_linewidth(4)
+                self.bound_lines[idx][1].set_linestyle('--')
                 if idx < len(self.nav_bound_lines):
                     self.nav_bound_lines[idx][1].set_color('#047857')
                     self.nav_bound_lines[idx][1].set_linewidth(2.5)
+                    self.nav_bound_lines[idx][1].set_linestyle('--')
             self.canvas.draw_idle()
         else:
             if event.xdata is not None:
@@ -452,13 +460,15 @@ class InteractionMixin:
                     is_hovering = True
                     is_hovering_boundary = True
                 else:
-                    if line_s.get_linewidth() != 2:
+                    if line_s.get_linewidth() != 2 or line_s.get_linestyle() != '-':
                         line_s.set_linewidth(2)
                         line_s.set_color('#EF4444')
+                        line_s.set_linestyle('-')
                         needs_redraw = True
-                    if nav_pair is not None and nav_pair[0].get_linewidth() != 1.0:
+                    if nav_pair is not None and (nav_pair[0].get_linewidth() != 1.0 or nav_pair[0].get_linestyle() != '-'):
                         nav_pair[0].set_linewidth(1.0)
                         nav_pair[0].set_color('#EF4444')
+                        nav_pair[0].set_linestyle('-')
                         needs_redraw = True
 
                 if in_valid_axes and abs(event.x - e_px) < 15:
@@ -473,13 +483,15 @@ class InteractionMixin:
                     is_hovering = True
                     is_hovering_boundary = True
                 else:
-                    if line_e.get_linewidth() != 2:
+                    if line_e.get_linewidth() != 2 or line_e.get_linestyle() != '-':
                         line_e.set_linewidth(2)
                         line_e.set_color('#EF4444')
+                        line_e.set_linestyle('-')
                         needs_redraw = True
-                    if nav_pair is not None and nav_pair[1].get_linewidth() != 1.0:
+                    if nav_pair is not None and (nav_pair[1].get_linewidth() != 1.0 or nav_pair[1].get_linestyle() != '-'):
                         nav_pair[1].set_linewidth(1.0)
                         nav_pair[1].set_color('#EF4444')
+                        nav_pair[1].set_linestyle('-')
                         needs_redraw = True
 
             if event.inaxes in (self.ax, self.ax2) and self._has_playback_selection():
@@ -555,16 +567,20 @@ class InteractionMixin:
                             self.dragging = ('end', shared_idx)
                             self.bound_lines[shared_idx + 1][0].set_color('#EF4444')
                             self.bound_lines[shared_idx + 1][0].set_linewidth(2)
+                            self.bound_lines[shared_idx + 1][0].set_linestyle('-')
                             if shared_idx + 1 < len(self.nav_bound_lines):
                                 self.nav_bound_lines[shared_idx + 1][0].set_color('#EF4444')
                                 self.nav_bound_lines[shared_idx + 1][0].set_linewidth(1.0)
+                                self.nav_bound_lines[shared_idx + 1][0].set_linestyle('-')
                         else:
                             self.dragging = ('start', shared_idx + 1)
                             self.bound_lines[shared_idx][1].set_color('#EF4444')
                             self.bound_lines[shared_idx][1].set_linewidth(2)
+                            self.bound_lines[shared_idx][1].set_linestyle('-')
                             if shared_idx < len(self.nav_bound_lines):
                                 self.nav_bound_lines[shared_idx][1].set_color('#EF4444')
                                 self.nav_bound_lines[shared_idx][1].set_linewidth(1.0)
+                                self.nav_bound_lines[shared_idx][1].set_linestyle('-')
                     else:
                         return
 
@@ -680,11 +696,15 @@ class InteractionMixin:
                 line_e.set_color('#EF4444')
                 line_s.set_linewidth(2)
                 line_e.set_linewidth(2)
+                line_s.set_linestyle('-')
+                line_e.set_linestyle('-')
             for n_line_s, n_line_e in self.nav_bound_lines:
                 n_line_s.set_color('#EF4444')
                 n_line_e.set_color('#EF4444')
                 n_line_s.set_linewidth(1.0)
                 n_line_e.set_linewidth(1.0)
+                n_line_s.set_linestyle('-')
+                n_line_e.set_linestyle('-')
             if self.cursor_line:
                 self.cursor_line.set_color('#1B5E20')
                 self.cursor_line.set_linewidth(1.5)

@@ -5,6 +5,7 @@ import tkinter as tk
 import customtkinter as ctk
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
+from matplotlib.lines import Line2D
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import numpy as np
 from modules.audio_core import SILENCE_AMPLITUDE_THRESHOLD
@@ -328,10 +329,10 @@ class CanvasRendererMixin:
                 f2_plot = f2_arr[mask].copy()
 
                 self.ax.scatter(
-                    f_xs_filtered, f1_plot, s=18, color='#F97316', alpha=0.9, edgecolors='none', zorder=5, label="F1"
+                    f_xs_filtered, f1_plot, s=18, marker='o', color='#F97316', alpha=0.9, edgecolors='none', zorder=5, label="F1"
                 )
                 self.ax.scatter(
-                    f_xs_filtered, f2_plot, s=18, color='#22C55E', alpha=0.9, edgecolors='none', zorder=5, label="F2"
+                    f_xs_filtered, f2_plot, s=22, marker='^', color='#22C55E', alpha=0.9, edgecolors='none', zorder=5, label="F2"
                 )
 
                 show_f3 = bool(item.get("show_f3", app_params.get("show_f3", False)))
@@ -340,25 +341,50 @@ class CanvasRendererMixin:
                 if f3_arr is not None:
                     f3_plot = f3_arr[mask].copy()
                     self.ax.scatter(
-                        f_xs_filtered, f3_plot, s=18, color='#8B5CF6', alpha=0.9, edgecolors='none', zorder=5, label="F3"
+                        f_xs_filtered, f3_plot, s=18, marker='s', color='#8B5CF6', alpha=0.9, edgecolors='none', zorder=5, label="F3"
                     )
                     self.erased_f3_layer = self.ax.scatter(
-                        [], [], s=22, color='#DC2626', alpha=0.6, edgecolors='none', zorder=7, label="待剔除F3", animated=True
+                        [], [], s=28, marker='x', color='#DC2626', alpha=0.75, linewidths=1.5, zorder=7, label="待剔除F3", animated=True
                     )
                 else:
                     self.erased_f3_layer = None
 
                 # 创建共振峰待剔除点图层 (animated=True 纳入 Blit 消除闪烁)
                 self.erased_f1_layer = self.ax.scatter(
-                    [], [], s=22, color='#DC2626', alpha=0.6, edgecolors='none', zorder=7, label="待剔除F1", animated=True
+                    [], [], s=28, marker='x', color='#DC2626', alpha=0.75, linewidths=1.5, zorder=7, label="待剔除F1", animated=True
                 )
                 self.erased_f2_layer = self.ax.scatter(
-                    [], [], s=22, color='#DC2626', alpha=0.6, edgecolors='none', zorder=7, label="待剔除F2", animated=True
+                    [], [], s=28, marker='x', color='#DC2626', alpha=0.75, linewidths=1.5, zorder=7, label="待剔除F2", animated=True
                 )
 
                 if self.eraser_mode and hasattr(self, 'session_erased_formant_indices'):
                     self._remember_erased_formant_points(f_xs, f1_arr, f2_arr, f3_arr)
                     self._update_erased_formant_layers()
+
+                formant_handles = [
+                    Line2D([0], [0], linestyle='None', marker='o', markersize=5, color='#F97316', label='F1'),
+                    Line2D([0], [0], linestyle='None', marker='^', markersize=5.5, color='#22C55E', label='F2'),
+                ]
+                if f3_arr is not None:
+                    formant_handles.append(
+                        Line2D([0], [0], linestyle='None', marker='s', markersize=5, color='#8B5CF6', label='F3')
+                    )
+                formant_handles.append(
+                    Line2D([0], [0], linestyle='None', marker='x', markersize=5.5, markeredgewidth=1.4, color='#DC2626', label='待剔除')
+                )
+                leg = self.ax.legend(
+                    handles=formant_handles,
+                    loc='upper right',
+                    fontsize=8,
+                    frameon=True,
+                    framealpha=0.75,
+                    facecolor='#FFFFFF',
+                    edgecolor='#D1D5DB',
+                    borderpad=0.35,
+                    handletextpad=0.4,
+                    labelspacing=0.25,
+                )
+                leg.set_zorder(10)
         else:
             self.ax2.set_visible(True)
             self.ax2.yaxis.set_label_position("right")
@@ -396,12 +422,12 @@ class CanvasRendererMixin:
                             p_vals[local_i] = np.nan
 
             self.pitch_main_line = self.ax2.plot(
-                p_xs, p_vals, '-o', markersize=4, linewidth=1.5, color='#3B82F6', zorder=5
+                p_xs, p_vals, '-o', markersize=4, linewidth=1.5, color='#3B82F6', zorder=5, label="F0"
             )[0]
 
             # 创建 F0 待擦除点图层 (animated=True 纳入 Blit 消除闪烁)
             self.erased_pitch_layer = self.ax2.plot(
-                [], [], 'o', color='#DC2626', markersize=5, zorder=7, label="待擦除点", alpha=0.6, animated=True
+                [], [], 'x', color='#DC2626', markersize=6, markeredgewidth=1.5, zorder=7, label="待擦除点", alpha=0.75, animated=True
             )[0]
             if (
                 self.eraser_mode
@@ -438,7 +464,7 @@ class CanvasRendererMixin:
                     jumps_x = [t for t, _ in anomaly_points]
                     jumps_y = [f for _, f in anomaly_points]
                     self.anomaly_line = self.ax2.plot(
-                        jumps_x, jumps_y, 'o', color='#EF4444', markersize=6, zorder=6, label="异常点"
+                        jumps_x, jumps_y, 'D', color='#EF4444', markersize=6, zorder=6, label="异常点"
                     )[0]
 
             pitch_floor = float(item.get('pitch_floor', app_params.get('pitch_floor', 75.0)))
@@ -453,6 +479,25 @@ class CanvasRendererMixin:
             self.ax2.yaxis.tick_right()
             self.ax2.set_ylabel("F0 (Hz)", color='#3B82F6')
             self.ax2.tick_params(axis='y', labelcolor='#3B82F6', labelright=True, labelleft=False, right=True, left=False)
+
+            f0_handles = [
+                Line2D([0], [0], linestyle='-', marker='o', markersize=4.5, linewidth=1.5, color='#3B82F6', label='F0'),
+                Line2D([0], [0], linestyle='None', marker='D', markersize=5.5, color='#EF4444', label='异常点'),
+                Line2D([0], [0], linestyle='None', marker='x', markersize=5.5, markeredgewidth=1.4, color='#DC2626', label='待擦除'),
+            ]
+            leg2 = self.ax2.legend(
+                handles=f0_handles,
+                loc='upper right',
+                fontsize=8,
+                frameon=True,
+                framealpha=0.75,
+                facecolor='#FFFFFF',
+                edgecolor='#D1D5DB',
+                borderpad=0.35,
+                handletextpad=0.4,
+                labelspacing=0.25,
+            )
+            leg2.set_zorder(10)
 
         from modules.data_utils import split_into_syllables
         syls = split_into_syllables(label)
@@ -577,7 +622,7 @@ class CanvasRendererMixin:
                 jumps_x = [t for t, _ in anomaly_points]
                 jumps_y = [f for _, f in anomaly_points]
                 self.anomaly_line = self.ax2.plot(
-                    jumps_x, jumps_y, 'o', color='#EF4444', markersize=6, zorder=6, label="异常点"
+                    jumps_x, jumps_y, 'D', color='#EF4444', markersize=6, zorder=6, label="异常点"
                 )[0]
 
     def update_cursor_graphics(self, prefer_blit=False):

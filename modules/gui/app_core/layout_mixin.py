@@ -162,6 +162,16 @@ class AppLayoutMixin:
                 self.icons[key] = None
                 self.tk_icons[key] = None
 
+        # 注册无障碍非纯色图标：已忽略(斜线圆)、已修改(方形编辑徽标)及筛选子模式专用图标
+        try:
+            from modules.gui.tree.tree_dialogs import build_a11y_tree_icons
+            a11y_icons = build_a11y_tree_icons()
+            self.tk_icons.update(a11y_icons)
+            self.tk_icons["gray_dot"] = a11y_icons["excluded_icon"]
+            self.tk_icons["blue_dot"] = a11y_icons["edited_icon"]
+        except Exception:
+            pass
+
         logo_path = get_asset_path("icon.png")
         if os.path.exists(logo_path):
             img = Image.open(logo_path)

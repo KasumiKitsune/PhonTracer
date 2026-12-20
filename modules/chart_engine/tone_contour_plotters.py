@@ -1029,7 +1029,7 @@ class ToneContourPlottersMixin:
         ax._is_matrix_heatmap = True
 
         if show_deviation:
-            cmap = 'RdBu_r'
+            cmap = 'PuOr'
             max_abs = _safe_nanmax(np.abs(matrix), default=1.0) if len(matrix) > 0 else 1.0
             if np.isnan(max_abs) or max_abs <= 0:
                 max_abs = 1.0
@@ -1037,11 +1037,11 @@ class ToneContourPlottersMixin:
             vmax = max_abs
         else:
             if "均值" in metric:
-                cmap = 'RdYlBu_r' if "T 值" in scale else 'viridis'
+                cmap = 'cividis' if "T 值" in scale else 'viridis'
                 vmin = 0.0 if "T 值" in scale else None
                 vmax = 5.0 if "T 值" in scale else None
             else:
-                cmap = 'Reds'
+                cmap = 'cividis'
                 vmin = 0.0
                 max_sd = _safe_nanmax(matrix, default=0.0)
                 if not np.isfinite(max_sd) or max_sd <= 1e-6:
@@ -1061,7 +1061,9 @@ class ToneContourPlottersMixin:
         if hasattr(cbar, "ax"):
             cbar.ax._is_colorbar_axis = True
         if show_deviation:
-            cbar.set_label("与组均值的偏差 (T 值)" if "T 值" in scale else "与组均值的偏差 (Hz)")
+            cbar.set_label("与组均值的偏差 (T 值, 0 = 组均值)" if "T 值" in scale else "与组均值的偏差 (Hz, 0 = 组均值)")
+            if hasattr(cbar, "ax"):
+                cbar.ax.axhline(0.0, color='#111827', linestyle='--', linewidth=1.0)
         elif "均值" in metric:
             cbar.set_label("平均 T 值" if "T 值" in scale else "平均基频 (Hz)")
         else:
@@ -1156,9 +1158,9 @@ class ToneContourPlottersMixin:
         fig_w = max(11.5, 2.5 * len(back_tones) + 3.2)
         fig, axes = plt.subplots(1, 2, figsize=(fig_w, fig_h))
         try:
-            cmap = plt.colormaps.get_cmap("RdYlBu_r").copy()
+            cmap = plt.colormaps.get_cmap("cividis").copy()
         except AttributeError:
-            cmap = plt.cm.get_cmap("RdYlBu_r").copy()
+            cmap = plt.cm.get_cmap("cividis").copy()
         cmap.set_bad(color="#F1F5F9", alpha=1.0)
 
         for axis, matrix, title in [
@@ -1179,7 +1181,7 @@ class ToneContourPlottersMixin:
                 for col_idx in range(matrix.shape[1]):
                     value = matrix[row_idx, col_idx]
                     if np.isfinite(value):
-                        txt_c = "white" if (value <= 0.75 or value >= 4.35) else "#111827"
+                        txt_c = "white" if value <= 2.5 else "#111827"
                         axis.text(col_idx, row_idx, f"{value:.2f}", ha="center", va="center", fontsize=9.5, fontweight="bold", color=txt_c)
                     else:
                         axis.text(col_idx, row_idx, "未测试", ha="center", va="center", fontsize=8.5, color="#94A3B8")
@@ -1484,8 +1486,8 @@ class ToneContourPlottersMixin:
             unit_text = "Hz"
 
         if show_deviation:
-            cmap_main = 'RdBu_r'
-            ratio_cmap = 'RdBu_r'
+            cmap_main = 'PuOr'
+            ratio_cmap = 'PuOr'
             max_a1 = max(_safe_nanmax(np.abs(matrix_f1), default=1.0), _safe_nanmax(np.abs(matrix_f2), default=1.0))
             if not np.isfinite(max_a1) or max_a1 <= 0:
                 max_a1 = 1.0
@@ -1502,8 +1504,8 @@ class ToneContourPlottersMixin:
             vmin_ratio = None
             vmax_ratio = None
         else:
-            cmap_main = 'Reds'
-            ratio_cmap = 'Reds'
+            cmap_main = 'cividis'
+            ratio_cmap = 'cividis'
             vmin_main = 0.0
             max_f_sd = max(_safe_nanmax(matrix_f1, default=0.0), _safe_nanmax(matrix_f2, default=0.0))
             vmax_main = (0.5 if unit_text != "Hz" else 20.0) if (not np.isfinite(max_f_sd) or max_f_sd <= 1e-6) else None
@@ -1527,7 +1529,9 @@ class ToneContourPlottersMixin:
             if hasattr(cbar, "ax"):
                 cbar.ax._is_colorbar_axis = True
             if show_deviation:
-                cbar.set_label("F2/F1 与组均值偏差 (Z-score)")
+                cbar.set_label("F2/F1 与组均值偏差 (Z-score, 0 = 组均值)")
+                if hasattr(cbar, "ax"):
+                    cbar.ax.axhline(0.0, color='#111827', linestyle='--', linewidth=1.0)
             elif "均值" in metric:
                 cbar.set_label("平均 F2/F1 比值")
             else:
@@ -1553,8 +1557,12 @@ class ToneContourPlottersMixin:
             if hasattr(cb2, "ax"):
                 cb2.ax._is_colorbar_axis = True
             if show_deviation:
-                cb1.set_label("F1 偏差 (Z-score)")
-                cb2.set_label("F2 偏差 (Z-score)")
+                cb1.set_label("F1 偏差 (Z-score, 0 = 组均值)")
+                cb2.set_label("F2 偏差 (Z-score, 0 = 组均值)")
+                if hasattr(cb1, "ax"):
+                    cb1.ax.axhline(0.0, color='#111827', linestyle='--', linewidth=1.0)
+                if hasattr(cb2, "ax"):
+                    cb2.ax.axhline(0.0, color='#111827', linestyle='--', linewidth=1.0)
             elif "均值" in metric:
                 cb1.set_label(f"平均 F1 ({unit_text})")
                 cb2.set_label(f"平均 F2 ({unit_text})")
