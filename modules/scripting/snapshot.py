@@ -3,6 +3,7 @@
 只读数据集快照（DatasetSnapshot）、预展开长宽表构建器与全局工程/音频缓存。
 """
 
+import io
 import json
 import math
 import os
@@ -10,6 +11,13 @@ import zipfile
 from collections import OrderedDict
 
 import numpy as np
+
+from ..storage import archive_security
+from ..storage.archive_security import (
+    ArchiveSecurityError,
+    safe_read_zip_member,
+    validate_project_archive_members,
+)
 
 from .models import (
     _build_zip_member_lookup,
@@ -24,7 +32,7 @@ from .models import (
 # 全局共享缓存引用（必须与 modules/script_api.py 门面保持同一 OrderedDict 实例）
 _GLOBAL_PROJECT_JSON_CACHE = OrderedDict()
 _GLOBAL_SOUND_LRU_CACHE = OrderedDict()
-_MAX_GLOBAL_SOUND_CACHE = 12
+_MAX_GLOBAL_SOUND_CACHE = 32
 _SOUND_LRU_MAX_ENTRIES = _MAX_GLOBAL_SOUND_CACHE
 
 
@@ -573,8 +581,13 @@ def build_dataset_snapshot(teproj_path):
 
     try:
         with zipfile.ZipFile(teproj_path, 'r') as zf:
+            validate_project_archive_members(zf)
             try:
-                raw = zf.read("project.json")
+                raw = safe_read_zip_member(
+                    zf,
+                    "project.json",
+                    max_bytes=archive_security.MAX_PROJECT_JSON_BYTES,
+                )
             except KeyError:
                 return []
             project_data = json.loads(raw.decode("utf-8"))
@@ -616,12 +629,18 @@ def build_dataset_snapshot(teproj_path):
                         real_pitch_file = namelist_map.get(pitch_file_norm)
                         if real_pitch_file:
                             try:
-                                with zf.open(real_pitch_file) as pf:
-                                    with np.load(pf) as data:
-                                        xs = data["xs"].tolist()
-                                        freqs = data["freqs"].tolist()
-                                        loaded_pitches[item_id] = (xs, freqs)
-                                        f0_pool.extend([f for f in freqs if f > 0])
+                                raw_pitch = safe_read_zip_member(
+                                    zf,
+                                    real_pitch_file,
+                                    max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
+                                )
+                                with np.load(io.BytesIO(raw_pitch), allow_pickle=False) as data:
+                                    xs = data["xs"].tolist()
+                                    freqs = data["freqs"].tolist()
+                                    loaded_pitches[item_id] = (xs, freqs)
+                                    f0_pool.extend([f for f in freqs if f > 0])
+                            except ArchiveSecurityError:
+                                raise
                             except Exception:
                                 pass
 
@@ -631,13 +650,19 @@ def build_dataset_snapshot(teproj_path):
                         real_formant_file = namelist_map.get(formant_file_norm)
                         if real_formant_file:
                             try:
-                                with zf.open(real_formant_file) as ff:
-                                    with np.load(ff) as data:
-                                        xs = data["xs"].tolist()
-                                        f1 = data["f1"].tolist()
-                                        f2 = data["f2"].tolist()
-                                        f3 = data["f3"].tolist() if "f3" in data else []
-                                        loaded_formants[item_id] = (xs, f1, f2, f3)
+                                raw_formant = safe_read_zip_member(
+                                    zf,
+                                    real_formant_file,
+                                    max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
+                                )
+                                with np.load(io.BytesIO(raw_formant), allow_pickle=False) as data:
+                                    xs = data["xs"].tolist()
+                                    f1 = data["f1"].tolist()
+                                    f2 = data["f2"].tolist()
+                                    f3 = data["f3"].tolist() if "f3" in data else []
+                                    loaded_formants[item_id] = (xs, f1, f2, f3)
+                            except ArchiveSecurityError:
+                                raise
                             except Exception:
                                 pass
 
@@ -851,6 +876,8 @@ def build_dataset_snapshot(teproj_path):
                     items_snapshot.append(snapshot_item)
 
             return items_snapshot
+    except ArchiveSecurityError:
+        raise
     except Exception as e:
         print(f"Error building dataset snapshot: {e}")
         return []

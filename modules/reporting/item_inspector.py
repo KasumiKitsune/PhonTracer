@@ -16,7 +16,12 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import numpy as np
 
 from ..dsp.anomaly_detector import detect_pitch_anomaly_points
-from ..storage.archive_security import validate_project_archive_members
+from ..storage import archive_security
+from ..storage.archive_security import (
+    ArchiveSecurityError,
+    safe_read_zip_member,
+    validate_project_archive_members,
+)
 from ..core.text_io import split_into_syllables, _CJK_RE as re_cjk
 from ..core.acoustic_math import hz_to_chao_t, _t_to_5deg_continuous, fit_chao_tone_code
 
@@ -213,8 +218,12 @@ def load_item_cache_if_any(
                 names_set, m_map = _ensure_member_index()
                 if p_file in names_set:
                     raw_name = m_map.get(p_file, p_file) if m_map else p_file
-                    data_bytes = zip_ref.read(raw_name)
-                    with np.load(io.BytesIO(data_bytes)) as loaded:
+                    data_bytes = safe_read_zip_member(
+                        zip_ref,
+                        raw_name,
+                        max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
+                    )
+                    with np.load(io.BytesIO(data_bytes), allow_pickle=False) as loaded:
                         xs_arr = loaded['xs'].copy()
                         freqs_arr = loaded['freqs'].copy()
                         if npz_cache is not None:
@@ -222,6 +231,8 @@ def load_item_cache_if_any(
                             freqs_arr.setflags(write=False)
                         pitch_data = {'xs': xs_arr, 'freqs': freqs_arr}
                     pitch_status = "正常"
+            except ArchiveSecurityError:
+                raise
             except Exception:
                 pass
             if npz_cache is not None:
@@ -245,8 +256,12 @@ def load_item_cache_if_any(
                 names_set, m_map = _ensure_member_index()
                 if f_file in names_set:
                     raw_name = m_map.get(f_file, f_file) if m_map else f_file
-                    data_bytes = zip_ref.read(raw_name)
-                    with np.load(io.BytesIO(data_bytes)) as loaded:
+                    data_bytes = safe_read_zip_member(
+                        zip_ref,
+                        raw_name,
+                        max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
+                    )
+                    with np.load(io.BytesIO(data_bytes), allow_pickle=False) as loaded:
                         xs_arr = loaded['xs'].copy()
                         f1_arr = loaded['f1'].copy()
                         f2_arr = loaded['f2'].copy()
@@ -263,6 +278,8 @@ def load_item_cache_if_any(
                                 arr.setflags(write=False)
                         formant_data = formant_dict
                     formant_status = "正常"
+            except ArchiveSecurityError:
+                raise
             except Exception:
                 pass
             if npz_cache is not None:

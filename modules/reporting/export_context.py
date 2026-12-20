@@ -5,12 +5,48 @@ cached SHA-256 hash, cached WAV parameters, per-export NPZ cache, item inspectio
 and per-speaker acoustic statistics cache.
 """
 import zipfile
+from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from ..storage.archive_security import validate_project_archive_members
 from . import item_inspector
 
 __all__ = ["ArchiveExportContext"]
+
+MAX_NPZ_CACHE_ENTRIES = 256
+
+
+class _BoundedNpzCache(OrderedDict):
+    """Per-export LRU cache for decoded read-only NPZ arrays."""
+
+    def __init__(self, max_entries: int = MAX_NPZ_CACHE_ENTRIES) -> None:
+        super().__init__()
+        self.max_entries = max(1, int(max_entries))
+
+    def __getitem__(self, key):
+        val = super().__getitem__(key)
+        self.move_to_end(key)
+        return val
+
+    def __setitem__(self, key, value) -> None:
+        if key in self:
+            self.move_to_end(key)
+        super().__setitem__(key, value)
+        while len(self) > self.max_entries:
+            self.popitem(last=False)
+
+
+def _freeze_params_key(params: Optional[Dict[str, Any]]) -> Tuple[Tuple[str, Any], ...]:
+    if not isinstance(params, dict):
+        return ()
+    items: List[Tuple[str, Any]] = []
+    for k in sorted(params.keys(), key=str):
+        v = params[k]
+        if isinstance(v, (str, int, float, bool, type(None))):
+            items.append((str(k), v))
+        else:
+            items.append((str(k), repr(v)))
+    return tuple(items)
 
 
 class ArchiveExportContext:
@@ -37,9 +73,9 @@ class ArchiveExportContext:
         self._member_names: Optional[Set[str]] = None
         self._file_hash: Optional[str] = None
         self._wav_params: Optional[Dict[str, Tuple[int, int, int]]] = None
-        self.npz_cache: Dict[Tuple[str, str], Tuple[Optional[Dict[str, Any]], str]] = {}
+        self.npz_cache: Dict[Tuple[str, str], Tuple[Optional[Dict[str, Any]], str]] = _BoundedNpzCache()
         self.item_inspection_cache: Dict[
-            Tuple[str, str], Tuple[Any, Any, str, str, Tuple[str, ...]]
+            Tuple[str, str, Tuple[Tuple[str, Any], ...]], Tuple[Any, Any, str, str, Tuple[str, ...]]
         ] = {}
         self.speaker_stats_cache: Dict[
             Tuple[str, str], Tuple[List[Dict[str, Any]], Dict[str, Any]]
@@ -147,8 +183,8 @@ class ArchiveExportContext:
         params: Dict[str, Any],
         spk: Optional[Dict[str, Any]] = None,
     ) -> Tuple[Any, Any, str, str, List[str]]:
-        """Load cached NPZ data and run anomaly analysis once per (spk_id, item_id)."""
-        key = (str(spk_id), str(item_id))
+        """Load cached NPZ data and run anomaly analysis once per (spk_id, item_id, params)."""
+        key = (str(spk_id), str(item_id), _freeze_params_key(params))
         cached = self.item_inspection_cache.get(key)
         if cached is not None:
             pitch_data, formant_data, p_status, f_status, warnings_tuple = cached

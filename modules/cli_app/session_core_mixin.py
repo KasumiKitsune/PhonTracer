@@ -910,6 +910,10 @@ Type 'help' or '?' to list commands. Type 'status' for workspace overview.
             self.current_speaker.last_params['trim_silence'] = True
         if 'show_f3' not in self.current_speaker.last_params:
             self.current_speaker.last_params['show_f3'] = False
+        if 'vad_engine' not in self.current_speaker.last_params:
+            self.current_speaker.last_params['vad_engine'] = 'auto'
+        if 'split_engine' not in self.current_speaker.last_params:
+            self.current_speaker.last_params['split_engine'] = 'auto'
         return self.current_speaker.last_params
 
 
@@ -1096,6 +1100,18 @@ Type 'help' or '?' to list commands. Type 'status' for workspace overview.
                             self.params[k] = val_str
                         elif k == 'formant_sample_strategy':
                             self.params[k] = str(v)
+                        elif k == 'vad_engine':
+                            val_str = str(v).lower().strip()
+                            if val_str not in ('auto', 'tgrid_vad', 'classic'):
+                                self._emit(False, error="Invalid value for vad_engine: must be 'auto', 'tgrid_vad', or 'classic'")
+                                return
+                            self.params[k] = val_str
+                        elif k == 'split_engine':
+                            val_str = str(v).lower().strip()
+                            if val_str not in ('auto', 'tgrid_seg', 'classic'):
+                                self._emit(False, error="Invalid value for split_engine: must be 'auto', 'tgrid_seg', or 'classic'")
+                                return
+                            self.params[k] = val_str
                         elif k in ('formant_max_hz', 'formant_window_length', 'formant_pre_emphasis', 'silence_threshold'):
                             self.params[k] = float(v)
                         else:

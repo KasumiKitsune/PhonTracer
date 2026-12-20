@@ -349,7 +349,8 @@ def write_excel_archive(
                           ["录音数字化参数偏离文件数", len(deviations)], ["纳入分析模式分布", mode_summary],
                           ["边缘静音裁切是否启用", trim_silence_str], ["词内标号策略", export_rule_excel], ["总体录音数字化参数", consensus_str]])
 
-    wb = xlsxwriter.Workbook(output_xlsx_path, {'strings_to_formulas': False})
+    from modules.export_service.spreadsheet_security import create_safe_workbook
+    wb = create_safe_workbook(output_xlsx_path)
     wb.set_properties({
         "title": "PhonTracer 实验方法与数据审计归档",
         "subject": "声学实验方法、边界状态与质量风险审计",
