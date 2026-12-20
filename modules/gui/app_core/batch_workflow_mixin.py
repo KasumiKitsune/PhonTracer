@@ -100,6 +100,9 @@ class AppBatchWorkflowMixin:
                         })
                 existing_items.sort(key=lambda x: x['start'])
 
+        split_engine = self.last_params.get('split_engine', 'auto')
+        vad_engine = self.last_params.get('vad_engine', 'auto')
+
         if existing_items:
             # 已有字表匹配结果 → 直接进入 edit 模式微调
             word_items = [
@@ -108,18 +111,19 @@ class AppBatchWorkflowMixin:
             ]
             VisualSplitter(
                 self.root, self.pending_long_snd, self.icons, callback,
-                existing_items=existing_items, word_items=word_items
+                existing_items=existing_items, word_items=word_items,
+                split_engine=split_engine,
             )
         else:
             # 未导入字表 → 先自动跑 VAD，然后进入 review 模式
             def run_vad():
                 self.root.after(0, lambda: self.start_loading("正在自动检测音频区段..."))
                 try:
-                    vad_segs = macroscopic_vad(self.pending_long_snd)
+                    vad_segs = macroscopic_vad(self.pending_long_snd, engine=vad_engine)
                     def open_splitter():
                         self.stop_loading(f"检测到 {len(vad_segs)} 个区段")
                         VisualSplitter(self.root, self.pending_long_snd, self.icons,
-                                      callback, vad_segments=vad_segs)
+                                      callback, vad_segments=vad_segs, split_engine=split_engine)
                     self.root.after(0, open_splitter)
                 except Exception as e:
                     error_message = f"检测失败: {e}"
@@ -184,10 +188,12 @@ class AppBatchWorkflowMixin:
         syls = split_into_syllables(label)
         if len(syls) > 1:
             from modules.audio_core import auto_split_to_chars_bounds
+            split_engine = self.last_params.get('split_engine', 'auto')
             item['chars_bounds'] = auto_split_to_chars_bounds(
                 item['snd'], item['start'], item['end'],
                 item['inner_splits'], len(syls), self.last_params,
-                pitch_data=item.get('pitch_data', item.get('pitch'))
+                pitch_data=item.get('pitch_data', item.get('pitch')),
+                text=label, engine=split_engine,
             )
         else:
             item['chars_bounds'] = [[item['start'], item['end']]]
@@ -211,12 +217,19 @@ class AppBatchWorkflowMixin:
         if len(syls) > 1:
             meta = {}
             p_data = item.get('pitch_data', item.get('pitch'))
+            split_engine = self.last_params.get('split_engine', 'auto')
             from modules.audio_core import auto_split_inner_word
-            item['inner_splits'] = auto_split_inner_word(item['snd'], raw_s, raw_e, len(syls), pitch_data=p_data, output_meta=meta)
+            item['inner_splits'] = auto_split_inner_word(
+                item['snd'], raw_s, raw_e, len(syls), pitch_data=p_data, output_meta=meta,
+                text=label, engine=split_engine,
+            )
             split_warnings = meta.get('split_warnings', [])
             split_confidence = meta.get('split_confidence', 1.0)
             from modules.audio_core import auto_split_to_chars_bounds
-            item['chars_bounds'] = auto_split_to_chars_bounds(item['snd'], raw_s, raw_e, item['inner_splits'], len(syls), self.last_params, pitch_data=p_data)
+            item['chars_bounds'] = auto_split_to_chars_bounds(
+                item['snd'], raw_s, raw_e, item['inner_splits'], len(syls), self.last_params,
+                pitch_data=p_data, text=label, engine=split_engine,
+            )
             if item['chars_bounds']:
                 item['start'] = item['chars_bounds'][0][0]
                 item['end'] = item['chars_bounds'][-1][1]
@@ -382,6 +395,8 @@ class AppBatchWorkflowMixin:
         groups, flat_words, metadata_records = self._prepare_wordlist_payload(raw_text, wordlist_document)
         if not flat_words: return
 
+        vad_engine = self.last_params.get('vad_engine', 'auto')
+
         def run():
             self.root.after(0, lambda: self.start_loading("正在处理长音频..."))
             self.root.after(0, self.tree_panel.clear_all)
@@ -393,7 +408,7 @@ class AppBatchWorkflowMixin:
             if hasattr(self, 'manual_segments') and self.manual_segments:
                 macro_segments = self.manual_segments
             else:
-                macro_segments = macroscopic_vad(snd, expected_count=total)
+                macro_segments = macroscopic_vad(snd, expected_count=total, engine=vad_engine)
 
             self.current_macro_segments = macro_segments.copy()
             results = []
@@ -753,9 +768,16 @@ class AppBatchWorkflowMixin:
                         p_data = res.get('pitch_data')
                         r_s = res.get('raw_start', res['start'])
                         r_e = res.get('raw_end', res['end'])
-                        res['inner_splits'] = auto_split_inner_word(snd, r_s, r_e, len(syls), pitch_data=p_data, output_meta=meta)
+                        split_engine = self.last_params.get('split_engine', 'auto')
+                        res['inner_splits'] = auto_split_inner_word(
+                            snd, r_s, r_e, len(syls), pitch_data=p_data, output_meta=meta,
+                            text=word, engine=split_engine,
+                        )
                         from modules.audio_core import auto_split_to_chars_bounds
-                        res['chars_bounds'] = auto_split_to_chars_bounds(snd, r_s, r_e, res['inner_splits'], len(syls), self.last_params, pitch_data=p_data)
+                        res['chars_bounds'] = auto_split_to_chars_bounds(
+                            snd, r_s, r_e, res['inner_splits'], len(syls), self.last_params,
+                            pitch_data=p_data, text=word, engine=split_engine,
+                        )
                         if res['chars_bounds']:
                             res['start'] = res['chars_bounds'][0][0]
                             res['end'] = res['chars_bounds'][-1][1]
@@ -833,10 +855,115 @@ class AppBatchWorkflowMixin:
         threading.Thread(target=run, daemon=True).start()
 
 
-    def process_batch_with_textgrid(self, tg_paths):
+    def _resolve_batch_textgrid_import_options(self, tg_paths):
+        """
+        抽样检查批处理待导入的 TextGrid：
+        - 全部标准干净（is_standard_clean=True）时静默直通，返回 (True, None)
+        - 遇到非标准层名、仅含标记点层或需起点/重叠/越界处理时，弹出一次映射弹窗应用到整批
+        - 若用户取消，返回 (False, None)
+        """
+        from modules.core.textgrid_codec import load_textgrid_document
+        from modules.gui.dialogs.textgrid_batch_mapping_dialog import TextGridBatchMappingDialog
+
+        sample_paths = list(tg_paths[:12])
+        non_clean_docs = []
+        agg_flags = {
+            'has_overlaps': False,
+            'has_nonzero_start': False,
+            'has_exceeds': False,
+        }
+
+        for tp in sample_paths:
+            try:
+                doc = load_textgrid_document(tp)
+            except Exception:
+                continue
+            diag = getattr(doc, 'diagnostics', None)
+            if diag is not None:
+                if getattr(diag, 'overlap_count', 0) > 0 or getattr(diag, 'tiny_overlap_count', 0) > 0:
+                    agg_flags['has_overlaps'] = True
+                if getattr(diag, 'has_nonzero_xmin', False):
+                    agg_flags['has_nonzero_start'] = True
+                if getattr(diag, 'exceeds_audio_count', 0) > 0:
+                    agg_flags['has_exceeds'] = True
+            if not getattr(doc, 'is_standard_clean', True):
+                non_clean_docs.append(doc)
+
+        if not non_clean_docs:
+            return True, None
+
+        representative = non_clean_docs[0]
+        dlg = TextGridBatchMappingDialog(
+            self.root,
+            representative,
+            total_files=len(tg_paths),
+            non_clean_count=len(non_clean_docs),
+            aggregate_flags=agg_flags,
+        )
+        self.root.wait_window(dlg)
+        if dlg.result is None:
+            return False, None
+        return True, dlg.result
+
+
+    def open_long_textgrid_import_preview(self, tg_path, parent=None, close_dialog=None):
+        """长音频 TextGrid 导入统一入口：加载文档并打开段落编辑器预览确认。"""
+        if not self.pending_long_snd:
+            messagebox.showwarning("提示", "请先导入一条长音频。", parent=parent or self.root)
+            return False
+
+        try:
+            from modules.core.textgrid_codec import load_textgrid_document
+            audio_duration = float(self.pending_long_snd.get_total_duration())
+            doc = load_textgrid_document(tg_path, audio_duration=audio_duration)
+        except Exception as e:
+            messagebox.showerror("错误", f"读取标注文件失败：{e}", parent=parent or self.root)
+            return False
+
+        if not getattr(doc, 'tiers', None):
+            messagebox.showwarning("提示", "标注文件中未找到可用的标注层。", parent=parent or self.root)
+            return False
+
+        if close_dialog is not None:
+            try:
+                if close_dialog.winfo_exists():
+                    close_dialog.destroy()
+            except Exception:
+                pass
+
+        speaker_id = self.speaker_manager.active_speaker_id
+
+        def on_confirm(confirmed_segments):
+            if speaker_id is not None and speaker_id != self.speaker_manager.active_speaker_id:
+                messagebox.showwarning(
+                    "提示",
+                    "导入预览期间发音人已切换。为避免覆盖其他发音人的数据，请切回原发音人后重新导入。",
+                )
+                return
+            self.process_long_with_textgrid(confirmed_segments)
+
+        VisualSplitter(
+            self.root,
+            self.pending_long_snd,
+            self.icons,
+            callback=on_confirm,
+            textgrid_doc=doc,
+            mode='textgrid_import',
+            split_engine=self.last_params.get('split_engine', 'auto'),
+        )
+        return True
+
+
+    def process_batch_with_textgrid(self, tg_paths, tg_import_options=None):
         if not self.pending_batch_paths:
             return messagebox.showwarning("提示", "请先选择多个音频文件。")
         if not tg_paths: return
+
+        if tg_import_options is None:
+            proceed, resolved_options = self._resolve_batch_textgrid_import_options(tg_paths)
+            if not proceed:
+                return
+            tg_import_options = resolved_options
 
         def run():
             self.root.after(0, lambda: self.start_loading("正在并行匹配并分析 TextGrid..."))
@@ -893,7 +1020,10 @@ class AppBatchWorkflowMixin:
             for i, ap in enumerate(sorted_audios):
                 tp = matched_audio_to_tg.get(ap)
                 if tp:
-                    futures[self.executor.submit(batch_process_worker_with_textgrid, ap, tp, params, trim)] = i
+                    if tg_import_options is not None:
+                        futures[self.executor.submit(batch_process_worker_with_textgrid, ap, tp, params, trim, tg_import_options)] = i
+                    else:
+                        futures[self.executor.submit(batch_process_worker_with_textgrid, ap, tp, params, trim)] = i
                 else:
                     word_lbl = os.path.splitext(os.path.basename(ap))[0]
                     futures[self.executor.submit(batch_process_worker, ap, params, trim, word_lbl)] = i

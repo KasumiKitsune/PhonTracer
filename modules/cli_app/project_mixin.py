@@ -36,6 +36,7 @@ from modules.cli_app.io_utils import (
     _natural_sort_key,
     dumps_utf8,
 )
+from modules.cli_app.speaker_ingest_mixin import parse_engine_cli_args, parse_textgrid_import_cli_args
 from modules.project_manager import ProjectManager, read_project_metadata_from_archive
 from modules.report_generator import (
     export_reports_from_teproj,
@@ -80,7 +81,7 @@ class CLIProjectMixin:
             self._wordlist_doc = self.current_speaker.wordlist_doc
 
 
-    def _process_speaker_batch_items(self, spk, sorted_audios, matched_audio_to_tg, params):
+    def _process_speaker_batch_items(self, spk, sorted_audios, matched_audio_to_tg, params, tg_import_options=None):
         from modules.audio_core import batch_process_worker_with_textgrid, batch_process_worker, extract_f0
 
         trim = params.get('trim_silence', True)
@@ -89,7 +90,10 @@ class CLIProjectMixin:
         for i, ap in enumerate(sorted_audios):
             tp = matched_audio_to_tg.get(ap)
             if tp:
-                futures[self.executor.submit(batch_process_worker_with_textgrid, ap, tp, params, trim)] = i
+                if tg_import_options is not None:
+                    futures[self.executor.submit(batch_process_worker_with_textgrid, ap, tp, params, trim, tg_import_options)] = i
+                else:
+                    futures[self.executor.submit(batch_process_worker_with_textgrid, ap, tp, params, trim)] = i
             else:
                 word_lbl = os.path.splitext(os.path.basename(ap))[0]
                 futures[self.executor.submit(batch_process_worker, ap, params, trim, word_lbl)] = i
@@ -185,10 +189,20 @@ class CLIProjectMixin:
         Usage: import_batch_and_export <folder_path> <output.teproj> [wordlist=<path>] [match_mode=fuzzy|order] [--replace-default-speaker]
         """
         try:
-            args = shlex.split(arg)
+            raw_args = shlex.split(arg)
+            args, tg_opts, has_tg_opts, _json_flag = parse_textgrid_import_cli_args(
+                raw_args, allow_unknown_flags=True
+            )
+            args, cli_vad_engine, cli_split_engine = parse_engine_cli_args(args)
         except ValueError as e:
             self._emit(False, error=f"Invalid arguments: {e}")
             return
+        tg_import_options = tg_opts if has_tg_opts else None
+        effective_params = dict(self.params)
+        if cli_vad_engine is not None:
+            effective_params["vad_engine"] = cli_vad_engine
+        if cli_split_engine is not None:
+            effective_params["split_engine"] = cli_split_engine
 
         pos_args = []
         wordlist_path = None
@@ -347,10 +361,14 @@ class CLIProjectMixin:
                     metadata_records=wl_records,
                     wordlist_doc=wl_doc,
                     emit_result=False,
+                    vad_engine=cli_vad_engine,
+                    split_engine=cli_split_engine,
                 )
             else:
                 matched_audio_to_tg = self._match_audio_to_textgrid(sorted_audios, sorted_tgs)
-                self._process_speaker_batch_items(spk, sorted_audios, matched_audio_to_tg, self.params)
+                self._process_speaker_batch_items(
+                    spk, sorted_audios, matched_audio_to_tg, effective_params, tg_import_options=tg_import_options
+                )
                 if wl_doc is not None and wl_records:
                     spk.wordlist_doc = copy.deepcopy(wl_doc)
                     spk.cli_groups = [g["group"] for g in wl_groups]
@@ -550,16 +568,37 @@ class CLIProjectMixin:
     def do_batch_textgrid_import(self, arg):
         """
         Import multiple TextGrid files to match currently loaded batch audios.
-        Usage: batch_textgrid_import <tg_file_or_dir1> [tg_file_or_dir2 ...]
+        Usage: batch_textgrid_import <tg_file_or_dir1> [tg_file_or_dir2 ...] [--word-tier <name>] [--char-tier <name>] [--group-tier <name>] [--shift-xmin] [--no-fix-overlaps] [--no-clamp-audio]
         """
         if self.mode != 'batch' or not self.batch_paths:
             self._emit(False, error="This command requires batch mode with loaded audio paths. Use load_batch first.")
             return
 
-        args = shlex.split(arg)
+        try:
+            tokens = shlex.split(arg)
+        except ValueError as e:
+            self._emit(False, error=f"Invalid arguments: {e}")
+            return
+
+        if not tokens:
+            self._emit(False, error="Usage: batch_textgrid_import <tg_file_or_dir1> [tg_file_or_dir2 ...]")
+            return
+
+        try:
+            tokens = shlex.split(arg)
+            tokens, cli_vad_engine, cli_split_engine = parse_engine_cli_args(tokens)
+            args, tg_opts, has_tg_opts, _json_flag = parse_textgrid_import_cli_args(
+                tokens, allow_unknown_flags=False
+            )
+        except ValueError as e:
+            self._emit(False, error=str(e))
+            return
+
         if not args:
             self._emit(False, error="Usage: batch_textgrid_import <tg_file_or_dir1> [tg_file_or_dir2 ...]")
             return
+
+        tg_import_options = tg_opts if has_tg_opts else None
 
         import os
         tg_files = []
@@ -589,8 +628,20 @@ class CLIProjectMixin:
         matched_audio_to_tg = self._match_audio_to_textgrid(sorted_audios, sorted_tgs)
         
         # Clear existing items for the active speaker and compute new ones
+        effective_params = dict(self.params)
+        if cli_vad_engine is not None:
+            effective_params["vad_engine"] = cli_vad_engine
+        if cli_split_engine is not None:
+            effective_params["split_engine"] = cli_split_engine
+
         self.items.clear()
-        self._process_speaker_batch_items(self.current_speaker, sorted_audios, matched_audio_to_tg, self.params)
+        self._process_speaker_batch_items(
+            self.current_speaker,
+            sorted_audios,
+            matched_audio_to_tg,
+            effective_params,
+            tg_import_options=tg_import_options,
+        )
 
         # Recompute groups list
         seen_groups = []
@@ -603,11 +654,13 @@ class CLIProjectMixin:
         self._after_state_change("batch_textgrid_import")
         
         matched_count = sum(1 for ap in sorted_audios if ap in matched_audio_to_tg)
+        extra_payload = {"tg_import_options": tg_import_options} if tg_import_options is not None else {}
         self._emit(
             True,
             f"Successfully matched and imported {matched_count} TextGrid files for {len(sorted_audios)} audios.",
             matched_count=matched_count,
-            total_audios=len(sorted_audios)
+            total_audios=len(sorted_audios),
+            **extra_payload,
         )
 
 

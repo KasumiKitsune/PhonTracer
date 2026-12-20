@@ -7,6 +7,7 @@ import io
 import json
 import os
 import tempfile
+import threading
 import warnings
 import wave
 import zipfile
@@ -20,6 +21,11 @@ except ImportError:
     _sys.modules.setdefault("parselmouth", parselmouth)
     _sys.modules.setdefault("parselmouth.praat", parselmouth.praat)
 
+from ..storage import archive_security
+from ..storage.archive_security import (
+    safe_read_zip_member,
+    validate_project_archive_members,
+)
 from .acoustic_operators import (
     _draw_formant_arrows,
     _extract_waveform_for_analysis,
@@ -81,18 +87,26 @@ class ScriptContext:
         self._zip_file = None
         self._zip_member_lookup = None
         self._zip_cache_token = None
+        self._zip_lock = threading.RLock()
 
     def close(self):
         """关闭当前上下文持有的 .teproj ZIP 句柄并清理成员查找缓存。"""
-        zf = getattr(self, "_zip_file", None)
-        self._zip_file = None
-        self._zip_member_lookup = None
-        self._zip_cache_token = None
-        if zf is not None:
-            try:
-                zf.close()
-            except Exception:
-                pass
+        lock = getattr(self, "_zip_lock", None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            zf = getattr(self, "_zip_file", None)
+            self._zip_file = None
+            self._zip_member_lookup = None
+            self._zip_cache_token = None
+            if zf is not None:
+                try:
+                    zf.close()
+                except Exception:
+                    pass
+        finally:
+            if lock is not None:
+                lock.release()
 
     def __enter__(self):
         return self
@@ -166,6 +180,7 @@ class ScriptContext:
         self.close()
         zf = zipfile.ZipFile(self._teproj_path, "r")
         try:
+            validate_project_archive_members(zf)
             member_lookup = _build_zip_member_lookup(zf)
         except Exception:
             try:
@@ -185,11 +200,16 @@ class ScriptContext:
             raise ValueError("当前脚本上下文没有可用工程文件，无法读取受控音频资源。")
 
         norm_path = _normalize_audio_resource_path(rel_path)
-        zf, member_lookup = self._get_open_zip_and_lookup()
-        member = member_lookup.get(norm_path)
-        if not member:
-            raise FileNotFoundError(f"工程中找不到音频资源：{norm_path}")
-        return zf.read(member)
+        with self._zip_lock:
+            zf, member_lookup = self._get_open_zip_and_lookup()
+            member = member_lookup.get(norm_path)
+            if not member:
+                raise FileNotFoundError(f"工程中找不到音频资源：{norm_path}")
+            return safe_read_zip_member(
+                zf,
+                member,
+                max_bytes=archive_security.MAX_SINGLE_MEMBER_BYTES,
+            )
 
     def _decode_wav_bytes_in_memory(self, audio_bytes):
         np = self.np
@@ -331,11 +351,16 @@ class ScriptContext:
             self._project_json_cache[tok] = project_data
 
         if project_data is None:
-            zf, _ = self._get_open_zip_and_lookup()
-            try:
-                raw = zf.read("project.json")
-            except KeyError as exc:
-                raise ValueError("工程文件缺少 project.json，无法读取音频。") from exc
+            with self._zip_lock:
+                zf, _ = self._get_open_zip_and_lookup()
+                try:
+                    raw = safe_read_zip_member(
+                        zf,
+                        "project.json",
+                        max_bytes=archive_security.MAX_PROJECT_JSON_BYTES,
+                    )
+                except KeyError as exc:
+                    raise ValueError("工程文件缺少 project.json，无法读取音频。") from exc
             project_data = json.loads(raw.decode("utf-8"))
             if tok is not None:
                 self._project_json_cache[tok] = project_data

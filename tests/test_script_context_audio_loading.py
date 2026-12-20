@@ -126,9 +126,9 @@ def _clear_global_caches():
     _GLOBAL_SOUND_LRU_CACHE.clear()
 
 
-def test_sound_cache_constants_raised_to_128():
-    assert _MAX_GLOBAL_SOUND_CACHE == 128
-    assert _SOUND_LRU_MAX_ENTRIES == 128
+def test_sound_cache_constants_bounded_at_32():
+    assert _MAX_GLOBAL_SOUND_CACHE == 32
+    assert _SOUND_LRU_MAX_ENTRIES == 32
 
 
 def test_single_pass_50_items_reuses_zip_and_zero_mkstemp(tmp_path):
@@ -165,9 +165,9 @@ def test_single_pass_50_items_reuses_zip_and_zero_mkstemp(tmp_path):
     assert mkstemp_spy.call_count == 0
 
 
-def test_two_pass_100_items_hits_zero_zip_reads_on_pass2(tmp_path):
-    teproj = tmp_path / "proj100.teproj"
-    items = _create_synthetic_teproj(teproj, n_items=100)
+def test_two_pass_32_items_hits_zero_zip_reads_on_pass2(tmp_path):
+    teproj = tmp_path / "proj32.teproj"
+    items = _create_synthetic_teproj(teproj, n_items=32)
 
     with ScriptContext(items, teproj_path=str(teproj)) as ctx:
         for it in items:

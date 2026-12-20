@@ -78,7 +78,7 @@ class CanvasMinimapMixin:
         self.canvas.configure(bg=canvas_bg)
 
         # 1. 绘制片段背景矩形 (VS-BUG-02: 限制在 y=0..waveform_h，打上 seg_bg_{i} 标签)
-        if self.mode in ('edit', 'review'):
+        if self.mode in ('edit', 'review', 'textgrid_import'):
             for i, seg in enumerate(self.segments):
                 x1 = seg['start'] * self.px_per_sec
                 x2 = seg['end'] * self.px_per_sec
@@ -133,7 +133,7 @@ class CanvasMinimapMixin:
         if self.mode == 'cut':
             for cut in self.cuts:
                 self.draw_cut_line(cut, waveform_h)
-        elif self.mode in ('edit', 'review'):
+        elif self.mode in ('edit', 'review', 'textgrid_import'):
             self.play_rects = []
             self.delete_rects = []
             for i, seg in enumerate(self.segments):
