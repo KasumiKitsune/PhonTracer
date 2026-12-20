@@ -255,6 +255,14 @@ def test_static_widget_literal_contrast_audit():
         "CTkSlider",
         "CTkProgressBar",
     }
+    non_text_bg_style_keys = {
+        "checkbox_width",
+        "checkbox_height",
+        "radiobutton_width",
+        "radiobutton_height",
+        "switch_width",
+        "switch_height",
+    }
 
     def _call_name(node: ast.Call) -> str:
         if isinstance(node.func, ast.Name):
@@ -296,6 +304,8 @@ def test_static_widget_literal_contrast_audit():
                     if _call_name(node) in non_text_bg_widgets:
                         continue
                     kw = {k.arg: k.value for k in node.keywords if k.arg}
+                    if _call_name(node) == "dict" and (non_text_bg_style_keys & kw.keys()):
+                        continue
                     if "fg_color" not in kw or "text_color" not in kw:
                         continue
                     fg_pair = _extract_literal_pair(kw["fg_color"])

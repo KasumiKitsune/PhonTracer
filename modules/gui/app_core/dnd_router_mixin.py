@@ -94,83 +94,11 @@ class AppDragDropMixin:
             if self.active_import_mode != 'long':
                 messagebox.showwarning("提示", "目前仅在“单条长音频”模式下支持导入 TextGrid 词表。", parent=self.active_import_dlg)
                 return
-            try:
-                import textgrid
-                tg = textgrid.TextGrid.fromFile(path)
-                words_tier = None
-                groups_tier = None
-                chars_tier = None
-                for t in tg.tiers:
-                    name_lower = t.name.strip().lower()
-                    if name_lower in ["words", "word"] and words_tier is None: words_tier = t
-                    elif name_lower in ["chars", "char"] and chars_tier is None: chars_tier = t
-                    elif name_lower in ["groups", "group"] and groups_tier is None: groups_tier = t
-                if not words_tier:
-                    for t in tg.tiers:
-                        if isinstance(t, textgrid.IntervalTier):
-                            words_tier = t
-                            break
-                if not words_tier:
-                    messagebox.showerror("错误", "TextGrid 中没有找到 IntervalTier", parent=self.active_import_dlg)
-                    return
-
-                tg_intervals = []
-                import numpy as np
-                for interval in words_tier:
-                    lbl = interval.mark.strip()
-                    if lbl:
-                        grp_name = "导入内容"
-                        if groups_tier:
-                            center = (interval.minTime + interval.maxTime) / 2.0
-                            for g_interval in groups_tier:
-                                if g_interval.minTime <= center <= g_interval.maxTime:
-                                    g_lbl = g_interval.mark.strip()
-                                    if g_lbl:
-                                        grp_name = g_lbl
-                                        break
-                        chars_bounds = []
-                        inner_splits = []
-                        if chars_tier:
-                            overlapping_chars = []
-                            for c_interval in chars_tier:
-                                c_lbl = c_interval.mark.strip()
-                                if c_lbl:
-                                    center = (c_interval.minTime + c_interval.maxTime) / 2.0
-                                    if interval.minTime <= center <= interval.maxTime:
-                                        overlapping_chars.append(c_interval)
-                            overlapping_chars.sort(key=lambda c: c.minTime)
-                            if overlapping_chars:
-                                for c in overlapping_chars:
-                                    chars_bounds.append([c.minTime, c.maxTime])
-                                for j in range(len(overlapping_chars) - 1):
-                                    inner_splits.append(overlapping_chars[j].maxTime)
-                        if not chars_bounds:
-                            syls = split_into_syllables(lbl)
-                            w_len = len(syls)
-                            if w_len > 1:
-                                splits = np.linspace(interval.minTime, interval.maxTime, w_len + 1).tolist()
-                                chars_bounds = [[splits[j], splits[j+1]] for j in range(w_len)]
-                                inner_splits = splits[1:-1]
-                            else:
-                                chars_bounds = [[interval.minTime, interval.maxTime]]
-                                inner_splits = []
-                        tg_intervals.append({
-                            'start': interval.minTime,
-                            'end': interval.maxTime,
-                            'label': lbl,
-                            'group': grp_name,
-                            'inner_splits': inner_splits,
-                            'chars_bounds': chars_bounds
-                        })
-                if not tg_intervals:
-                    messagebox.showerror("错误", "TextGrid 中没有非空标签的区间", parent=self.active_import_dlg)
-                    return
-
-                dlg = self.active_import_dlg
-                dlg.destroy()
-                self.process_long_with_textgrid(tg_intervals)
-            except Exception as e:
-                messagebox.showerror("错误", f"解析 TextGrid 失败: {e}", parent=self.active_import_dlg)
+            self.open_long_textgrid_import_preview(
+                path,
+                parent=self.active_import_dlg,
+                close_dialog=self.active_import_dlg,
+            )
 
         elif txt_files:
             clear_active_doc()
@@ -248,8 +176,12 @@ class AppDragDropMixin:
             if getattr(self, 'active_import_dlg', None) and self.active_import_dlg.winfo_exists():
                 self._process_dlg_dropped_files(files)
             else:
-                self.open_text_dialog(mode)
-                self._process_dlg_dropped_files(files)
+                tg_only = [p for p in wordlist_files if p.lower().endswith('.textgrid')]
+                if mode == 'long' and tg_only:
+                    self.open_long_textgrid_import_preview(tg_only[0])
+                else:
+                    self.open_text_dialog(mode)
+                    self._process_dlg_dropped_files(files)
             return
 
         audio_paths = [p for p in decoded_paths if p.lower().endswith(('.wav', '.mp3'))]

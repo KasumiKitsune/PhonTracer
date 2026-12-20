@@ -426,6 +426,34 @@ class AppLayoutMixin:
         self.entry_min_dur.pack(side=tk.RIGHT)
         self.setup_entry_behavior(self.entry_min_dur, 'skip_front')
 
+        row_split_engine = ctk.CTkFrame(self.params_content_frame, fg_color="transparent")
+        row_split_engine.pack(fill=tk.X, padx=15, pady=5)
+        ctk.CTkLabel(
+            row_split_engine,
+            text=" 切分方式:",
+            image=self.icons.get("cut"),
+            compound="left",
+            text_color="#374151",
+            font=self.font_main,
+        ).pack(side=tk.LEFT)
+        self.option_split_engine = ctk.CTkOptionMenu(
+            row_split_engine,
+            values=["智能声学（推荐）", "经典能量"],
+            command=self.on_split_engine_change,
+            width=145,
+            height=26,
+            corner_radius=20,
+            font=self.font_main,
+            dropdown_font=self.font_main,
+            fg_color="#F3F4F6",
+            text_color="#1F2937",
+            button_color="#E5E7EB",
+            button_hover_color="#D1D5DB",
+        )
+        init_split_engine = self.last_params.get('split_engine', self.last_params.get('vad_engine', 'auto'))
+        self.option_split_engine.set(self._split_engine_value_to_label(init_split_engine))
+        self.option_split_engine.pack(side=tk.RIGHT)
+
         # F0 专属参数容器
         self.f0_params_container = ctk.CTkFrame(self.params_content_frame, fg_color="transparent")
         self.f0_params_container.pack(fill=tk.X)
