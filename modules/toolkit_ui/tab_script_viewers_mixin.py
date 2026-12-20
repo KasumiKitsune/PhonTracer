@@ -727,13 +727,19 @@ class ScriptResultViewersMixin:
         if ext == ".xlsx":
             import pandas as pd
             df = pd.DataFrame(rows, columns=cols if cols else None)
-            df.to_excel(dest_path, index=False)
+            with pd.ExcelWriter(
+                dest_path,
+                engine="xlsxwriter",
+                engine_kwargs={"options": {"strings_to_formulas": False}},
+            ) as writer:
+                df.to_excel(writer, index=False)
         else:
+            from modules.export_service.spreadsheet_security import sanitize_csv_row
             with open(dest_path, "w", encoding="utf-8-sig", newline="") as f:
                 writer = csv.writer(f)
                 if cols:
-                    writer.writerow(cols)
-                writer.writerows(rows)
+                    writer.writerow(sanitize_csv_row(cols))
+                writer.writerows(sanitize_csv_row(r) for r in rows)
         self.append_script_log(f"已另存数据表至：{dest_path}\n")
         return dest_path
 
@@ -958,11 +964,12 @@ class ScriptResultViewersMixin:
             cols_list = list(tbl_res.columns or [])
             rows_list = [list(r) for r in (tbl_res.rows or [])]
             try:
+                from modules.export_service.spreadsheet_security import sanitize_csv_row
                 with open(table_path, "w", encoding="utf-8-sig", newline="") as f:
                     writer = csv.writer(f)
                     if cols_list:
-                        writer.writerow(cols_list)
-                    writer.writerows(rows_list)
+                        writer.writerow(sanitize_csv_row(cols_list))
+                    writer.writerows(sanitize_csv_row(r) for r in rows_list)
                 output_records.append({
                     "type": "table",
                     "title": tbl_res.title,
