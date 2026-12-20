@@ -1,5 +1,9 @@
 import sys
 
+if __name__ == "__main__" and len(sys.argv) >= 2 and sys.argv[1] == "--phontracer-script-worker":
+    from modules.scripting.worker_main import main as _script_worker_main
+    raise SystemExit(_script_worker_main(sys.argv[2:]))
+
 # 打包版通过双击 .teproj 启动时，工程路径只会出现在进程初始参数里。
 # 这里尽早复制一份，避免启动界面、运行时钩子或后续初始化过程意外改动 sys.argv。
 STARTUP_ARGS = sys.argv[1:].copy()

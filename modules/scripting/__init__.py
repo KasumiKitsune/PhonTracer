@@ -68,6 +68,13 @@ from .prompt_templates import (
     _build_code_skeleton,
     _build_data_process_detail_appendix,
 )
+from .ipc_protocol import SerializedFigure
+from .safe_proxies import (
+    SafeModuleProxy,
+    SafeScriptContextProxy,
+    is_allowed_module_name,
+    wrap_module_proxy,
+)
 from .sandbox_runner import (
     ALLOWED_BUILTINS,
     ALLOWED_IMPORT_ROOTS,
@@ -119,7 +126,10 @@ __all__ = [
     "SCRIPT_META_NAME_KEYS",
     "SCRIPT_PROMPT_KEY_ALIASES",
     "SPECTROGRAM_SCRIPT_GUIDE",
+    "SafeModuleProxy",
+    "SafeScriptContextProxy",
     "ScriptContext",
+    "SerializedFigure",
     "TableResult",
     "VALID_SCRIPT_PROMPT_KEYS",
     "_ALLOWED_IMPORT_ROOTS",
@@ -180,6 +190,7 @@ __all__ = [
     "generate_ai_prompt",
     "get_default_script_params",
     "get_f0_normalization_bounds",
+    "is_allowed_module_name",
     "normalize_formants",
     "parse_script_metadata_comments",
     "plot_spectrogram_grid",
@@ -188,4 +199,5 @@ __all__ = [
     "strip_markdown_code_fence",
     "validate_and_normalize_script_prompt_params",
     "validate_ast",
+    "wrap_module_proxy",
 ]

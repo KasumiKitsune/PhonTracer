@@ -81,6 +81,10 @@ class PhonTracerCLI(
 
 def main(argv=None):
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    # Handle isolated custom-script worker invocation in frozen builds.
+    if raw_argv and raw_argv[0] == "--phontracer-script-worker":
+        from modules.scripting.worker_main import main as _script_worker_main
+        return _script_worker_main(raw_argv[1:])
     # Clean UTF-8 BOM from every startup argument token
     raw_argv = [
         a.lstrip('\ufeff\ufffe\u200b') if isinstance(a, str) else a

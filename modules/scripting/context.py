@@ -36,6 +36,7 @@ from .models import (
     configure_matplotlib_chinese_font,
     get_f0_normalization_bounds,
 )
+from .safe_proxies import wrap_module_proxy
 from .snapshot import (
     DatasetSnapshot,
     _GLOBAL_PROJECT_JSON_CACHE,
@@ -49,7 +50,16 @@ class ScriptContext:
     """
     传递给脚本 run(ctx) 函数的上下文对象。
     """
-    def __init__(self, dataset_items, cancel_event=None, teproj_path=None, params=None):
+    def __init__(
+        self,
+        dataset_items,
+        cancel_event=None,
+        teproj_path=None,
+        params=None,
+        _audio_dir=None,
+        _audio_manifest=None,
+        _cancel_file=None,
+    ):
         import numpy as np
         import matplotlib.pyplot as plt
         import scipy
@@ -61,14 +71,17 @@ class ScriptContext:
 
         configure_matplotlib_chinese_font()
         self.dataset = DatasetSnapshot(dataset_items) if not isinstance(dataset_items, DatasetSnapshot) else dataset_items
-        self.np = np
-        self.pd = pd
-        self.plt = plt
-        self.scipy = scipy
-        self.parselmouth = _pm
+        self.np = wrap_module_proxy(np)
+        self.pd = wrap_module_proxy(pd) if pd is not None else None
+        self.plt = wrap_module_proxy(plt)
+        self.scipy = wrap_module_proxy(scipy)
+        self.parselmouth = wrap_module_proxy(_pm)
         self.params = dict(params or {})
         self._teproj_path = teproj_path
         self._cancel_event = cancel_event
+        self._cancel_file = _cancel_file
+        self._audio_dir = _audio_dir
+        self._audio_manifest = _audio_manifest
         self._logs = []
         self._project_json_cache = {}
         self._long_sound_cache = OrderedDict()
@@ -211,14 +224,64 @@ class ScriptContext:
         label = item.get("label", "")
         raise ValueError(f"工程中找不到目标条目：speaker_id={speaker_id}, item_id={item_id}, label={label}")
 
+    def _load_scoped_sound_file(self, audio_file):
+        if not self._audio_dir or not audio_file:
+            raise ValueError("当前脚本上下文没有可用的受控音频句柄。")
+        if "/" in audio_file or "\\" in audio_file or ".." in audio_file or os.path.isabs(audio_file):
+            raise ValueError(f"受控音频句柄路径非法：{audio_file}")
+        cache_key = ("scoped", self._audio_dir, audio_file)
+        if cache_key in self._long_sound_cache:
+            self._long_sound_cache.move_to_end(cache_key)
+            return self._long_sound_cache[cache_key]
+        full_path = os.path.join(self._audio_dir, audio_file)
+        if not os.path.isfile(full_path):
+            raise FileNotFoundError(f"找不到受控音频资源：{audio_file}")
+        snd = self.parselmouth.Sound(full_path)
+        self._long_sound_cache[cache_key] = snd
+        while len(self._long_sound_cache) > _MAX_GLOBAL_SOUND_CACHE:
+            self._long_sound_cache.popitem(last=False)
+        return snd
+
     def load_item_sound(self, item, padding=0.0):
         """
-        从当前 .teproj 中受控读取条目音频，返回 parselmouth.Sound。
+        从当前 .teproj（或受控临时音频句柄）中受控读取条目音频，返回 parselmouth.Sound。
         独立音频优先读取条目 path；长音频条目会按 start/end 提取当前片段。
         """
+        if not isinstance(item, dict):
+            raise ValueError("load_item_sound 需要传入 ctx.dataset.items 中的条目字典。")
+        padding = max(0.0, _coerce_time(padding, 0.0))
+
+        if self._audio_manifest is not None:
+            speaker_id = item.get("speaker_id")
+            item_id = item.get("item_id")
+            by_pair = self._audio_manifest.get("by_pair") or {}
+            by_item = self._audio_manifest.get("by_item") or {}
+            entry = by_pair.get(f"{speaker_id}::{item_id}") or by_item.get(str(item_id))
+            if not entry:
+                label = item.get("label", "")
+                raise ValueError(f"工程中找不到目标条目：speaker_id={speaker_id}, item_id={item_id}, label={label}")
+            audio_file = entry.get("audio_file")
+            if not audio_file:
+                raise ValueError(f"条目 {entry.get('label', '')} 缺少可用音频资源。")
+            snd = self._load_scoped_sound_file(audio_file)
+            total = float(snd.get_total_duration())
+            start = _coerce_time(entry.get("start"), 0.0) if entry.get("start") is not None else 0.0
+            end = _coerce_time(entry.get("end"), total) if entry.get("end") is not None else total
+            if entry.get("is_long_audio"):
+                from_time = max(0.0, start - padding)
+                to_time = min(total, end + padding)
+                if to_time <= from_time:
+                    raise ValueError(f"条目 {entry.get('label', '')} 的音频时间范围无效。")
+                return snd.extract_part(from_time=from_time, to_time=to_time)
+            if end > start and (start > 0.0 or end < total):
+                from_time = max(0.0, start - padding)
+                to_time = min(total, end + padding)
+                if to_time > from_time:
+                    return snd.extract_part(from_time=from_time, to_time=to_time)
+            return snd
+
         spk, project_item = self._project_item_for_snapshot(item)
         item_path = project_item.get("path")
-        padding = max(0.0, _coerce_time(padding, 0.0))
 
         if item_path:
             snd = self._load_sound_from_resource(item_path)
@@ -344,4 +407,8 @@ class ScriptContext:
 
     def is_cancelled(self):
         """脚本长循环中可调用，用于协作式响应用户取消。"""
-        return bool(self._cancel_event and self._cancel_event.is_set())
+        if self._cancel_event and self._cancel_event.is_set():
+            return True
+        if self._cancel_file and os.path.exists(self._cancel_file):
+            return True
+        return False

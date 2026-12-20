@@ -4,6 +4,12 @@ PhonTracer语音学标注与声学分析系统 V1.0 自定义脚本运行器（�
 """
 
 from .scripting.meta_parser import strip_markdown_code_fence
+from .scripting.safe_proxies import (
+    SafeModuleProxy,
+    SafeScriptContextProxy,
+    is_allowed_module_name,
+    wrap_module_proxy,
+)
 from .scripting.sandbox_runner import (
     ALLOWED_BUILTINS,
     ALLOWED_IMPORT_ROOTS,
@@ -35,6 +41,8 @@ __all__ = [
     "ALLOWED_IMPORT_ROOTS",
     "GAUSSIAN_KDE_ERROR_MSG",
     "SAFE_BUILTINS",
+    "SafeModuleProxy",
+    "SafeScriptContextProxy",
     "_ALLOWED_IMPORT_ROOTS",
     "_AST_FORBIDDEN_FUNCS",
     "_AST_FORBIDDEN_NAMES",
@@ -52,7 +60,9 @@ __all__ = [
     "coerce_script_params",
     "extract_script_params_schema",
     "get_default_script_params",
+    "is_allowed_module_name",
     "run_custom_script",
     "strip_markdown_code_fence",
     "validate_ast",
+    "wrap_module_proxy",
 ]

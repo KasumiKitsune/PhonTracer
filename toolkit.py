@@ -3,8 +3,14 @@ PhonTracer 语音学标注与声学分析系统 - 音频与数据处理工具箱
 通过 modules.toolkit_ui 的 6 个 Mixin 多继承组装 ToolkitApp。
 """
 import copy
+import multiprocessing
 import os
 import sys
+
+if __name__ == "__main__" and len(sys.argv) >= 2 and sys.argv[1] == "--phontracer-script-worker":
+    from modules.scripting.worker_main import main as _script_worker_main
+    raise SystemExit(_script_worker_main(sys.argv[2:]))
+
 import threading
 import traceback
 import tkinter as tk
@@ -134,5 +140,6 @@ __all__ = [
 ]
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     app = ToolkitApp()
     app.mainloop()

@@ -142,6 +142,7 @@ def import_script(file_path):
 
     new_id = str(uuid.uuid4())
     s_dict["id"] = new_id
+    s_dict["source"] = "imported"
 
     s_dir = get_scripts_dir()
     os.makedirs(s_dir, exist_ok=True)

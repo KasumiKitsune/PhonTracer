@@ -4,6 +4,7 @@ modules.toolkit_ui.tab_script_workbench_mixin: Tab 6 自定义脚本工作台上
 import os
 import sys
 import json
+import hashlib
 import re
 import copy
 import shutil
@@ -1324,8 +1325,67 @@ class ScriptWorkbenchMixin:
                 messagebox.showerror("错误", f"导出失败：{e}")
 
 
+    def _is_trusted_builtin_script(self, code):
+        from modules.scripting.builtin_scripts_catalog import DEFAULT_SCRIPTS
+
+        script_id = getattr(self, "selected_script_id", None)
+        if not script_id:
+            return False
+        builtin_map = {ds["id"]: ds for ds in DEFAULT_SCRIPTS}
+        builtin_def = builtin_map.get(script_id)
+        if not builtin_def:
+            return False
+        script_meta = next(
+            (s for s in getattr(self, "local_scripts", []) if s.get("id") == script_id),
+            None,
+        )
+        if script_meta and script_meta.get("source") == "imported":
+            return False
+        norm_current = strip_markdown_code_fence(code).strip()
+        norm_builtin = strip_markdown_code_fence(builtin_def.get("code", "")).strip()
+        return norm_current == norm_builtin
+
+    def _confirm_untrusted_script_execution(self, code):
+        if self._is_trusted_builtin_script(code):
+            return True
+
+        norm_code = strip_markdown_code_fence(code).strip()
+        code_hash = hashlib.sha256(norm_code.encode("utf-8")).hexdigest()
+        trusted_hashes = getattr(self, "_trusted_script_hashes", None)
+        if trusted_hashes is None:
+            trusted_hashes = set()
+            self._trusted_script_hashes = trusted_hashes
+        if code_hash in trusted_hashes:
+            return True
+
+        script_meta = next(
+            (s for s in getattr(self, "local_scripts", []) if s.get("id") == getattr(self, "selected_script_id", None)),
+            {},
+        ) or {}
+        script_name = script_meta.get("name") or "未命名自定义脚本"
+        origin_label = "外部导入脚本" if script_meta.get("source") == "imported" else "自定义/已修改的非内置脚本"
+
+        confirmed = messagebox.askyesno(
+            "安全确认：运行外部或自定义脚本",
+            f"即将运行{origin_label}：“{script_name}”。\n\n"
+            "该脚本将在隔离的子进程沙箱中以只读数据快照运行，并在超时或取消时被强制终止。\n"
+            "请确认您信任此脚本来源并已审阅其代码内容。\n\n"
+            "是否继续运行？",
+        )
+        if confirmed:
+            trusted_hashes.add(code_hash)
+            return True
+        return False
+
     def run_current_script(self):
         code = strip_markdown_code_fence(self.txt_script_code_preview.get("1.0", tk.END))
+        if not self._confirm_untrusted_script_execution(code):
+            if hasattr(self, "txt_script_log") and self.txt_script_log:
+                self.txt_script_log.configure(state="normal")
+                self.txt_script_log.insert(tk.END, "\n已取消运行未经信任确认的外部/自定义脚本。\n")
+                self.txt_script_log.configure(state="disabled")
+            return
+
         teproj_path = getattr(self, "loaded_teproj_path", None)
         ui_params = self.collect_script_params_from_ui()
         self.last_run_params = dict(ui_params)
@@ -1357,7 +1417,7 @@ class ScriptWorkbenchMixin:
 
         self.txt_script_log.configure(state="normal")
         self.txt_script_log.delete("1.0", tk.END)
-        self.txt_script_log.insert("1.0", "正在构建工程数据快照并运行自定义脚本...\n")
+        self.txt_script_log.insert("1.0", "正在构建工程数据快照并在隔离工作进程中运行自定义脚本...\n")
         if ui_params:
             self.txt_script_log.insert(tk.END, f"运行参数: {ui_params}\n")
         self.txt_script_log.configure(state="disabled")
@@ -1398,7 +1458,7 @@ class ScriptWorkbenchMixin:
         if getattr(self, "run_cancel_event", None):
             self.run_cancel_event.set()
             self.txt_script_log.configure(state="normal")
-            self.txt_script_log.insert(tk.END, "\n已请求中止脚本运行，脚本会在下一次检查取消状态时结束。\n")
+            self.txt_script_log.insert(tk.END, "\n已请求中止脚本运行，正在终止隔离脚本工作进程...\n")
             self.txt_script_log.configure(state="disabled")
 
 

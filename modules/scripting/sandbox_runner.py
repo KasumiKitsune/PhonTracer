@@ -6,27 +6,26 @@ PhonTracer 自定义脚本 AST 安全沙箱检查、声明式 PARAMS 解析与�
 import ast
 import builtins
 import os
+import shutil
+import string
+import subprocess
+import sys
+import tempfile
 import threading
+import time
 import traceback
+import types
 import matplotlib
 matplotlib.use("Agg", force=True)
 
 from .meta_parser import strip_markdown_code_fence
+from .safe_proxies import (
+    ALLOWED_IMPORT_ROOTS,
+    FORBIDDEN_REEXPORT_MODULE_NAMES,
+    is_allowed_module_name,
+    wrap_module_proxy,
+)
 
-ALLOWED_IMPORT_ROOTS = {
-    "collections",
-    "itertools",
-    "math",
-    "matplotlib",
-    "numpy",
-    "pandas",
-    "parselmouth",
-    "re",
-    "scipy",
-    "statistics",
-    "time",
-    "warnings",
-}
 _ALLOWED_IMPORT_ROOTS = ALLOWED_IMPORT_ROOTS
 
 _FORBIDDEN_IMPORT_ROOTS = {
@@ -231,10 +230,43 @@ class _SafeOSNamespace:
 def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
     if level != 0:
         raise ImportError("安全检查拦截：禁止使用相对导入")
-    root_name = str(name).split(".")[0]
-    if root_name not in ALLOWED_IMPORT_ROOTS:
-        raise ImportError(f"安全检查拦截：禁止在第一版脚本中导入库 '{name}'")
-    return builtins.__import__(name, globals, locals, fromlist, level)
+    mod_name = str(name or "").strip()
+    if mod_name == "parselmouth.praat" or mod_name.startswith("parselmouth.praat."):
+        raise ImportError(
+            "安全检查拦截：不允许导入 parselmouth.praat；请使用 ctx.load_item_sound 和 Sound.to_spectrogram 等受控接口。"
+        )
+    if not is_allowed_module_name(mod_name, allowed_roots=ALLOWED_IMPORT_ROOTS):
+        raise ImportError(f"安全检查拦截：禁止在第一版脚本中导入库 '{mod_name}'")
+
+    clean_fromlist = tuple(fromlist) if fromlist else ()
+    for item in clean_fromlist:
+        item_str = str(item)
+        if item_str == "*":
+            raise ImportError("安全检查拦截：禁止使用通配符导入 '*'")
+        if item_str.startswith("_"):
+            raise ImportError(f"安全检查拦截：禁止从 '{mod_name}' 导入私有成员 '{item_str}'")
+        if mod_name == "parselmouth" and item_str == "praat":
+            raise ImportError(
+                "安全检查拦截：不允许导入 parselmouth.praat；请使用 ctx.load_item_sound 和 Sound.to_spectrogram 等受控接口。"
+            )
+        if item_str in FORBIDDEN_REEXPORT_MODULE_NAMES:
+            raise ImportError(f"安全检查拦截：禁止从 '{mod_name}' 导入未授权模块 '{item_str}'")
+
+    mod = builtins.__import__(mod_name, globals, locals, clean_fromlist, level)
+
+    if clean_fromlist:
+        for item in clean_fromlist:
+            item_str = str(item)
+            if hasattr(mod, item_str):
+                attr = getattr(mod, item_str)
+                if isinstance(attr, types.ModuleType):
+                    resolved_name = getattr(attr, "__name__", "")
+                    if not is_allowed_module_name(resolved_name, allowed_roots=ALLOWED_IMPORT_ROOTS):
+                        raise ImportError(
+                            f"安全检查拦截：禁止从 '{mod_name}' 导入未授权模块 '{item_str}' ({resolved_name})"
+                        )
+
+    return wrap_module_proxy(mod, allowed_roots=ALLOWED_IMPORT_ROOTS)
 
 
 _PARAM_TYPE_ALIASES = {
@@ -477,9 +509,39 @@ GAUSSIAN_KDE_ERROR_MSG = (
 )
 
 
+def _validate_format_template_literal(template_str):
+    """
+    Validate a literal str.format template so it cannot traverse attributes
+    (e.g. `{0.__class__}`, `{x.attr}`) or subscripts (e.g. `{0[__globals__]}`).
+    """
+    formatter = string.Formatter()
+
+    def _check(tpl, depth=0):
+        if depth > 4:
+            raise ValueError("安全检查拦截：格式化字符串嵌套过深")
+        try:
+            parsed = list(formatter.parse(tpl))
+        except ValueError as exc:
+            raise ValueError(f"格式化字符串语法错误：{exc}") from exc
+        for _literal, field_name, format_spec, _conv in parsed:
+            if field_name is not None:
+                if "." in field_name or "[" in field_name or "]" in field_name:
+                    raise ValueError(
+                        f"安全检查拦截：禁止在 format 格式化字符串中使用属性或索引遍历 '{field_name}'"
+                    )
+                if field_name.startswith("_") or "__" in field_name:
+                    raise ValueError(
+                        f"安全限制: 禁止访问私有或双下划线属性 '{field_name}'"
+                    )
+            if format_spec:
+                _check(format_spec, depth + 1)
+
+    _check(template_str)
+
+
 def check_script_safety(code):
     """
-    通过 AST 抽象语法树检查脚本是否包含危险的 import 或函数调用。
+    通过 AST 抽象语法树检查脚本是否包含危险的 import、属性访问、格式化遍历或函数调用。
     """
     code = strip_markdown_code_fence(code)
     try:
@@ -497,23 +559,58 @@ def check_script_safety(code):
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
-            is_dunder = node.attr.startswith("__") and node.attr.endswith("__")
-            is_ctx_priv = isinstance(node.value, ast.Name) and node.value.id in ("ctx", "os") and node.attr.startswith("_")
-            if is_dunder or is_ctx_priv or node.attr in _AST_FORBIDDEN_PRIVATE_ATTRS:
+            if node.attr.startswith("_") or node.attr in _AST_FORBIDDEN_PRIVATE_ATTRS:
                 raise ValueError(f"安全限制: 禁止访问私有或双下划线属性 '{node.attr}'")
+            if node.attr == "praat":
+                raise ValueError(
+                    "安全检查拦截：不允许访问 parselmouth.praat；请使用 ctx.load_item_sound 和 Sound.to_spectrogram 等受控接口。"
+                )
+            if node.attr in FORBIDDEN_REEXPORT_MODULE_NAMES:
+                raise ValueError(f"安全检查拦截：禁止访问受限模块属性 '{node.attr}'")
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                name = alias.name.split('.')[0]
-                if name not in ALLOWED_IMPORT_ROOTS:
-                    raise ValueError(f"安全检查拦截：禁止在第一版脚本中导入库 '{alias.name}'")
+                full_name = alias.name
+                if full_name == "parselmouth.praat" or full_name.startswith("parselmouth.praat."):
+                    raise ValueError(
+                        "安全检查拦截：不允许导入 parselmouth.praat；请使用 ctx.load_item_sound 和 Sound.to_spectrogram 等受控接口。"
+                    )
+                if not is_allowed_module_name(full_name, allowed_roots=ALLOWED_IMPORT_ROOTS):
+                    raise ValueError(f"安全检查拦截：禁止在第一版脚本中导入库 '{full_name}'")
         elif isinstance(node, ast.ImportFrom):
+            if node.level and node.level != 0:
+                raise ValueError("安全检查拦截：禁止使用相对导入")
             if node.module:
-                name = node.module.split('.')[0]
-                if name not in ALLOWED_IMPORT_ROOTS:
+                if node.module == "parselmouth.praat" or node.module.startswith("parselmouth.praat."):
+                    raise ValueError(
+                        "安全检查拦截：第一版脚本不允许导入 parselmouth.praat；请使用 ctx.load_item_sound 和 Sound.to_spectrogram 等受控接口。"
+                    )
+                if not is_allowed_module_name(node.module, allowed_roots=ALLOWED_IMPORT_ROOTS):
                     raise ValueError(f"安全检查拦截：禁止在第一版脚本中导入库 '{node.module}'")
-                if node.module.startswith("parselmouth.praat"):
-                    raise ValueError("安全检查拦截：第一版脚本不允许导入 parselmouth.praat；请使用 ctx.load_item_sound 和 Sound.to_spectrogram 等受控接口。")
+                for alias in node.names:
+                    imported_name = alias.name
+                    if imported_name == "*":
+                        raise ValueError("安全检查拦截：禁止使用通配符导入 '*'")
+                    if imported_name.startswith("_"):
+                        raise ValueError(f"安全限制: 禁止导入私有或双下划线属性 '{imported_name}'")
+                    if node.module == "parselmouth" and imported_name == "praat":
+                        raise ValueError(
+                            "安全检查拦截：第一版脚本不允许导入 parselmouth.praat；请使用 ctx.load_item_sound 和 Sound.to_spectrogram 等受控接口。"
+                        )
+                    if imported_name in FORBIDDEN_REEXPORT_MODULE_NAMES:
+                        raise ValueError(
+                            f"安全检查拦截：禁止从 '{node.module}' 导入未授权模块或属性 '{imported_name}'"
+                        )
         elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "format_map":
+                raise ValueError("安全检查拦截：禁止调用 format_map 进行格式化属性遍历")
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "format":
+                if isinstance(node.func.value, ast.Constant) and isinstance(node.func.value.value, str):
+                    _validate_format_template_literal(node.func.value.value)
+                else:
+                    raise ValueError(
+                        "安全检查拦截：禁止对动态字符串或 str 类调用 .format()；请使用字面量模板或 f-string。"
+                    )
+
             name = call_name(node.func)
             short_name = name.split(".")[-1] if name else ""
             if short_name in _AST_FORBIDDEN_FUNCS:
@@ -521,137 +618,216 @@ def check_script_safety(code):
             if short_name in _AST_FORBIDDEN_PANDAS_IO:
                 raise ValueError(f"安全检查拦截：禁止在脚本中调用磁盘读取函数 '{short_name}'；请使用 ctx.dataset.to_point_table() 或 to_syllable_table()。")
             if short_name in _AST_FORBIDDEN_OUTPUT_CALLS:
-                # 放行对内存缓冲区 (如 bio / buf / buffer) 的 .write / .save
-                if short_name in ("write", "save") and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-                    if node.func.value.id.lower() in {"bio", "sio", "buf", "buffer", "bytes_io", "string_io", "mem_buf"}:
-                        continue
                 raise ValueError(f"安全检查拦截：禁止在脚本中直接调用输出/写入函数 '{short_name}'；请通过 ctx.figure(...) 或 ctx.table(...) 返回结果。")
 
 
 validate_ast = check_script_safety
 
 
+def _build_worker_command(request_path, response_path):
+    """Build worker subprocess command compatible with both source and PyInstaller frozen builds."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--phontracer-script-worker", request_path, response_path]
+    return [sys.executable, "-m", "modules.scripting.worker_main", request_path, response_path]
+
+
+def _build_worker_env(work_dir, tmp_dir):
+    """Build a stripped allowlisted environment for the isolated worker subprocess."""
+    env = {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "MPLBACKEND": "Agg",
+        "OPENBLAS_NUM_THREADS": "1",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "TMPDIR": tmp_dir,
+        "TEMP": tmp_dir,
+        "TMP": tmp_dir,
+    }
+
+    # Reuse a writable matplotlib cache dir to avoid rebuilding font cache per run
+    mpl_cache = os.environ.get("MPLCONFIGDIR")
+    if not mpl_cache:
+        mpl_cache = os.path.join(tempfile.gettempdir(), "phontracer_mpl_cache")
+        try:
+            os.makedirs(mpl_cache, exist_ok=True)
+        except OSError:
+            mpl_cache = tmp_dir
+    env["MPLCONFIGDIR"] = mpl_cache
+
+    if sys.platform == "win32":
+        for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "PROCESSOR_ARCHITECTURE"):
+            val = os.environ.get(key)
+            if val:
+                env[key] = val
+        env["USERPROFILE"] = work_dir
+        env["HOME"] = work_dir
+    else:
+        for key in ("PATH", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+            val = os.environ.get(key)
+            if val:
+                env[key] = val
+        env["HOME"] = work_dir
+
+    if not getattr(sys, "frozen", False):
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        env["PYTHONPATH"] = repo_root
+
+    return env
+
+
+def _terminate_process_cleanly(proc, grace_seconds=0.5):
+    """Enforce strict OS process termination: terminate() then kill() if still alive."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=grace_seconds)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=2.0)
+    except Exception:
+        pass
+
+
 def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj_path=None, params=None):
     """
-    运行自定义 Python 脚本。
+    在隔离的子进程沙箱中运行自定义 Python 脚本。
     :param code: 脚本源码
-    :param dataset_items: 只读数据集条目列表
+    :param dataset_items: 只读数据集条目列表（或 DatasetSnapshot）
     :param timeout: 超时时间（秒）
     :param cancel_event: 线程取消事件对象（可选）
-    :param teproj_path: 当前工程文件路径（可选，仅供 ctx 受控读取工程内音频）
+    :param teproj_path: 当前工程文件路径（可选，父进程仅提取受控临时音频句柄供子进程读取）
     :param params: 运行时覆盖参数字典（可选，自动合并脚本顶部 PARAMS 默认值）
     :return: (result, logs, error_message)
     """
-    logs = []
     code = strip_markdown_code_fence(code)
 
-    # 1. 静态安全检查
+    # 1. 静态安全检查（父进程快速拦截）
     try:
         check_script_safety(code)
     except Exception as e:
         return None, [f"安全检查失败: {e}"], str(e)
 
-    # 2. 解析并合并脚本参数，构造只读上下文
+    # 2. 解析并合并脚本参数
     resolved_params = coerce_script_params(code, params)
-    from .context import ScriptContext
-    ctx = ScriptContext(dataset_items, cancel_event=cancel_event, teproj_path=teproj_path, params=resolved_params)
 
-    # 3. 构造重定向的 print 函数以捕获 stdout
-    def custom_print(*args, sep=' ', end='\n'):
-        msg = sep.join(str(a) for a in args) + end
-        ctx.log(msg.rstrip('\r\n'))
+    # 兼容传入 DatasetSnapshot 或 list
+    if hasattr(dataset_items, "items") and isinstance(dataset_items.items, list):
+        raw_items = list(dataset_items.items)
+    else:
+        raw_items = list(dataset_items or [])
 
-    # 4. 执行作用域
-    safe_globals = {
-        "ctx": ctx,
-        "print": custom_print,
-        "os": _SafeOSNamespace(),
-        "__builtins__": {
-            **SAFE_BUILTINS,
-            "__import__": _safe_import,
-            "print": custom_print,
-        },
-    }
-    globals_dict = safe_globals
+    from .ipc_protocol import (
+        deserialize_script_response,
+        dumps_ipc_json,
+        loads_ipc_json,
+        prepare_scoped_audio_handles,
+    )
 
-    result_container = {}
-    exception_container = {}
-    thread_finished = threading.Event()
+    run_dir = tempfile.mkdtemp(prefix="phontracer_script_sandbox_")
+    proc = None
+    try:
+        work_dir = os.path.join(run_dir, "work")
+        tmp_dir = os.path.join(run_dir, "tmp")
+        audio_dir = os.path.join(run_dir, "audio")
+        artifacts_dir = os.path.join(run_dir, "artifacts")
+        os.makedirs(work_dir, exist_ok=True)
+        os.makedirs(tmp_dir, exist_ok=True)
+        os.makedirs(artifacts_dir, exist_ok=True)
 
-    def thread_target():
-        import matplotlib
-        matplotlib.use("Agg", force=True)
-        import matplotlib.pyplot as plt
-        figs_before = set(plt.get_fignums())
-        try:
-            # 编译并执行，首先在 globals 中定义脚本内容
-            compiled = compile(code, "<custom_script>", "exec")
-            exec(compiled, globals_dict)
+        audio_manifest = None
+        if teproj_path and os.path.exists(teproj_path):
+            audio_manifest = prepare_scoped_audio_handles(teproj_path, raw_items, audio_dir)
 
-            if "run" not in globals_dict:
-                raise ValueError("脚本中未定义 `def run(ctx):` 函数入口。")
+        request_path = os.path.join(run_dir, "request.json")
+        response_path = os.path.join(run_dir, "response.json")
+        cancel_file = os.path.join(run_dir, "cancel.flag")
 
-            run_func = globals_dict["run"]
-            if not callable(run_func):
-                raise ValueError("`run` 必须是可调用的函数。")
+        request_payload = {
+            "code": code,
+            "dataset_items": raw_items,
+            "params": resolved_params,
+            "timeout": float(timeout),
+            "audio_dir": audio_dir if audio_manifest is not None else None,
+            "audio_manifest": audio_manifest,
+            "artifacts_dir": artifacts_dir,
+            "cancel_file": cancel_file,
+        }
+        with open(request_path, "w", encoding="utf-8") as fh:
+            fh.write(dumps_ipc_json(request_payload))
 
-            # 运行入口函数
-            res = run_func(ctx)
-            result_container["result"] = res
-        except SystemExit:
-            exception_container["error"] = "用户取消或脚本运行超时"
-        except Exception as e:
-            exception_container["error"] = str(e)
-            exception_container["traceback"] = traceback.format_exc()
-        finally:
-            # 清理脚本运行期间产生的、未通过 FigureResult 返回的孤儿 Figure，防止内存泄漏与并发竞态 (BUG-S07)
-            try:
-                from .models import FigureResult
-                res_obj = result_container.get("result")
-                res_list = res_obj if isinstance(res_obj, list) else ([res_obj] if res_obj is not None else [])
-                kept_figs = {r.fig for r in res_list if isinstance(r, FigureResult) and getattr(r, "fig", None) is not None}
-                if cancel_event and cancel_event.is_set():
-                    kept_figs = set()
-                for fnum in list(plt.get_fignums()):
-                    if fnum not in figs_before:
-                        fig_obj = plt.figure(fnum)
-                        if fig_obj not in kept_figs:
-                            plt.close(fig_obj)
-            except Exception:
-                pass
-            thread_finished.set()
+        cmd = _build_worker_command(request_path, response_path)
+        env = _build_worker_env(work_dir, tmp_dir)
 
-    # 5. 启动后台线程执行
-    t = threading.Thread(target=thread_target)
-    t.daemon = True
-    t.start()
+        popen_kwargs = {
+            "cwd": work_dir,
+            "env": env,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+        }
+        if sys.platform == "win32":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-    # 6. 等待超时或取消
-    check_interval = 0.1
-    elapsed = 0.0
-    cancelled = False
+        proc = subprocess.Popen(cmd, **popen_kwargs)
 
-    while elapsed < timeout:
-        if thread_finished.is_set():
-            break
-        if cancel_event and cancel_event.is_set():
-            cancelled = True
-            break
-        thread_finished.wait(check_interval)
-        elapsed += check_interval
+        deadline = time.monotonic() + max(0.1, float(timeout))
+        poll_interval = 0.05
+        cancelled = False
+        timed_out = False
 
-    if not thread_finished.is_set():
+        while True:
+            if proc.poll() is not None:
+                break
+            if cancel_event and cancel_event.is_set():
+                cancelled = True
+                try:
+                    with open(cancel_file, "w", encoding="utf-8") as cf:
+                        cf.write("1")
+                except OSError:
+                    pass
+                _terminate_process_cleanly(proc)
+                break
+            if time.monotonic() >= deadline:
+                timed_out = True
+                _terminate_process_cleanly(proc)
+                break
+            time.sleep(poll_interval)
+
         if cancelled:
-            return None, ctx._logs, "运行已请求取消。为了保护主程序稳定，第一版不会强制杀死正在执行的 Python 线程；请让脚本尽快自然结束。"
-        else:
-            return None, ctx._logs, f"运行超时：脚本执行时间超过了限时 {timeout} 秒。为了保护主程序稳定，第一版不会强制杀死正在执行的 Python 线程；请等待它自然结束，或重启工具箱以彻底释放这次脚本占用的计算资源。"
+            return None, [], "运行已取消：隔离脚本工作进程已安全终止。"
 
-    if "error" in exception_container:
-        tb = exception_container.get("traceback", "")
-        err_msg = exception_container["error"]
-        if tb:
-            return None, ctx._logs, f"脚本运行出错：\n{err_msg}\n\n堆栈信息：\n{tb}"
-        else:
-            return None, ctx._logs, f"脚本运行出错：{err_msg}"
+        if timed_out:
+            return None, [], f"运行超时：脚本执行时间超过了限时 {timeout} 秒，隔离脚本工作进程已被强制终止。"
 
-    return result_container.get("result"), ctx._logs, None
+        stderr_text = ""
+        try:
+            _out, err_bytes = proc.communicate(timeout=1.0)
+            if err_bytes:
+                stderr_text = err_bytes.decode("utf-8", errors="replace").strip()
+        except Exception:
+            pass
+
+        if not os.path.isfile(response_path):
+            detail = f"\n{stderr_text}" if stderr_text else ""
+            return None, [], f"脚本运行出错：隔离工作进程异常退出（退出码 {proc.returncode}）。{detail}"
+
+        try:
+            with open(response_path, "r", encoding="utf-8") as fh:
+                response_data = loads_ipc_json(fh.read())
+            return deserialize_script_response(response_data, artifacts_dir)
+        except Exception as exc:
+            return None, [], f"脚本 IPC 响应校验失败：{exc}"
+    finally:
+        _terminate_process_cleanly(proc)
+        shutil.rmtree(run_dir, ignore_errors=True)
