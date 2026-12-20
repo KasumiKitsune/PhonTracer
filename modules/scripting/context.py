@@ -17,6 +17,11 @@ except ImportError:
     _sys.modules.setdefault("parselmouth", parselmouth)
     _sys.modules.setdefault("parselmouth.praat", parselmouth.praat)
 
+from ..storage import archive_security
+from ..storage.archive_security import (
+    safe_read_zip_member,
+    validate_project_archive_members,
+)
 from .acoustic_operators import (
     _draw_formant_arrows,
     _extract_waveform_for_analysis,
@@ -121,11 +126,16 @@ class ScriptContext:
 
         norm_path = _normalize_audio_resource_path(rel_path)
         with zipfile.ZipFile(self._teproj_path, "r") as zf:
+            validate_project_archive_members(zf)
             member_lookup = _build_zip_member_lookup(zf)
             member = member_lookup.get(norm_path)
             if not member:
                 raise FileNotFoundError(f"工程中找不到音频资源：{norm_path}")
-            return zf.read(member)
+            return safe_read_zip_member(
+                zf,
+                member,
+                max_bytes=archive_security.MAX_SINGLE_MEMBER_BYTES,
+            )
 
     def _load_sound_from_resource(self, rel_path):
         norm_path = _normalize_audio_resource_path(rel_path)
@@ -180,8 +190,13 @@ class ScriptContext:
 
         if project_data is None:
             with zipfile.ZipFile(self._teproj_path, "r") as zf:
+                validate_project_archive_members(zf)
                 try:
-                    raw = zf.read("project.json")
+                    raw = safe_read_zip_member(
+                        zf,
+                        "project.json",
+                        max_bytes=archive_security.MAX_PROJECT_JSON_BYTES,
+                    )
                 except KeyError as exc:
                     raise ValueError("工程文件缺少 project.json，无法读取音频。") from exc
             project_data = json.loads(raw.decode("utf-8"))

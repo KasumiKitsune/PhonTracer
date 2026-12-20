@@ -418,3 +418,105 @@ def test_split_project_prunes_unreferenced_audio_resources(tmp_path):
     assert spk_out["pending_batch_paths"] == ["audio/a.wav"]
     assert "audio/a.wav" in names
     assert "audio/b.wav" not in names
+
+
+def test_extract_project_rejects_streamed_oversized_single_and_total_members(tmp_path, monkeypatch):
+    from modules.storage import archive_security
+    from modules.storage.archive_security import ArchiveSecurityError
+    from modules.storage.project_patcher import _extract_project
+
+    archive = tmp_path / "oversized.teproj"
+    _write_project(
+        archive,
+        _minimal_project(),
+        {
+            "audio/a.wav": b"A" * 1024,
+            "audio/b.wav": b"B" * 1024,
+        },
+    )
+
+    # Single-member limit enforced even if header file_size is spoofed smaller.
+    monkeypatch.setattr(archive_security, "MAX_SINGLE_MEMBER_BYTES", 512)
+    monkeypatch.setattr(archive_security, "MAX_TOTAL_UNCOMPRESSED_BYTES", 4096)
+
+    orig_open = zipfile.ZipFile
+
+    import copy
+
+    class SpoofedZipFile(orig_open):
+        def infolist(self):
+            out = []
+            for info in super().infolist():
+                clone = copy.copy(info)
+                if clone.filename == "audio/a.wav":
+                    clone.file_size = 64
+                out.append(clone)
+            return out
+
+        def open(self, name, mode="r", pwd=None, *, force_zip64=False):
+            target = name.filename if isinstance(name, zipfile.ZipInfo) else name
+            return super().open(target, mode=mode, pwd=pwd, force_zip64=force_zip64)
+
+    monkeypatch.setattr("modules.storage.project_patcher.zipfile.ZipFile", SpoofedZipFile)
+    out_single = tmp_path / "out_single"
+    with pytest.raises(ArchiveSecurityError, match="安全上限"):
+        _extract_project(str(archive), str(out_single))
+    assert not (out_single / "audio" / "a.wav").exists()
+
+    # Total uncompressed limit enforced across multiple members.
+    monkeypatch.setattr("modules.storage.project_patcher.zipfile.ZipFile", orig_open)
+    monkeypatch.setattr(archive_security, "MAX_SINGLE_MEMBER_BYTES", 2048)
+    monkeypatch.setattr(archive_security, "MAX_TOTAL_UNCOMPRESSED_BYTES", 1500)
+    out_total = tmp_path / "out_total"
+    with pytest.raises(ArchiveSecurityError, match="安全上限"):
+        _extract_project(str(archive), str(out_total))
+
+
+def test_build_dataset_snapshot_and_script_context_enforce_member_limits(tmp_path, monkeypatch):
+    import io
+    from modules.scripting.context import ScriptContext
+    from modules.storage import archive_security
+    from modules.storage.archive_security import ArchiveSecurityError
+
+    npz_buf = io.BytesIO()
+    np.savez(npz_buf, xs=np.linspace(0.0, 0.4, 100), freqs=np.full(100, 210.0))
+    npz_bytes = npz_buf.getvalue()
+
+    project = _minimal_project()
+    item = project["speakers"]["spk1"]["items"]["item1"]
+    item["path"] = "audio/item.wav"
+    item["pitch_data_file"] = "data/pitch.npz"
+    archive = tmp_path / "bounded.teproj"
+    _write_project(
+        archive,
+        project,
+        {
+            "audio/item.wav": b"RIFF" + b"\x00" * 512,
+            "data/pitch.npz": npz_bytes,
+        },
+    )
+
+    # Normal archive succeeds.
+    items = build_dataset_snapshot(str(archive))
+    assert len(items) == 1
+    assert len(items[0]["pitch"]["freqs"]) == 100
+
+    # Oversized project.json is rejected by both build_dataset_snapshot and ScriptContext.
+    monkeypatch.setattr(archive_security, "MAX_PROJECT_JSON_BYTES", 64)
+    with pytest.raises(ArchiveSecurityError, match="安全上限"):
+        build_dataset_snapshot(str(archive))
+
+    ctx = ScriptContext([], teproj_path=str(archive))
+    with pytest.raises(ArchiveSecurityError, match="安全上限"):
+        ctx._project_item_for_snapshot({"speaker_id": "spk1", "item_id": "item1"})
+
+    # Oversized .npz cache is rejected by build_dataset_snapshot.
+    monkeypatch.setattr(archive_security, "MAX_PROJECT_JSON_BYTES", 20 * 1024 * 1024)
+    monkeypatch.setattr(archive_security, "MAX_CACHE_MEMBER_BYTES", 64)
+    with pytest.raises(ArchiveSecurityError, match="安全上限"):
+        build_dataset_snapshot(str(archive))
+
+    # Oversized audio member is rejected by ScriptContext._read_audio_resource.
+    monkeypatch.setattr(archive_security, "MAX_SINGLE_MEMBER_BYTES", 128)
+    with pytest.raises(ArchiveSecurityError, match="安全上限"):
+        ctx._read_audio_resource("audio/item.wav")
