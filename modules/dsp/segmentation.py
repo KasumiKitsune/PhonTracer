@@ -146,6 +146,50 @@ def _extract_padded_window_f32(
     return pcm, sr, pad_start, pad_end
 
 
+def _normalize_pitch_arrays(xs: Any, freqs: Any) -> Tuple[np.ndarray, np.ndarray]:
+    """将输入 pitch 时间戳与频率安全规范为等长一维 float64 数组。"""
+    if xs is None or freqs is None:
+        empty = np.empty(0, dtype=float)
+        return empty, empty
+    xs_arr = np.asarray(xs, dtype=float)
+    freqs_arr = np.asarray(freqs, dtype=float)
+    if xs_arr.ndim != 1:
+        xs_arr = xs_arr.ravel()
+    if freqs_arr.ndim != 1:
+        freqs_arr = freqs_arr.ravel()
+    n = min(len(xs_arr), len(freqs_arr))
+    if n == 0:
+        empty = np.empty(0, dtype=float)
+        return empty, empty
+    return xs_arr[:n], freqs_arr[:n]
+
+
+def _slice_voiced_pitch_xs(xs: Any, freqs: Any, start: float, end: float) -> np.ndarray:
+    """使用二分查找切片 [start, end] 区间内的有效有声基频时间戳（O(log M)）。"""
+    xs_arr, freqs_arr = _normalize_pitch_arrays(xs, freqs)
+    if len(xs_arr) == 0 or start > end:
+        return np.empty(0, dtype=float)
+    lo = int(np.searchsorted(xs_arr, start, side="left"))
+    hi = int(np.searchsorted(xs_arr, end, side="right"))
+    if lo >= hi:
+        return np.empty(0, dtype=float)
+    local_xs = xs_arr[lo:hi]
+    local_freqs = freqs_arr[lo:hi]
+    return local_xs[local_freqs > 0]
+
+
+def _nearest_index_sorted(arr: np.ndarray, value: float) -> int:
+    """在升序数组中查找距 value 最近的下标，等距时优先取左侧邻居以匹配 np.argmin。"""
+    pos = int(np.searchsorted(arr, value, side="left"))
+    if pos <= 0:
+        return 0
+    if pos >= len(arr):
+        return len(arr) - 1
+    if abs(arr[pos - 1] - value) <= abs(arr[pos] - value):
+        return pos - 1
+    return pos
+
+
 def detect_vowel_onset(snd: parselmouth.Sound, rough_start: float, rough_end: float) -> float:
     """
     智能元音起始点 (VOP) 检测：
@@ -450,6 +494,8 @@ def core_microscopic_vowel_nucleus(
             xs = global_pitch_or_arrays.xs()
             freqs = global_pitch_or_arrays.selected_array["frequency"]
 
+        xs_arr, freqs_arr = _normalize_pitch_arrays(xs, freqs)
+
         part = (
             snd.extract_part(from_time=t_min, to_time=t_max)
             if t_min != 0 or t_max != snd.get_total_duration()
@@ -468,8 +514,8 @@ def core_microscopic_vowel_nucleus(
         int_vals = intensity.values[0]
 
         abs_int_xs = t_min + int_xs
-        if len(xs) >= 2:
-            valid_freqs_interp = np.interp(abs_int_xs, xs, freqs, left=0, right=0)
+        if len(xs_arr) >= 2:
+            valid_freqs_interp = np.interp(abs_int_xs, xs_arr, freqs_arr, left=0, right=0)
         else:
             valid_freqs_interp = np.zeros_like(abs_int_xs)
 
@@ -496,10 +542,10 @@ def core_microscopic_vowel_nucleus(
             trim_xs = trim_part.xs()
             final_s, final_e = trim_bounds_by_amplitude(temp_s, temp_e, trim_xs, vals)
 
-        valid_pitch_xs = [x for x, f in zip(xs, freqs) if f > 0 and final_s <= x <= final_e]
+        valid_pitch_xs = _slice_voiced_pitch_xs(xs_arr, freqs_arr, final_s, final_e)
         if len(valid_pitch_xs) >= 2:
-            final_s = valid_pitch_xs[0]
-            final_e = valid_pitch_xs[-1]
+            final_s = float(valid_pitch_xs[0])
+            final_e = float(valid_pitch_xs[-1])
 
         return final_s, final_e, temp_s, temp_e
     except Exception:
@@ -536,10 +582,10 @@ def recalculate_bounds_fast(
             trim_xs = trim_part.xs()
             final_s, final_e = trim_bounds_by_amplitude(temp_s, temp_e, trim_xs, vals)
 
-        valid_pitch_xs = [x for x, f in zip(xs, freqs) if f > 0 and final_s <= x <= final_e]
+        valid_pitch_xs = _slice_voiced_pitch_xs(xs, freqs, final_s, final_e)
         if len(valid_pitch_xs) >= 2:
-            final_s = valid_pitch_xs[0]
-            final_e = valid_pitch_xs[-1]
+            final_s = float(valid_pitch_xs[0])
+            final_e = float(valid_pitch_xs[-1])
 
         return final_s, final_e
     except Exception:
@@ -720,17 +766,27 @@ def auto_split_inner_word(
                     confidence = min(confidence, 0.5)
 
             if pitch_data is not None:
-                p_xs = pitch_data.get("xs")
-                p_freqs = pitch_data.get("freqs")
-                if p_xs is not None and p_freqs is not None and len(p_xs) > 0:
-                    for k in range(len(splits_with_bounds) - 1):
-                        c_s, c_e = splits_with_bounds[k], splits_with_bounds[k + 1]
-                        mask = (p_xs >= c_s) & (p_xs <= c_e)
-                        seg_freqs = p_freqs[mask]
-                        active_ratio = float(np.sum(seg_freqs > 0) / len(seg_freqs)) if len(seg_freqs) > 0 else 0.0
-                        if active_ratio < 0.30:
-                            warnings.append("low_f0_coverage")
-                            confidence = min(confidence, 0.5)
+                p_xs_raw = pitch_data.get("xs")
+                p_freqs_raw = pitch_data.get("freqs")
+                if p_xs_raw is not None and p_freqs_raw is not None:
+                    p_xs = np.asarray(p_xs_raw, dtype=float)
+                    p_freqs = np.asarray(p_freqs_raw, dtype=float)
+                    n_p = min(len(p_xs), len(p_freqs))
+                    if n_p > 0:
+                        p_xs = p_xs[:n_p]
+                        p_freqs = p_freqs[:n_p]
+                        for k in range(len(splits_with_bounds) - 1):
+                            c_s, c_e = splits_with_bounds[k], splits_with_bounds[k + 1]
+                            lo = int(np.searchsorted(p_xs, c_s, side="left"))
+                            hi = int(np.searchsorted(p_xs, c_e, side="right"))
+                            seg_freqs = p_freqs[lo:hi]
+                            if len(seg_freqs) > 0:
+                                active_ratio = float(np.sum(np.isfinite(seg_freqs) & (seg_freqs > 0)) / len(seg_freqs))
+                            else:
+                                active_ratio = 0.0
+                            if active_ratio < 0.30:
+                                warnings.append("low_f0_coverage")
+                                confidence = min(confidence, 0.5)
 
             if output_meta is not None:
                 output_meta["split_warnings"] = list(set(warnings))
@@ -781,22 +837,48 @@ def auto_split_inner_word(
             def local_candidate_score(c):
                 dists = [abs(c - (t_min + (t_max - t_min) * (i / word_len))) for i in range(1, word_len)]
                 min_dist = min(dists)
-                idx = np.argmin(np.abs(xs - c))
+                idx = _nearest_index_sorted(xs, c)
                 energy = smoothed[idx]
                 return energy + 50.0 * (min_dist / (t_max - t_min))
 
             candidates = sorted(candidates, key=local_candidate_score)[:15]
             candidates.sort()
 
-        for combo in itertools.combinations(candidates, n_splits):
-            combo = list(combo)
+        p_xs_arr = None
+        p_freqs_arr = None
+        if pitch_data is not None:
+            tmp_xs, tmp_freqs = _normalize_pitch_arrays(
+                pitch_data.get("xs"),
+                pitch_data.get("freqs"),
+            )
+            if len(tmp_xs) > 0:
+                p_xs_arr = tmp_xs
+                p_freqs_arr = tmp_freqs
+
+        candidate_energy_costs = []
+        candidate_pitch_penalties = []
+        for c in candidates:
+            idx = _nearest_index_sorted(xs, c)
+            candidate_energy_costs.append(float(smoothed[idx]))
+            pitch_penalty = 0.0
+            if p_xs_arr is not None:
+                p_idx = _nearest_index_sorted(p_xs_arr, c)
+                if abs(p_xs_arr[p_idx] - c) < 0.015 and p_freqs_arr[p_idx] > 0:
+                    pitch_penalty = 15.0
+            candidate_pitch_penalties.append(pitch_penalty)
+
+        duration = t_max - t_min
+        t_refs = [t_min + duration * ((i + 1) / word_len) for i in range(n_splits)]
+
+        for combo_indices in itertools.combinations(range(len(candidates)), n_splits):
+            combo = [candidates[c_idx] for c_idx in combo_indices]
             cost = 0.0
 
             splits_with_bounds = [t_min] + combo + [t_max]
             segment_dur_penalty = 0.0
             for k in range(len(splits_with_bounds) - 1):
                 d = splits_with_bounds[k + 1] - splits_with_bounds[k]
-                ratio = d / (t_max - t_min)
+                ratio = d / duration
                 if d < 0.08:
                     segment_dur_penalty += 10000.0
                 elif ratio < (0.4 / word_len):
@@ -806,21 +888,13 @@ def auto_split_inner_word(
 
             cost += segment_dur_penalty
 
-            for i, s in enumerate(combo):
-                t_ref = t_min + (t_max - t_min) * ((i + 1) / word_len)
-                dist_cost = 100.0 * ((s - t_ref) / (t_max - t_min)) ** 2
+            for i, c_idx in enumerate(combo_indices):
+                s = candidates[c_idx]
+                dist_cost = 100.0 * ((s - t_refs[i]) / duration) ** 2
                 cost += dist_cost
-
-                idx = np.argmin(np.abs(xs - s))
-                cost += smoothed[idx]
-
-                if pitch_data is not None:
-                    p_xs = pitch_data.get("xs")
-                    p_freqs = pitch_data.get("freqs")
-                    if p_xs is not None and p_freqs is not None and len(p_xs) > 0:
-                        p_idx = np.argmin(np.abs(p_xs - s))
-                        if abs(p_xs[p_idx] - s) < 0.015 and p_freqs[p_idx] > 0:
-                            cost += 15.0
+                cost += candidate_energy_costs[c_idx]
+                if candidate_pitch_penalties[c_idx]:
+                    cost += candidate_pitch_penalties[c_idx]
 
             if cost < best_cost:
                 best_cost = cost
@@ -839,7 +913,7 @@ def auto_split_inner_word(
             splits_with_bounds = [t_min] + splits + [t_max]
             for k in range(len(splits_with_bounds) - 1):
                 d = splits_with_bounds[k + 1] - splits_with_bounds[k]
-                ratio = d / (t_max - t_min)
+                ratio = d / duration
                 if d < 0.08:
                     warnings.append("tiny_segment")
                     confidence = min(confidence, 0.4)
@@ -850,21 +924,19 @@ def auto_split_inner_word(
                     warnings.append("imbalanced_duration")
                     confidence = min(confidence, 0.5)
 
-            if pitch_data is not None:
-                p_xs = pitch_data.get("xs")
-                p_freqs = pitch_data.get("freqs")
-                if p_xs is not None and p_freqs is not None and len(p_xs) > 0:
-                    for k in range(len(splits_with_bounds) - 1):
-                        c_s, c_e = splits_with_bounds[k], splits_with_bounds[k + 1]
-                        mask = (p_xs >= c_s) & (p_xs <= c_e)
-                        seg_freqs = p_freqs[mask]
-                        if len(seg_freqs) > 0:
-                            active_ratio = np.sum(seg_freqs > 0) / len(seg_freqs)
-                        else:
-                            active_ratio = 0.0
-                        if active_ratio < 0.30:
-                            warnings.append("low_f0_coverage")
-                            confidence = min(confidence, 0.5)
+            if p_xs_arr is not None:
+                for k in range(len(splits_with_bounds) - 1):
+                    c_s, c_e = splits_with_bounds[k], splits_with_bounds[k + 1]
+                    lo = int(np.searchsorted(p_xs_arr, c_s, side="left"))
+                    hi = int(np.searchsorted(p_xs_arr, c_e, side="right"))
+                    seg_freqs = p_freqs_arr[lo:hi]
+                    if len(seg_freqs) > 0:
+                        active_ratio = np.sum(seg_freqs > 0) / len(seg_freqs)
+                    else:
+                        active_ratio = 0.0
+                    if active_ratio < 0.30:
+                        warnings.append("low_f0_coverage")
+                        confidence = min(confidence, 0.5)
 
         if output_meta is not None:
             output_meta["split_warnings"] = list(set(warnings))
@@ -937,8 +1009,7 @@ def auto_split_to_chars_bounds(
         try:
             if c_e - c_s > 0.01:
                 if cached_xs is not None and cached_freqs is not None and len(cached_xs) > 0:
-                    mask = (cached_xs >= c_s) & (cached_xs <= c_e) & (cached_freqs > 0)
-                    valid_xs = cached_xs[mask]
+                    valid_xs = _slice_voiced_pitch_xs(cached_xs, cached_freqs, c_s, c_e)
                     if len(valid_xs) >= 2:
                         v_start, v_end = float(valid_xs[0]), float(valid_xs[-1])
                         chars_bounds.append([v_start, v_end])

@@ -171,7 +171,13 @@ _AST_FORBIDDEN_PRIVATE_ATTRS = {
     "_teproj_path",
     "_logs",
     "_long_sound_cache",
+    "_max_sound_cache",
     "_project_json_cache",
+    "_zip_file",
+    "_zip_member_lookup",
+    "_zip_cache_token",
+    "_get_open_zip_and_lookup",
+    "_decode_wav_bytes_in_memory",
     "_read_audio_resource",
     "_load_sound_from_resource",
     "_project_item_for_snapshot",
@@ -604,6 +610,10 @@ def run_custom_script(code, dataset_items, timeout=30, cancel_event=None, teproj
             exception_container["error"] = str(e)
             exception_container["traceback"] = traceback.format_exc()
         finally:
+            try:
+                ctx.close()
+            except Exception:
+                pass
             # 清理脚本运行期间产生的、未通过 FigureResult 返回的孤儿 Figure，防止内存泄漏与并发竞态 (BUG-S07)
             try:
                 from .models import FigureResult
