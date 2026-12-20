@@ -4,6 +4,7 @@ import threading
 import tkinter as tk
 import customtkinter as ctk
 from modules.project_manager import read_project_metadata_from_archive
+from modules.version import APP_NAME, __version__
 from modules.ui_widgets import (
     configure_dialog_shell,
     build_dialog_footer,

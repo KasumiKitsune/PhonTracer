@@ -35,6 +35,16 @@ def test_format_window_title_main_and_toolkit():
     assert toolkit_sub == f"{APP_NAME} 工具箱 V{__version__} - 导出研究方法报告与数据档案"
 
 
+def test_dialog_compatibility_facades_export_version_constants():
+    import modules.project_import_dialog as pid
+    import modules.update_dialog as ud
+
+    assert ud.APP_NAME == APP_NAME
+    assert ud.__version__ == __version__
+    assert pid.APP_NAME == APP_NAME
+    assert pid.__version__ == __version__
+
+
 def test_static_audit_zero_hardcoded_v10_titles_and_no_missing_icon_keys():
     title_pattern = re.compile(r"\.title\([^\n]*V1\.0(?!\.\d)")
     missing_icon_pattern = re.compile(r'icons\.get\(["\'](?:excel|chart)["\']\)')

@@ -2,7 +2,7 @@ import tkinter as tk
 import customtkinter as ctk
 import webbrowser
 from modules.updater import save_ignored_version
-from modules.version import __version__
+from modules.version import APP_NAME, __version__
 from modules.ui_widgets import (
     configure_dialog_shell,
     build_dialog_footer,
