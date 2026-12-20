@@ -40,6 +40,7 @@ from modules.cli_app.io_utils import (
     _natural_sort_key,
     dumps_utf8,
 )
+from modules.storage.archive_security import build_confined_export_path
 from modules.data_utils import (
     build_five_point_chart,
     clean_str,
@@ -519,12 +520,18 @@ class CLIExportMixin:
                     if scope == "separate":
                         os.makedirs(out_file, exist_ok=True)
                         sep_files = []
+                        used_names = set()
                         for speaker in all_speakers:
                             data = exporter._extract_active_data([speaker])
                             if not data and fmt == "duration":
                                 data = exporter._extract_duration_only_entries([speaker])
                             if data:
-                                out_path = os.path.join(out_file, f"{speaker.name}_{fmt}{ext}")
+                                out_path = build_confined_export_path(
+                                    out_file,
+                                    speaker.name,
+                                    suffix=f"_{fmt}{ext}",
+                                    used_names=used_names,
+                                )
                                 written = exporter._export_dataset(data, out_path, ext) or [out_path]
                                 sep_files.extend(written)
                         self._emit(
@@ -642,9 +649,15 @@ class CLIExportMixin:
                 if target == "separate":
                     os.makedirs(out_file, exist_ok=True)
                     ft_files = []
+                    used_names = set()
                     for s in speakers_to_process:
                         if len(s.items) > 0:
-                            s_path = os.path.join(out_file, f"{s.name}_formant_table.xlsx")
+                            s_path = build_confined_export_path(
+                                out_file,
+                                s.name,
+                                suffix="_formant_table.xlsx",
+                                used_names=used_names,
+                            )
                             self._export_formant_table(s_path, [s])
                             ft_files.append(s_path)
                     self._emit(True, f"Exported formant_table separately to {out_file}", path=out_file, files=ft_files, format=fmt, scope="separate")
@@ -658,32 +671,41 @@ class CLIExportMixin:
 
             if target == "separate":
                 os.makedirs(out_file, exist_ok=True)
+                used_names = set()
                 for s in speakers_to_process:
                     s_struct = [
                         (grp, [iid for iid, item in s.items.items() if item.get("group") == grp and not item.get("is_excluded", False)])
                         for grp in getattr(s, "cli_groups", [])
                     ]
-                    s_out = os.path.join(out_file, f"{s.name}_{fmt}")
 
                     if fmt == "txt":
-                        self._export_txt(f"{s_out}.txt", s_struct, rule, s)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.txt", used_names=used_names)
+                        self._export_txt(s_out, s_struct, rule, s)
                     elif fmt == "xlsx":
-                        self._export_xlsx(f"{s_out}.xlsx", s_struct, rule, s)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.xlsx", used_names=used_names)
+                        self._export_xlsx(s_out, s_struct, rule, s)
                     elif fmt == "line_chart":
-                        self._export_line_chart(f"{s_out}.png", s_struct, s)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.png", used_names=used_names)
+                        self._export_line_chart(s_out, s_struct, s)
                     elif fmt == "kde":
-                        self._export_kde_heatmap(f"{s_out}.png", s_struct, s)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.png", used_names=used_names)
+                        self._export_kde_heatmap(s_out, s_struct, s)
                     elif fmt == "wav":
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}", used_names=used_names)
                         self._export_wav(s_out, s_struct, rule, s)
                     elif fmt == "merged_wav":
-                        self._export_merged_wav(f"{s_out}.wav", s_struct, rule, s, explicit_sr=explicit_sr)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.wav", used_names=used_names)
+                        self._export_merged_wav(s_out, s_struct, rule, s, explicit_sr=explicit_sr)
                     elif fmt == "textgrid":
                         if s.tab_mode == "多条独立音频":
+                            s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}", used_names=used_names)
                             self._export_textgrid(s_out, s_struct, s, emit_output=False)
                         else:
-                            self._export_textgrid(f"{s_out}.TextGrid", s_struct, s, emit_output=False)
+                            s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.TextGrid", used_names=used_names)
+                            self._export_textgrid(s_out, s_struct, s, emit_output=False)
                     elif fmt == "collection":
-                        self._export_collection(os.path.join(out_file, f"{s.name}.Collection"), s_struct, s, binary=use_binary)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=".Collection", used_names=used_names)
+                        self._export_collection(s_out, s_struct, s, binary=use_binary)
                     else:
                         self._emit(False, error=f"Unknown format: {fmt}", supported_formats=self.SUPPORTED_EXPORT_FORMATS)
                         return
@@ -693,6 +715,7 @@ class CLIExportMixin:
                 if fmt == "textgrid":
                     os.makedirs(out_file, exist_ok=True)
                     tg_files = []
+                    used_names = set()
                     for s in speakers_to_process:
                         if not s.items:
                             continue
@@ -701,7 +724,8 @@ class CLIExportMixin:
                             (grp, [iid for iid, item in s.items.items() if item.get("group", "默认组") == grp and not item.get("is_excluded", False)])
                             for grp in s_groups
                         ]
-                        s_out = os.path.join(out_file, f"{s.name}") if s.tab_mode == "多条独立音频" else os.path.join(out_file, f"{s.name}.TextGrid")
+                        s_suffix = "" if s.tab_mode == "多条独立音频" else ".TextGrid"
+                        s_out = build_confined_export_path(out_file, s.name, suffix=s_suffix, used_names=used_names)
                         self._export_textgrid(s_out, s_struct, s, emit_output=False)
                         tg_files.append(s_out)
                     self._emit(
@@ -1024,8 +1048,14 @@ class CLIExportMixin:
                     if os.path.exists(col_path):
                         bundle_files.append(col_path)
                     if scope == "separate":
+                        used_col_names = set()
                         for spk in speakers_with_items:
-                            spk_col = os.path.join(abs_out_dir, f"{spk.name}.Collection")
+                            spk_col = build_confined_export_path(
+                                abs_out_dir,
+                                spk.name,
+                                suffix=".Collection",
+                                used_names=used_col_names,
+                            )
                             g_list = getattr(spk, "cli_groups", None) or list(dict.fromkeys(it.get("group", "默认组") for it in spk.items.values()))
                             s_struct = [
                                 (grp, [iid for iid, it in spk.items.items() if it.get("group", "默认组") == grp and not it.get("is_excluded", False)])
@@ -1146,8 +1176,14 @@ class CLIExportMixin:
                 if written_c:
                     exported_chart_types.append(ctype)
                 if scope == "separate" and len(speakers_with_items) > 1:
+                    used_chart_names = set()
                     for spk in speakers_with_items:
-                        sep_out = os.path.join(charts_dir, f"{spk.name}_{ctype}{ext}")
+                        sep_out = build_confined_export_path(
+                            charts_dir,
+                            spk.name,
+                            suffix=f"_{ctype}{ext}",
+                            used_names=used_chart_names,
+                        )
                         sep_data = exporter._extract_active_data([spk])
                         if not sep_data and ctype == "duration":
                             sep_data = exporter._extract_duration_only_entries([spk])
