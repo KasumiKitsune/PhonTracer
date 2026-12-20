@@ -2025,7 +2025,7 @@ def test_toolkit_ui_layout_and_contextual_bars():
         assert _ACTIVE_DROPDOWN_POPOVER.get("window") is None
         dropdown.destroy()
 
-        # 5) 验证 AcousticChartExportDialog 中 lbl_qc_hover_status 默认隐藏、combo_dpi 未 pack、var_legend_outside 默认为 True、复选框形状与自定义比例内联控件
+        # 5) 验证 AcousticChartExportDialog 中 lbl_qc_hover_status 默认隐藏、combo_dpi 已布局且按格式启禁用、var_legend_outside 默认为 True、复选框形状与自定义比例内联控件
         spk = SimpleNamespace(
             id="s1",
             name="女1",
@@ -2054,7 +2054,14 @@ def test_toolkit_ui_layout_and_contextual_bars():
             try:
                 assert dlg.var_legend_outside.get() is True
                 assert dlg.lbl_qc_hover_status.grid_info() == {}
-                assert dlg.combo_dpi.winfo_manager() == ""
+                assert dlg.combo_dpi.winfo_manager() == "pack"
+                assert dlg.combo_dpi.cget("state") == "disabled"
+                dlg.combo_format.set("PNG 图片 (.png)")
+                dlg._on_format_changed("PNG 图片 (.png)")
+                assert dlg.combo_dpi.cget("state") == "normal"
+                dlg.combo_format.set("PDF 文档 (.pdf)")
+                dlg._on_format_changed("PDF 文档 (.pdf)")
+                assert dlg.combo_dpi.cget("state") == "disabled"
                 assert getattr(dlg.combo_layout_size, "_has_custom_popover", False) is True
                 assert getattr(dlg.combo_format, "_has_custom_popover", False) is True
                 # 未勾选复选框为圆角矩形(6)，已勾选复选框为圆形(1000)

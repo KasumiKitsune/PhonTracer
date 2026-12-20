@@ -102,17 +102,6 @@ class ChartFormantSettingsBuilderMixin:
         self.combo_formant_label_mode.pack(fill=tk.X, pady=2)
         self._apply_custom_arrow(self.combo_formant_label_mode)
 
-        ctk.CTkLabel(self.dynamic_content_frame, text="共振峰声学单位/归一化:", font=self.font_small).pack(anchor="w", pady=(6, 2))
-        self.combo_formant_normalization = ctk.CTkOptionMenu(
-            self.dynamic_content_frame,
-            values=["原始频率 (Hz)", "Bark (听觉巴克)", "ERB (等效矩形带宽)", "Lobanov z-score (学术标准)"],
-            command=lambda _: self.trigger_preview_update(),
-            **self.dropdown_kwargs
-        )
-        self.combo_formant_normalization.set(self.var_formant_normalization.get())
-        self.combo_formant_normalization.pack(fill=tk.X, pady=(2, 6))
-        self._apply_custom_arrow(self.combo_formant_normalization)
-
         self.cb_show_convex_hull = self._make_checkbox(
             self.dynamic_content_frame,
             text="显示元音空间外围凸包与面积 (VSA)",
@@ -148,17 +137,6 @@ class ChartFormantSettingsBuilderMixin:
         self.var_formant_time_gradient.set(False)
         self.var_formant_density_overlay.set(False)
 
-        ctk.CTkLabel(self.dynamic_content_frame, text="分面子图排版 (Facet):", font=self.font_small).pack(anchor="w", pady=(6, 2))
-        self.combo_formant_density_facet = ctk.CTkOptionMenu(
-            self.dynamic_content_frame,
-            values=["单图展示 (不分面)", "按字表组分面", "按音节位置分面", "按发音人分面"],
-            command=lambda val: self._sync_facet_from_child(val),
-            **self.dropdown_kwargs
-        )
-        self.combo_formant_density_facet.set(self.var_formant_density_facet.get())
-        self.combo_formant_density_facet.pack(fill=tk.X, pady=(2, 8))
-        self._apply_custom_arrow(self.combo_formant_density_facet)
-
 
     def _on_formant_density_bw_changed(self, val):
         bw = float(val)
@@ -183,18 +161,7 @@ class ChartFormantSettingsBuilderMixin:
             variable=self.var_formant_density_show_contours,
             command=self.update_preview
         )
-        self.cb_formant_density_show_contours.pack(anchor="w", pady=(5, 5))
-
-        ctk.CTkLabel(self.dynamic_content_frame, text="分面子图排版 (Facet):", font=self.font_small).pack(anchor="w", pady=(6, 2))
-        self.combo_formant_density_facet = ctk.CTkOptionMenu(
-            self.dynamic_content_frame,
-            values=["单图展示 (不分面)", "按字表组分面", "按音节位置分面", "按发音人分面"],
-            command=lambda val: self._sync_facet_from_child(val),
-            **self.dropdown_kwargs
-        )
-        self.combo_formant_density_facet.set(self.var_formant_density_facet.get())
-        self.combo_formant_density_facet.pack(fill=tk.X, pady=(2, 8))
-        self._apply_custom_arrow(self.combo_formant_density_facet)
+        self.cb_formant_density_show_contours.pack(anchor="w", pady=(5, 8))
 
 
     def _build_formant_trajectory_settings(self):
@@ -220,17 +187,6 @@ class ChartFormantSettingsBuilderMixin:
         self.combo_formant_syllable_filter.pack(fill=tk.X, pady=(2, 6))
         self._apply_custom_arrow(self.combo_formant_syllable_filter)
 
-        ctk.CTkLabel(self.dynamic_content_frame, text="共振峰声学单位:", font=self.font_small).pack(anchor="w", pady=(4, 2))
-        self.combo_formant_normalization = ctk.CTkOptionMenu(
-            self.dynamic_content_frame,
-            values=["原始频率 (Hz)", "Bark (听觉巴克)", "ERB (等效矩形带宽)", "Lobanov z-score (学术标准)"],
-            command=lambda _: self.trigger_preview_update(),
-            **self.dropdown_kwargs
-        )
-        self.combo_formant_normalization.set(self.var_formant_normalization.get())
-        self.combo_formant_normalization.pack(fill=tk.X, pady=(2, 6))
-        self._apply_custom_arrow(self.combo_formant_normalization)
-
         self.cb_show_f3 = self._make_checkbox(
             self.dynamic_content_frame,
             text="叠加 F3 第三共振峰轨迹 (点划线)",
@@ -251,17 +207,6 @@ class ChartFormantSettingsBuilderMixin:
         self.combo_pillai_subview.set("元音对立重叠度矩阵 (Pillai Score)")
         self.combo_pillai_subview.pack(fill=tk.X, pady=(2, 8))
         self._apply_custom_arrow(self.combo_pillai_subview)
-
-        ctk.CTkLabel(self.dynamic_content_frame, text="共振峰声学单位:", font=self.font_small).pack(anchor="w", pady=(4, 2))
-        self.combo_formant_normalization = ctk.CTkOptionMenu(
-            self.dynamic_content_frame,
-            values=["原始频率 (Hz)", "Bark (听觉巴克)", "ERB (等效矩形带宽)", "Lobanov z-score (学术标准)"],
-            command=lambda _: self.trigger_preview_update(),
-            **self.dropdown_kwargs
-        )
-        self.combo_formant_normalization.set(self.var_formant_normalization.get())
-        self.combo_formant_normalization.pack(fill=tk.X, pady=(2, 8))
-        self._apply_custom_arrow(self.combo_formant_normalization)
 
 
     def locate_qc_item_in_project_tree(self, item_id, speaker_name=None, label=None):

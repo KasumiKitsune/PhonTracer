@@ -426,7 +426,12 @@ class AcousticChartExportDialog(
         self.preview_wrapper.grid_rowconfigure(0, weight=1)
         self.preview_wrapper.grid_columnconfigure(0, weight=1)
 
-        self.preview_container = ctk.CTkFrame(self.preview_wrapper, fg_color="#FFFFFF", border_width=1, border_color="#D1D5DB")
+        self.preview_container = ctk.CTkFrame(
+            self.preview_wrapper,
+            fg_color=("#FFFFFF", "#1E293B"),
+            border_width=1,
+            border_color=("#D1D5DB", "#475569"),
+        )
         self.preview_container.place(relx=0.5, rely=0.5, anchor="center")
         self.preview_container.grid_rowconfigure(0, weight=1)
         self.preview_container.grid_columnconfigure(0, weight=1)
@@ -434,7 +439,12 @@ class AcousticChartExportDialog(
         self.preview_wrapper.bind("<Button-2>", self._show_context_menu, add="+")
         self.preview_wrapper.bind("<Button-3>", self._show_context_menu, add="+")
 
-        self.preview_lbl = ctk.CTkLabel(self.preview_container, text="正在加载图表预览...", font=self.font_title, text_color="#6B7280")
+        self.preview_lbl = ctk.CTkLabel(
+            self.preview_container,
+            text="正在加载图表预览...",
+            font=self.font_title,
+            text_color=("#6B7280", "#9CA3AF"),
+        )
         self.preview_lbl.grid(row=0, column=0)
 
         self._bind_chart_context_menu(self.preview_container)
@@ -570,7 +580,7 @@ class AcousticChartExportDialog(
         self.entry_ratio_custom.bind("<Return>", self._on_custom_ratio_entry_commit)
         self.entry_ratio_custom.bind("<FocusOut>", self._on_custom_ratio_entry_commit)
 
-        # Keep combo_dpi attribute instantiated (unpacked) for internal preset/API compatibility
+        ctk.CTkLabel(row_specs, text="分辨率:", font=self.font_small).pack(side=tk.LEFT, padx=(2, 3))
         self.combo_dpi = ctk.CTkOptionMenu(
             row_specs,
             values=["600 DPI", "300 DPI", "150 DPI"],
@@ -579,6 +589,7 @@ class AcousticChartExportDialog(
             command=lambda _: self.trigger_preview_update(),
             **self.dropdown_kwargs,
         )
+        self.combo_dpi.pack(side=tk.LEFT, padx=(0, 6))
         self._apply_custom_arrow(self.combo_dpi)
 
         ctk.CTkLabel(row_specs, text="格式:", font=self.font_small).pack(side=tk.LEFT, padx=(2, 3))
@@ -598,7 +609,8 @@ class AcousticChartExportDialog(
 
         self.btn_manual_refresh = ctk.CTkButton(
             row_actions, text="🔄 刷新预览", width=96, height=32, corner_radius=16,
-            fg_color="#E5E7EB", text_color="#374151", hover_color="#D1D5DB",
+            fg_color=("#E5E7EB", "#374151"), text_color=("#374151", "#E5E7EB"),
+            hover_color=("#D1D5DB", "#4B5563"),
             font=self.font_small, command=self.manual_refresh_preview
         )
         self.btn_manual_refresh.pack(side=tk.LEFT, padx=(0, 6))
@@ -724,7 +736,9 @@ class AcousticChartExportDialog(
             type_values = self._get_formant_chart_type_values()
             default_type = "1. 元音声学空间图"
             scale_values = ["原始频率 (Hz)", "Bark (听觉巴克)", "ERB (等效矩形带宽)", "Lobanov z-score (学术标准)"]
-            scale_default = "原始频率 (Hz)"
+            init_norm = self.var_formant_normalization.get()
+            scale_default = init_norm if init_norm in scale_values else "原始频率 (Hz)"
+            self.var_formant_normalization.set(scale_default)
         else:
             type_values = self._get_tone_chart_type_values()
             default_type = "1. 声调格局与时序轮廓图"
@@ -813,8 +827,13 @@ class AcousticChartExportDialog(
 
         self.entry_search_group = ctk.CTkEntry(
             search_btn_row, placeholder_text="搜索...", textvariable=self.search_group_var,
-            font=self.font_small, height=26, fg_color="white", text_color="#1F2937",
-            border_width=1, border_color="#E5E7EB", corner_radius=13
+            font=self.font_small, height=26,
+            fg_color=("#FFFFFF", "#1E293B"),
+            text_color=("#1F2937", "#F8FAFC"),
+            placeholder_text_color=("#9CA3AF", "#94A3B8"),
+            border_width=1,
+            border_color=("#E5E7EB", "#475569"),
+            corner_radius=13
         )
         self.entry_search_group.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
 
@@ -895,10 +914,10 @@ class AcousticChartExportDialog(
         else:
             self._build_contour_settings()
 
-        # Collapsible Drawer: ▸ 高级图形参数 (字号/图例/极值过滤)
+        # Collapsible Drawer: ▸ 高级图形参数 (图例/导出预设/精细度/分组规则)
         self.btn_adv_drawer = ctk.CTkButton(
             self.dynamic_card,
-            text="▸ 高级图形参数 (字号/图例/极值过滤)",
+            text="▸ 高级图形参数 (图例/导出预设/精细度/分组规则)",
             height=28,
             corner_radius=8,
             anchor="w",
@@ -961,55 +980,71 @@ class AcousticChartExportDialog(
             command=self._open_chart_group_rule_dialog,
         ).pack(side=tk.RIGHT)
 
-        # Keep hidden/compatible controls for custom ratio & pixel sliders
-        self.combo_pixel_mode = ctk.CTkOptionMenu(self.adv_drawer_frame, values=["默认", "480 px", "600 px", "720 px", "1080 px", "1440 px", "2160 px", "自定义"], command=self._on_pixel_mode_changed, **self.dropdown_kwargs)
-        self.combo_pixel_mode.set("默认")
-        self.lbl_ratio_val = ctk.CTkLabel(self.adv_drawer_frame, text="1.50", font=self.font_small)
-        self.entry_pixel_custom = ctk.CTkEntry(self.adv_drawer_frame, placeholder_text="1080", font=self.font_small, height=26)
-        self.entry_pixel_custom.insert(0, "1080")
-
         self._bind_left_scroll_wheel_recursive(self.left_scroll)
 
 
     def _toggle_adv_drawer(self):
         self._adv_drawer_open = not getattr(self, "_adv_drawer_open", False)
         if self._adv_drawer_open:
-            self.btn_adv_drawer.configure(text="▾ 高级图形参数 (字号/图例/极值过滤)")
+            self.btn_adv_drawer.configure(text="▾ 高级图形参数 (图例/导出预设/精细度/分组规则)")
             self.adv_drawer_frame.pack(fill=tk.X, padx=12, pady=(0, 10))
         else:
-            self.btn_adv_drawer.configure(text="▸ 高级图形参数 (字号/图例/极值过滤)")
+            self.btn_adv_drawer.configure(text="▸ 高级图形参数 (图例/导出预设/精细度/分组规则)")
             self.adv_drawer_frame.pack_forget()
+
+
+    def _get_facet_by_values(self, norm_type):
+        if norm_type == "density":
+            return ["不分面 (单图叠加)", "按字表组别分面", "按词语分面", "按发音人分面"]
+        return ["不分面 (单图叠加)", "按字表组别分面", "按音节位置分面", "按发音人分面"]
+
+
+    def _sync_facet_vars(self, val):
+        for attr in ("var_facet_by", "var_contour_facet", "var_density_facet", "var_formant_density_facet"):
+            var = getattr(self, attr, None)
+            if var is not None:
+                try:
+                    var.set(val)
+                except Exception:
+                    pass
 
 
     def _on_scale_changed(self, val):
         if self._is_formant_mode():
             self.var_formant_normalization.set(val)
-            if hasattr(self, "combo_formant_normalization"):
-                try:
-                    self.combo_formant_normalization.set(val)
-                except Exception:
-                    pass
+        else:
+            self.var_scale.set("t_value" if "T 值" in str(val) else ("hz" if "Hz" in str(val) else str(val)))
         self.update_preview()
 
 
     def _on_facet_by_changed(self, val):
-        self.var_facet_by.set(val)
-        for attr in ("combo_contour_facet", "combo_density_facet", "combo_formant_density_facet"):
-            if hasattr(self, attr):
-                try:
-                    getattr(self, attr).set(val)
-                except Exception:
-                    pass
+        self._sync_facet_vars(val)
         self.update_preview()
 
 
-    def _sync_facet_from_child(self, val):
-        if hasattr(self, "combo_facet_by"):
+    def get_param(self, name, default=None):
+        val = super().get_param(name, None)
+        if val is not None:
+            return val
+        var_fallbacks = {
+            "formant_normalization": "var_formant_normalization",
+            "facet_by": "var_facet_by",
+            "contour_facet": "var_contour_facet",
+            "density_facet": "var_density_facet",
+            "formant_density_facet": "var_formant_density_facet",
+            "dpi": "var_dpi",
+            "image_pixel_mode": "var_image_pixel_mode",
+            "image_pixel_custom": "var_image_pixel_custom",
+        }
+        var_attr = var_fallbacks.get(name)
+        if var_attr and hasattr(self, var_attr):
             try:
-                self.combo_facet_by.set(val)
+                v = getattr(self, var_attr).get()
+                if v is not None:
+                    return v
             except Exception:
                 pass
-        self.trigger_preview_update()
+        return default
 
 
     def _on_filter_scroll_wheel(self, event):
@@ -1133,13 +1168,16 @@ class AcousticChartExportDialog(
             except Exception:
                 pass
 
-        if hasattr(self, "var_facet_by"):
-            self.var_facet_by.set(facet_by_val)
+        facet_values = self._get_facet_by_values(norm_type)
+        if facet_by_val not in facet_values:
+            facet_by_val = facet_values[0]
         if hasattr(self, "combo_facet_by"):
             try:
+                self.combo_facet_by.configure(values=facet_values)
                 self.combo_facet_by.set(facet_by_val)
             except Exception:
                 pass
+        self._sync_facet_vars(facet_by_val)
 
         if norm_type == "contour":
             if hasattr(self, "var_contour_content"):
@@ -1155,22 +1193,6 @@ class AcousticChartExportDialog(
             if hasattr(self, "combo_formant_traj_style"):
                 try:
                     self.combo_formant_traj_style.set("仅平均曲线")
-                except Exception:
-                    pass
-        elif norm_type == "density":
-            if hasattr(self, "var_density_facet"):
-                self.var_density_facet.set("按声调类型分面")
-            if hasattr(self, "combo_density_facet"):
-                try:
-                    self.combo_density_facet.set("按声调类型分面")
-                except Exception:
-                    pass
-        elif norm_type == "formant_density":
-            if hasattr(self, "var_formant_density_facet"):
-                self.var_formant_density_facet.set("按字表组分面")
-            if hasattr(self, "combo_formant_density_facet"):
-                try:
-                    self.combo_formant_density_facet.set("按字表组分面")
                 except Exception:
                     pass
 
@@ -1283,6 +1305,7 @@ class AcousticChartExportDialog(
                     var.set(True)
                 self._populate_groups_list()
                 self.combo_format.set("PDF 文档 (.pdf)")
+                self._update_pixel_options_state()
                 self._on_group_filter_changed()
             return
 
@@ -1299,6 +1322,7 @@ class AcousticChartExportDialog(
                 var.set(True)
             self._populate_groups_list()
             self.combo_format.set("PDF 文档 (.pdf)")
+            self._update_pixel_options_state()
             self._on_group_filter_changed()
             self.update_preview()
 
@@ -1318,6 +1342,7 @@ class AcousticChartExportDialog(
         for var in self.group_checkbox_vars.values():
             var.set(True)
         self.combo_format.set("PDF 文档 (.pdf)")
+        self._update_pixel_options_state()
         self._populate_groups_list()
         self._on_group_filter_changed()
 
@@ -1473,15 +1498,6 @@ class AcousticChartExportDialog(
         )
         self.cb_show_kde_bg.pack(anchor="w", pady=(3, 6))
 
-        # Keep legacy combo_contour_facet synced
-        self.combo_contour_facet = ctk.CTkOptionMenu(
-            self.dynamic_content_frame,
-            values=["单图展示 (不分面)", "按声调类型分面", "按音节位置分面"],
-            command=lambda val: self._sync_facet_from_child(val),
-            **self.dropdown_kwargs,
-        )
-        self.combo_contour_facet.set("单图展示 (不分面)")
-
 
     def _build_tone_sandhi_settings(self):
         ctk.CTkLabel(self.dynamic_content_frame, text="连读变调分析子视图:", font=self.font_small).pack(anchor="w", pady=(4, 2))
@@ -1601,13 +1617,7 @@ class AcousticChartExportDialog(
             _entry.bind("<Return>", lambda _e: self.trigger_preview_update())
             _entry.bind("<FocusOut>", lambda _e: self.trigger_preview_update())
 
-        self.pct_f0_frame.pack(fill=tk.X, pady=2)
-
-        ctk.CTkLabel(self.dynamic_content_frame, text="排版分面依据:", font=self.font_small).pack(anchor="w", pady=(5, 2))
-        self.combo_density_facet = ctk.CTkOptionMenu(self.dynamic_content_frame, values=["按声调类型分面", "声调类型分面 (默认)", "不分面 (混合叠加)", "按词语分面"], command=lambda val: self._sync_facet_from_child(val), **self.dropdown_kwargs)
-        self.combo_density_facet.set(self.var_density_facet.get() or "按声调类型分面")
-        self.combo_density_facet.pack(fill=tk.X, pady=(2, 8))
-        self._apply_custom_arrow(self.combo_density_facet)
+        self.pct_f0_frame.pack(fill=tk.X, pady=(2, 8))
 
 
     def _on_bw_slider_changed(self, val):
@@ -1742,6 +1752,29 @@ class AcousticChartExportDialog(
             self._preview_cancel_event.set()
 
 
+    def _clear_preview_loading_controls(self):
+        for attr in ("preview_progress", "btn_cancel_preview"):
+            widget = getattr(self, attr, None)
+            if widget is None:
+                continue
+            try:
+                exists = widget.winfo_exists() if hasattr(widget, "winfo_exists") else True
+            except Exception:
+                exists = False
+            if exists:
+                try:
+                    if hasattr(widget, "pack_forget"):
+                        widget.pack_forget()
+                except Exception:
+                    pass
+                try:
+                    if hasattr(widget, "destroy"):
+                        widget.destroy()
+                except Exception:
+                    pass
+            setattr(self, attr, None)
+
+
     def _bind_canvas_hover_metadata(self, canvas, fig):
         hover_meta = getattr(fig, "_qc_hover_metadata", None)
         if not hover_meta or not hasattr(self, "lbl_qc_hover_status"):
@@ -1813,10 +1846,15 @@ class AcousticChartExportDialog(
             if msg_type == "progress":
                 message = payload.get("message")
                 if message and hasattr(self, "preview_lbl"):
-                    self.preview_lbl.configure(text=message, text_color="#6B7280")
+                    self.preview_lbl.configure(text=message, text_color=("#6B7280", "#9CA3AF"))
                 progress = payload.get("progress")
-                if progress is not None and hasattr(self, "preview_progress"):
-                    self.preview_progress.set(max(0.0, min(1.0, float(progress))))
+                progress_widget = getattr(self, "preview_progress", None)
+                if progress is not None and progress_widget is not None:
+                    try:
+                        if not hasattr(progress_widget, "winfo_exists") or progress_widget.winfo_exists():
+                            progress_widget.set(max(0.0, min(1.0, float(progress))))
+                    except Exception:
+                        pass
             elif msg_type == "done":
                 done_payload = payload
 
@@ -1837,6 +1875,7 @@ class AcousticChartExportDialog(
 
         status = done_payload.get("status")
         if status == "ok":
+            self._clear_preview_loading_controls()
             fig = done_payload["fig"]
             for widget in self.preview_container.winfo_children():
                 if widget != getattr(self, 'btn_toggle_minimize', None):
@@ -1855,9 +1894,11 @@ class AcousticChartExportDialog(
                     pass
             self.active_figure = fig
         elif status == "cancelled":
+            self._clear_preview_loading_controls()
             if hasattr(self, "preview_lbl"):
-                self.preview_lbl.configure(text="已取消本次预览渲染", text_color="#6B7280")
+                self.preview_lbl.configure(text="已取消本次预览渲染", text_color=("#6B7280", "#9CA3AF"))
         else:
+            self._clear_preview_loading_controls()
             self.group_pagination_frame.grid_forget()
             if hasattr(self, "preview_lbl"):
                 self.preview_lbl.configure(text=f"图表渲染发生错误: {done_payload.get('message', '')[:35]}", text_color="#EF4444")
@@ -1895,7 +1936,7 @@ class AcousticChartExportDialog(
 
         preview_status = ctk.CTkFrame(self.preview_container, fg_color="transparent")
         preview_status.grid(row=0, column=0)
-        self.preview_lbl = ctk.CTkLabel(preview_status, text="正在实时渲染图表，请稍候...", font=self.font_title, text_color="#6B7280")
+        self.preview_lbl = ctk.CTkLabel(preview_status, text="正在实时渲染图表，请稍候...", font=self.font_title, text_color=("#6B7280", "#9CA3AF"))
         self.preview_lbl.pack(pady=(0, 8))
         self.preview_progress = ctk.CTkProgressBar(
             preview_status,
@@ -1950,6 +1991,7 @@ class AcousticChartExportDialog(
         try:
             data = self._get_current_data_entries()
             if not data:
+                self._clear_preview_loading_controls()
                 analysis_mode = self.project_tree.app_state_params.get('analysis_mode', 'f0')
                 msg = "❌ 没有检索到有效共振峰数据，请先完成共振峰分析。" if analysis_mode == 'formant' else "❌ 没有检索到有效基频曲线，请导入有发音数据的项目！"
                 self.preview_lbl.configure(text=msg, text_color="#EF4444")
@@ -2074,6 +2116,7 @@ class AcousticChartExportDialog(
             self._preview_worker.start()
             self._poll_preview_render(generation)
         except Exception as e:
+            self._clear_preview_loading_controls()
             self.group_pagination_frame.grid_forget()
             self.preview_lbl.configure(text=f"图表渲染发生错误: {str(e)[:35]}", text_color="#EF4444")
             import logging
@@ -2136,7 +2179,7 @@ class AcousticChartExportDialog(
         fig.savefig(buf, format="png", dpi=300, bbox_inches="tight")
         png_bytes = buf.getvalue()
         self._clipboard_png_bytes = png_bytes
-        self._copy_png_bytes_to_system_clipboard(png_bytes)
+        copied = bool(self._copy_png_bytes_to_system_clipboard(png_bytes))
 
         if hasattr(self, "btn_copy_image"):
             try:
@@ -2145,21 +2188,30 @@ class AcousticChartExportDialog(
             except Exception:
                 pass
             try:
-                self.btn_copy_image.configure(text="✅ 已复制!", fg_color="#10B981", hover_color="#059669")
+                if copied:
+                    self.btn_copy_image.configure(text="✅ 已复制!", fg_color="#10B981", hover_color="#059669")
+                else:
+                    self.btn_copy_image.configure(text="❌ 复制失败", fg_color="#EF4444", hover_color="#DC2626")
                 def _restore_copy_btn():
                     self._copy_btn_restore_job = None
                     try:
-                        if self.btn_copy_image.winfo_exists():
+                        if not hasattr(self.btn_copy_image, "winfo_exists") or self.btn_copy_image.winfo_exists():
                             self.btn_copy_image.configure(text="📋 复制图片", fg_color="#6366F1", hover_color="#4F46E5")
                     except Exception:
                         pass
-                self._copy_btn_restore_job = self.after(1800, _restore_copy_btn)
+                if hasattr(self, "after"):
+                    self._copy_btn_restore_job = self.after(1800, _restore_copy_btn)
             except Exception:
                 pass
 
         if hasattr(self, "lbl_qc_hover_status"):
-            msg = f"✅ 已复制 300 DPI 高清图表至系统剪贴板 ({len(png_bytes) // 1024} KB)，可直接 Ctrl+V 粘贴"
-            self.lbl_qc_hover_status.configure(text=msg, text_color="#059669")
+            if copied:
+                msg = f"✅ 已复制 300 DPI 高清图表至系统剪贴板 ({len(png_bytes) // 1024} KB)，可直接 Ctrl+V 粘贴"
+                status_color = "#059669"
+            else:
+                msg = "❌ 复制图片到系统剪贴板失败，请重试或使用“导出图表”保存文件"
+                status_color = "#DC2626"
+            self.lbl_qc_hover_status.configure(text=msg, text_color=status_color)
             try:
                 if hasattr(self.lbl_qc_hover_status, "grid"):
                     self.lbl_qc_hover_status.grid(row=4, column=0, sticky="ew", padx=4, pady=(0, 3))
@@ -2168,7 +2220,9 @@ class AcousticChartExportDialog(
                 def _hide_copy_status():
                     self._copy_status_hide_job = None
                     try:
-                        if getattr(self, "work_mode", "publication") != "qc" and self.lbl_qc_hover_status.winfo_exists():
+                        if getattr(self, "work_mode", "publication") != "qc" and (
+                            not hasattr(self.lbl_qc_hover_status, "winfo_exists") or self.lbl_qc_hover_status.winfo_exists()
+                        ):
                             self.lbl_qc_hover_status.grid_remove()
                     except Exception:
                         pass
@@ -2176,7 +2230,7 @@ class AcousticChartExportDialog(
                     self._copy_status_hide_job = self.after(2800, _hide_copy_status)
             except Exception:
                 pass
-        return True
+        return copied
 
 
     def export_chart_table_data(self):
@@ -2330,19 +2384,9 @@ class AcousticChartExportDialog(
         self.update_preview()
 
 
-    def _on_pixel_mode_changed(self, val):
-        if val == "自定义":
-            self.entry_pixel_custom.configure(state="normal")
-        else:
-            self.entry_pixel_custom.configure(state="disabled")
-        self.update_preview()
-
-
     def _on_ratio_slider_change(self, val):
         r = self._parse_custom_ratio_value(val, default=1.5)
         self.var_image_ratio_custom.set(r)
-        if hasattr(self, "lbl_ratio_val"):
-            self.lbl_ratio_val.configure(text=f"{r:.2f}")
         if hasattr(self, "entry_ratio_custom"):
             try:
                 self.entry_ratio_custom.delete(0, tk.END)
@@ -2359,8 +2403,6 @@ class AcousticChartExportDialog(
         raw = self.entry_ratio_custom.get()
         r = self._parse_custom_ratio_value(raw, default=float(self.var_image_ratio_custom.get() or 1.5))
         self.var_image_ratio_custom.set(r)
-        if hasattr(self, "lbl_ratio_val"):
-            self.lbl_ratio_val.configure(text=f"{r:.2f}")
         try:
             self.entry_ratio_custom.delete(0, tk.END)
             self.entry_ratio_custom.insert(0, f"{r:.2f}")
@@ -2434,19 +2476,8 @@ class AcousticChartExportDialog(
     def _update_pixel_options_state(self):
         fmt = self.combo_format.get()
         is_vector = "svg" in fmt.lower() or "pdf" in fmt.lower()
-        if is_vector:
-            self.combo_pixel_mode.configure(state="disabled")
-            self.entry_pixel_custom.configure(state="disabled")
-            if hasattr(self, "combo_dpi"):
-                self.combo_dpi.configure(state="disabled")
-        else:
-            self.combo_pixel_mode.configure(state="normal")
-            if hasattr(self, "combo_dpi"):
-                self.combo_dpi.configure(state="normal")
-            if self.combo_pixel_mode.get() == "自定义":
-                self.entry_pixel_custom.configure(state="normal")
-            else:
-                self.entry_pixel_custom.configure(state="disabled")
+        if hasattr(self, "combo_dpi"):
+            self.combo_dpi.configure(state="disabled" if is_vector else "normal")
 
 
     def _destroy_export_progress_window(self):
