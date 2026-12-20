@@ -16,6 +16,14 @@ import sounddevice as sd
 import platform
 import time
 from modules.ui_widgets import CTkReleaseButton, make_context_menu, post_context_menu
+from modules.gui.canvas_controls import (
+    is_text_input_focused,
+    is_button_or_menu_focused,
+    select_step_size,
+    bind_shortcut_map,
+    create_stepper_pair,
+    create_zoom_pan_strip,
+)
 from modules.data_utils import split_into_syllables
 from .canvas_minimap_mixin import CanvasMinimapMixin
 
@@ -72,10 +80,16 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
 
         self.cuts = []
         self.deleted_indices = set()
-        self.selected_seg_idx = None
+        self.selected_seg_idx = 0 if self.segments else None
+        self.selected_bound = ('start', None)  # ('start', None) | ('end', None) | ('inner', idx)
+        self._bound_options = []
+        self.fine_nudge_mode = False
+        self.keyboard_cursor_t = 0.0
 
         self.px_per_sec = 100
         self.duration = self.snd.get_total_duration()
+        if self.duration > 0:
+            self.keyboard_cursor_t = min(self.duration / 2.0, self.duration)
         self.dragging = None  # {'seg_idx': int, 'bound': 'start'|'end'|'inner', 'inner_idx': int}
         self.creating_seg = None
         self.play_rects = []
@@ -96,6 +110,8 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         self.setup_ui()
         self.init_data()
         self.update_dynamic_labels()
+        self._refresh_boundary_selector()
+        self._update_a11y_status()
 
         # 延迟一下等待窗口布局完成后计算自适应缩放与全局缩略图
         self.after(100, self.auto_fit_scale)
@@ -174,6 +190,136 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         self.btn_undo.pack(side=tk.RIGHT, padx=4, pady=8)
         self._update_undo_redo_buttons()
 
+        # 2b. 键盘与单点辅助编辑工具条 (按钮高度 >= 28px)
+        self.edit_bar = ctk.CTkFrame(self, height=40, fg_color=("#F1F5F9", "#1E293B"), corner_radius=0)
+        self.edit_bar.pack(side=tk.TOP, fill=tk.X)
+
+        if self.mode in ('edit', 'review'):
+            self.var_selected_bound = ctk.StringVar(value="起点")
+            self.bound_selector = ctk.CTkOptionMenu(
+                self.edit_bar,
+                variable=self.var_selected_bound,
+                values=["起点", "终点"],
+                command=self._on_bound_selector_change,
+                width=92,
+                height=28,
+                corner_radius=12,
+                fg_color=("#E5E7EB", "#334155"),
+                button_color=("#CBD5E1", "#475569"),
+                button_hover_color=("#94A3B8", "#64748B"),
+                text_color=("#1F2937", "#F1F5F9"),
+            )
+            self.bound_selector.pack(side=tk.LEFT, padx=(16, 4), pady=5)
+
+            self.btn_nudge_left, self.btn_nudge_right = create_stepper_pair(
+                self.edit_bar,
+                on_dec=lambda: self.nudge_selected_boundary(-1),
+                on_inc=lambda: self.nudge_selected_boundary(1),
+                dec_text="◀",
+                inc_text="▶",
+                button_height=28,
+                button_width=32,
+                padx=2,
+                pady=5,
+            )
+
+            self.btn_nudge_step = CTkReleaseButton(
+                self.edit_bar,
+                text="10ms",
+                command=self.toggle_nudge_step_mode,
+                corner_radius=12,
+                height=28,
+                width=52,
+                fg_color=("#E5E7EB", "#334155"),
+                hover_color=("#D1D5DB", "#475569"),
+                text_color=("#1F2937", "#F1F5F9"),
+            )
+            self.btn_nudge_step.pack(side=tk.LEFT, padx=3, pady=5)
+
+            self.btn_insert_seg = CTkReleaseButton(
+                self.edit_bar,
+                text="＋插段",
+                command=self.insert_segment_at_cursor,
+                corner_radius=12,
+                height=28,
+                width=68,
+                fg_color=("#DCFCE7", "#14532D"),
+                hover_color=("#BBF7D0", "#166534"),
+                text_color=("#166534", "#BBF7D0"),
+            )
+            self.btn_insert_seg.pack(side=tk.LEFT, padx=(8, 3), pady=5)
+
+            self.btn_toggle_delete_seg = CTkReleaseButton(
+                self.edit_bar,
+                text="删/复段",
+                command=self.toggle_delete_selected_segment,
+                corner_radius=12,
+                height=28,
+                width=72,
+                fg_color=("#FEE2E2", "#7F1D1D"),
+                hover_color=("#FECACA", "#991B1B"),
+                text_color=("#DC2626", "#FCA5A5"),
+            )
+            self.btn_toggle_delete_seg.pack(side=tk.LEFT, padx=3, pady=5)
+        else:
+            self.btn_cut_left, self.btn_cut_right = create_stepper_pair(
+                self.edit_bar,
+                on_dec=lambda: self.step_cut_cursor(-1),
+                on_inc=lambda: self.step_cut_cursor(1),
+                dec_text="◀",
+                inc_text="▶",
+                button_height=28,
+                button_width=32,
+                padx=2,
+                pady=5,
+            )
+            self.btn_nudge_step = CTkReleaseButton(
+                self.edit_bar,
+                text="50ms",
+                command=self.toggle_nudge_step_mode,
+                corner_radius=12,
+                height=28,
+                width=52,
+                fg_color=("#E5E7EB", "#334155"),
+                hover_color=("#D1D5DB", "#475569"),
+                text_color=("#1F2937", "#F1F5F9"),
+            )
+            self.btn_nudge_step.pack(side=tk.LEFT, padx=3, pady=5)
+
+            self.btn_add_cut = CTkReleaseButton(
+                self.edit_bar,
+                text="＋切分点",
+                command=self.add_cut_at_cursor,
+                corner_radius=12,
+                height=28,
+                width=78,
+                fg_color=("#DCFCE7", "#14532D"),
+                hover_color=("#BBF7D0", "#166534"),
+                text_color=("#166534", "#BBF7D0"),
+            )
+            self.btn_add_cut.pack(side=tk.LEFT, padx=(8, 3), pady=5)
+
+            self.btn_remove_cut = CTkReleaseButton(
+                self.edit_bar,
+                text="－删切分",
+                command=self.remove_nearest_cut_at_cursor,
+                corner_radius=12,
+                height=28,
+                width=78,
+                fg_color=("#FEE2E2", "#7F1D1D"),
+                hover_color=("#FECACA", "#991B1B"),
+                text_color=("#DC2626", "#FCA5A5"),
+            )
+            self.btn_remove_cut.pack(side=tk.LEFT, padx=3, pady=5)
+
+        self.lbl_a11y_status = ctk.CTkLabel(
+            self.edit_bar,
+            text="",
+            font=("Consolas", 11),
+            text_color=("#334155", "#CBD5E1"),
+        )
+        self.lbl_a11y_status.pack(side=tk.RIGHT, padx=(8, 16), pady=5)
+
         # 3. 底部控制栏
         bottom_frame = ctk.CTkFrame(self, height=70, fg_color=("#FFFFFF", "#1A1D24"), corner_radius=0)
         bottom_frame.pack(side=tk.BOTTOM, fill=tk.X)
@@ -184,14 +330,34 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
                              corner_radius=8, height=36,
                              command=self.clear_cuts).pack(side=tk.LEFT, padx=20, pady=15)
 
-        # 缩放控制放在底部左侧
+        # 缩放与平移控制放在底部左侧 (单点按钮 + 滑块)
         zoom_frame = ctk.CTkFrame(bottom_frame, fg_color="transparent")
-        zoom_frame.pack(side=tk.LEFT, padx=20, pady=15)
+        zoom_frame.pack(side=tk.LEFT, padx=16, pady=15)
         self.lbl_zoom = ctk.CTkLabel(zoom_frame, text=f"缩放: {int(self.px_per_sec)}", font=("Microsoft YaHei", 13), text_color=("#4B5563", "#9CA3AF"))
-        self.lbl_zoom.pack(side=tk.LEFT, padx=5)
-        self.zoom_slider = ctk.CTkSlider(zoom_frame, from_=25, to=2000, number_of_steps=79, command=self.on_zoom_change, button_color=("#3B82F6", "#2563EB"), progress_color=("#93C5FD", "#1D4ED8"))
+        self.lbl_zoom.pack(side=tk.LEFT, padx=(0, 6))
+
+        zoom_strip = create_zoom_pan_strip(
+            zoom_frame,
+            on_pan_left=lambda: self.pan_viewport(-1),
+            on_zoom_out=lambda: self.zoom_by_step(-1),
+            on_zoom_reset=self.auto_fit_scale,
+            on_zoom_in=lambda: self.zoom_by_step(1),
+            on_pan_right=lambda: self.pan_viewport(1),
+            button_height=28,
+            reset_text="适应",
+            pack_side=tk.LEFT,
+            pack_padx=(0, 6),
+            pack_pady=0,
+        )
+        self.btn_pan_left = zoom_strip["btn_pan_left"]
+        self.btn_zoom_out = zoom_strip["btn_zoom_out"]
+        self.btn_zoom_reset = zoom_strip["btn_zoom_reset"]
+        self.btn_zoom_in = zoom_strip["btn_zoom_in"]
+        self.btn_pan_right = zoom_strip["btn_pan_right"]
+
+        self.zoom_slider = ctk.CTkSlider(zoom_frame, from_=25, to=2000, number_of_steps=79, width=140, command=self.on_zoom_change, button_color=("#3B82F6", "#2563EB"), progress_color=("#93C5FD", "#1D4ED8"))
         self.zoom_slider.set(self.px_per_sec)
-        self.zoom_slider.pack(side=tk.LEFT)
+        self.zoom_slider.pack(side=tk.LEFT, padx=4)
 
         # VS-UX-08: 先将“确认并应用”按钮 pack(side=tk.RIGHT, padx=20, pady=15)
         btn_confirm = CTkReleaseButton(bottom_frame, text="确认并应用",
@@ -260,14 +426,372 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         # VS-BUG-07: Configure 防抖绑定
         self.canvas.bind("<Configure>", self.on_canvas_configure)
 
-        # VS-UX-02 & VS-UX-05: 快捷键绑定
-        self.bind("<Control-z>", self.undo)
-        self.bind("<Control-Z>", self.undo)
-        self.bind("<Control-y>", self.redo)
-        self.bind("<Control-Y>", self.redo)
-        self.bind("<space>", self.on_key_space)
-        self.bind("<Left>", self.on_key_prev)
-        self.bind("<Right>", self.on_key_next)
+        # VS-UX-02 & VS-UX-05 + 键盘无障碍快捷键绑定
+        self._bind_keyboard_shortcuts()
+
+    def _is_text_input_focused(self, event=None):
+        return is_text_input_focused(self, event)
+
+    def _bind_keyboard_shortcuts(self):
+        def _on_insert(event=None):
+            if self.mode == 'cut':
+                self.add_cut_at_cursor()
+            else:
+                self.insert_segment_at_cursor()
+            return "break"
+
+        def _on_delete(event=None):
+            if self.mode == 'cut':
+                self.remove_nearest_cut_at_cursor()
+            else:
+                self.toggle_delete_selected_segment()
+            return "break"
+
+        def _on_return(event=None):
+            if is_button_or_menu_focused(self, event):
+                return None
+            if self.mode == 'cut':
+                self.add_cut_at_cursor()
+                return "break"
+            return None
+
+        bindings = [
+            ("<Control-z>", self.undo),
+            ("<Control-Z>", self.undo),
+            ("<Control-y>", self.redo),
+            ("<Control-Y>", self.redo),
+            ("<space>", self.on_key_space),
+            ("<Left>", self.on_key_prev),
+            ("<Right>", self.on_key_next),
+            ("<Control-plus>", lambda e: self.zoom_by_step(1)),
+            ("<Control-equal>", lambda e: self.zoom_by_step(1)),
+            ("<Control-KP_Add>", lambda e: self.zoom_by_step(1)),
+            ("<Control-minus>", lambda e: self.zoom_by_step(-1)),
+            ("<Control-KP_Subtract>", lambda e: self.zoom_by_step(-1)),
+            ("<Control-0>", lambda e: self.auto_fit_scale()),
+            ("<Control-KP_0>", lambda e: self.auto_fit_scale()),
+            ("<Control-Left>", lambda e: self.pan_viewport(-1)),
+            ("<Control-Right>", lambda e: self.pan_viewport(1)),
+            ("<bracketleft>", lambda e: self.cycle_selected_boundary(-1)),
+            ("<bracketright>", lambda e: self.cycle_selected_boundary(1)),
+            ("<Alt-Left>", lambda e: self.nudge_selected_boundary(-1, event=e)),
+            ("<Alt-Right>", lambda e: self.nudge_selected_boundary(1, event=e)),
+            ("<Shift-Alt-Left>", lambda e: self.nudge_selected_boundary(-1, fine=True)),
+            ("<Shift-Alt-Right>", lambda e: self.nudge_selected_boundary(1, fine=True)),
+            ("<Insert>", _on_insert),
+            ("<Control-i>", _on_insert),
+            ("<Control-I>", _on_insert),
+            ("<Delete>", _on_delete),
+            ("<BackSpace>", _on_delete),
+            ("<Return>", _on_return),
+        ]
+        bind_shortcut_map(self, bindings, focus_guard=self._is_text_input_focused)
+
+    def zoom_by_step(self, direction):
+        old_zoom = self.px_per_sec
+        factor = 1.25 if direction > 0 else 0.8
+        new_zoom = round((old_zoom * factor) / 25) * 25
+        if new_zoom == old_zoom:
+            new_zoom = old_zoom + (25 if direction > 0 else -25)
+        new_zoom = max(25, min(2000, new_zoom))
+        if new_zoom == old_zoom:
+            return False
+
+        viewport_w = max(1, self.canvas.winfo_width())
+        center_canvas_x = self.canvas.canvasx(0) + viewport_w / 2.0
+        time_at_center = center_canvas_x / old_zoom
+        self.zoom_target = {'time': time_at_center, 'widget_x': viewport_w / 2.0}
+        self.px_per_sec = new_zoom
+        if hasattr(self, 'zoom_slider'):
+            self.zoom_slider.set(new_zoom)
+        self.update_zoom_label()
+        self.render_canvas()
+        self._update_a11y_status(f"缩放: {int(self.px_per_sec)} px/s")
+        return True
+
+    def pan_viewport(self, direction, units=5):
+        steps = abs(int(units)) * (1 if direction >= 0 else -1)
+        self.canvas.xview_scroll(steps, "units")
+        self.update_minimap_viewport()
+        self._update_a11y_status()
+        return True
+
+    def toggle_nudge_step_mode(self):
+        self.fine_nudge_mode = not getattr(self, 'fine_nudge_mode', False)
+        if hasattr(self, 'btn_nudge_step') and self.btn_nudge_step:
+            if self.mode == 'cut':
+                lbl = "10ms" if self.fine_nudge_mode else "50ms"
+            else:
+                lbl = "2ms" if self.fine_nudge_mode else "10ms"
+            if self.fine_nudge_mode:
+                self.btn_nudge_step.configure(
+                    text=lbl,
+                    fg_color=("#DBEAFE", "#1E3A8A"),
+                    hover_color=("#BFDBFE", "#1D4ED8"),
+                    text_color=("#1D4ED8", "#DBEAFE"),
+                )
+            else:
+                self.btn_nudge_step.configure(
+                    text=lbl,
+                    fg_color=("#E5E7EB", "#334155"),
+                    hover_color=("#D1D5DB", "#475569"),
+                    text_color=("#1F2937", "#F1F5F9"),
+                )
+        self._update_a11y_status()
+
+    def _get_bound_options_for_selected_seg(self):
+        idx = self.selected_seg_idx
+        if idx is None or not (0 <= idx < len(self.segments)) or idx in self.deleted_indices:
+            return []
+        seg = self.segments[idx]
+        opts = [("起点", ('start', None))]
+        for s_idx in range(len(seg.get('inner_splits', []))):
+            opts.append((f"内界 {s_idx + 1}", ('inner', s_idx)))
+        opts.append(("终点", ('end', None)))
+        return opts
+
+    def _refresh_boundary_selector(self):
+        if self.mode not in ('edit', 'review') or not hasattr(self, 'bound_selector'):
+            return
+        opts = self._get_bound_options_for_selected_seg()
+        self._bound_options = opts
+        if not opts:
+            self.bound_selector.configure(values=["无区段"])
+            self.var_selected_bound.set("无区段")
+            return
+        valid = [b for _, b in opts]
+        if self.selected_bound not in valid:
+            self.selected_bound = valid[0]
+        labels = [lbl for lbl, _ in opts]
+        self.bound_selector.configure(values=labels)
+        for lbl, b in opts:
+            if b == self.selected_bound:
+                self.var_selected_bound.set(lbl)
+                break
+
+    def _on_bound_selector_change(self, choice):
+        for lbl, b in getattr(self, '_bound_options', []):
+            if lbl == choice:
+                self.selected_bound = b
+                self.render_canvas()
+                self._update_a11y_status()
+                return
+
+    def _ensure_selected_segment(self):
+        valid = [i for i in range(len(self.segments)) if i not in self.deleted_indices]
+        if not valid:
+            return None
+        if self.selected_seg_idx not in valid:
+            self.selected_seg_idx = valid[0]
+        return self.selected_seg_idx
+
+    def cycle_selected_boundary(self, direction=1):
+        if self.mode == 'cut':
+            return self.step_cut_cursor(direction)
+        if self._ensure_selected_segment() is None:
+            return None
+        opts = self._get_bound_options_for_selected_seg()
+        self._bound_options = opts
+        valid = [b for _, b in opts]
+        if not valid:
+            return None
+        if self.selected_bound in valid:
+            cur_i = valid.index(self.selected_bound)
+            next_i = (cur_i + (1 if direction >= 0 else -1)) % len(valid)
+        else:
+            next_i = 0
+        self.selected_bound = valid[next_i]
+        self._refresh_boundary_selector()
+        self.render_canvas()
+        self._update_a11y_status()
+        return self.selected_bound
+
+    def nudge_selected_boundary(self, direction, event=None, fine=False):
+        if self.mode == 'cut':
+            return self.step_cut_cursor(direction, event=event, fine=fine)
+        idx = self._ensure_selected_segment()
+        if idx is None:
+            return False
+        seg = self.segments[idx]
+        self._refresh_boundary_selector()
+        bound_type, inner_idx = self.selected_bound
+
+        step = select_step_size(
+            event, coarse=0.010, fine=0.002, fine_mode=(fine or getattr(self, 'fine_nudge_mode', False))
+        )
+        delta = step if direction >= 0 else -step
+
+        self._cache_seg_splits_by_count(seg)
+        self._push_undo_snapshot()
+        prev_end, next_start = self._get_adjacent_valid_bounds(idx)
+        splits = seg.get('inner_splits', [])
+        n_splits = len(splits)
+        seg['_user_modified'] = True
+
+        if bound_type == 'start':
+            lower_limit = (prev_end + 0.01) if prev_end > 0 else 0.0
+            upper_limit = seg['end'] - (0.02 * (n_splits + 1))
+            seg['start'] = max(lower_limit, min(upper_limit, seg['start'] + delta))
+            if n_splits > 0:
+                dur = seg['end'] - seg['start']
+                ratios = seg.get('_splits_by_count', {}).get(n_splits + 1)
+                if ratios and len(ratios) == n_splits:
+                    seg['inner_splits'] = [seg['start'] + dur * r for r in ratios]
+                else:
+                    seg['inner_splits'] = [seg['start'] + dur * (j + 1) / (n_splits + 1) for j in range(n_splits)]
+        elif bound_type == 'end':
+            lower_limit = max((prev_end + 0.01) if prev_end > 0 else 0.0, seg['start'] + (0.02 * (n_splits + 1)))
+            upper_limit = (next_start - 0.01) if next_start < self.duration else self.duration
+            seg['end'] = max(lower_limit, min(upper_limit, seg['end'] + delta))
+            if n_splits > 0:
+                dur = seg['end'] - seg['start']
+                ratios = seg.get('_splits_by_count', {}).get(n_splits + 1)
+                if ratios and len(ratios) == n_splits:
+                    seg['inner_splits'] = [seg['start'] + dur * r for r in ratios]
+                else:
+                    seg['inner_splits'] = [seg['start'] + dur * (j + 1) / (n_splits + 1) for j in range(n_splits)]
+        elif bound_type == 'inner' and inner_idx is not None and 0 <= inner_idx < len(splits):
+            min_limit = seg['start'] if inner_idx == 0 else splits[inner_idx - 1]
+            max_limit = seg['end'] if inner_idx == len(splits) - 1 else splits[inner_idx + 1]
+            splits[inner_idx] = max(min_limit + 0.01, min(max_limit - 0.01, splits[inner_idx] + delta))
+            self._cache_seg_splits_by_count(seg)
+
+        self.update_dynamic_labels()
+        self._refresh_boundary_selector()
+        self.render_canvas()
+        self.render_minimap()
+        self._update_a11y_status()
+        return True
+
+    def _get_cursor_or_playhead_time(self):
+        if self.is_playing and hasattr(self, 'play_start_t') and hasattr(self, 'play_start_wall'):
+            return max(0.0, min(self.duration, self.play_start_t + (time.perf_counter() - self.play_start_wall)))
+        if self.mode == 'cut':
+            return max(0.0, min(self.duration, float(getattr(self, 'keyboard_cursor_t', 0.0))))
+        viewport_w = max(1, self.canvas.winfo_width())
+        center_t = (self.canvas.canvasx(0) + viewport_w / 2.0) / max(1.0, self.px_per_sec)
+        return max(0.0, min(self.duration, center_t))
+
+    def insert_segment_at_cursor(self, target_time=None):
+        """Insert a new segment at the playhead/cursor or nearest available blank gap."""
+        if self.mode not in ('edit', 'review'):
+            return False
+        t_ref = self._get_cursor_or_playhead_time() if target_time is None else float(target_time)
+        gap = self._find_blank_gap_bounds(t_ref)
+        if gap is None or (gap[1] - gap[0]) < 0.05:
+            # Find nearest valid blank gap >= 0.05s
+            active = sorted(
+                [(s['start'], s['end']) for i, s in enumerate(self.segments) if i not in self.deleted_indices],
+                key=lambda x: x[0],
+            )
+            gaps = []
+            prev = 0.0
+            for s_t, e_t in active:
+                if s_t - prev >= 0.05:
+                    gaps.append((prev, s_t))
+                prev = max(prev, e_t)
+            if self.duration - prev >= 0.05:
+                gaps.append((prev, self.duration))
+            if not gaps:
+                self._update_a11y_status("无可用空白间隙可插段")
+                return False
+            gap = min(gaps, key=lambda g: abs(((g[0] + g[1]) / 2.0) - t_ref))
+            t_ref = (gap[0] + gap[1]) / 2.0
+
+        gap_s, gap_e = gap
+        s = max(gap_s + 0.01, t_ref - 0.25)
+        e = min(gap_e - 0.01, t_ref + 0.25)
+        if e - s < 0.04:
+            s = gap_s + 0.005
+            e = gap_e - 0.005
+        self._push_undo_snapshot()
+        self.add_segment_at(s, e)
+        self._refresh_boundary_selector()
+        self._update_a11y_status(f"已插入区段: {s:.3f}s - {e:.3f}s")
+        return True
+
+    def toggle_delete_selected_segment(self):
+        if self.mode not in ('edit', 'review'):
+            return False
+        if self.selected_seg_idx is None or not (0 <= self.selected_seg_idx < len(self.segments)):
+            if not self.segments:
+                return False
+            self.selected_seg_idx = 0
+        idx = self.selected_seg_idx
+        self.toggle_delete_segment(idx)
+        self._refresh_boundary_selector()
+        state_str = "已删除" if idx in self.deleted_indices else "已恢复"
+        self._update_a11y_status(f"区段 #{idx + 1} {state_str}")
+        return True
+
+    def step_cut_cursor(self, direction, event=None, fine=False):
+        step = select_step_size(
+            event, coarse=0.050, fine=0.010, fine_mode=(fine or getattr(self, 'fine_nudge_mode', False))
+        )
+        cur = float(getattr(self, 'keyboard_cursor_t', 0.0))
+        self.keyboard_cursor_t = max(0.0, min(self.duration, cur + (step if direction >= 0 else -step)))
+        self.render_canvas()
+        self._update_a11y_status()
+        return self.keyboard_cursor_t
+
+    def add_cut_at_cursor(self, time_sec=None):
+        if self.mode != 'cut':
+            return False
+        t = self._get_cursor_or_playhead_time() if time_sec is None else float(time_sec)
+        t = max(0.0, min(self.duration, t))
+        if any(abs(c - t) < 0.005 for c in self.cuts):
+            return False
+        self._push_undo_snapshot()
+        self.cuts.append(t)
+        self.cuts.sort()
+        self.keyboard_cursor_t = t
+        self.render_canvas()
+        if hasattr(self, 'lbl_count'):
+            self.lbl_count.configure(text=f"当前切分点：{len(self.cuts)}")
+        self._update_a11y_status(f"已添加切分点: {t:.3f}s")
+        return True
+
+    def remove_nearest_cut_at_cursor(self, time_sec=None):
+        if self.mode != 'cut' or not self.cuts:
+            return False
+        t = self._get_cursor_or_playhead_time() if time_sec is None else float(time_sec)
+        closest_idx = int(np.argmin([abs(c - t) for c in self.cuts]))
+        removed_t = self.cuts[closest_idx]
+        self._push_undo_snapshot()
+        self.cuts.pop(closest_idx)
+        self.render_canvas()
+        if hasattr(self, 'lbl_count'):
+            self.lbl_count.configure(text=f"当前切分点：{len(self.cuts)}")
+        self._update_a11y_status(f"已删除切分点: {removed_t:.3f}s")
+        return True
+
+    def _update_a11y_status(self, override_text=None):
+        if not hasattr(self, 'lbl_a11y_status'):
+            return
+        if override_text:
+            self.lbl_a11y_status.configure(text=override_text)
+            return
+        if self.mode == 'cut':
+            self.lbl_a11y_status.configure(
+                text=f"游标: {getattr(self, 'keyboard_cursor_t', 0.0):.3f}s | 切分点: {len(self.cuts)}"
+            )
+            return
+        idx = self.selected_seg_idx
+        if idx is None or not (0 <= idx < len(self.segments)):
+            self.lbl_a11y_status.configure(text="未选中区段")
+            return
+        seg = self.segments[idx]
+        lbl = seg.get('dyn_label', seg.get('label', f'#{idx + 1}'))
+        b_type, inner_idx = getattr(self, 'selected_bound', ('start', None))
+        if b_type == 'start':
+            b_txt = f"起点 {seg['start']:.3f}s"
+        elif b_type == 'end':
+            b_txt = f"终点 {seg['end']:.3f}s"
+        elif b_type == 'inner' and inner_idx is not None and inner_idx < len(seg.get('inner_splits', [])):
+            b_txt = f"内界{inner_idx + 1} {seg['inner_splits'][inner_idx]:.3f}s"
+        else:
+            b_txt = f"{seg['start']:.3f}s - {seg['end']:.3f}s"
+        self.lbl_a11y_status.configure(text=f"区段[{lbl}] | {b_txt}")
 
     def _on_scroll(self, *args):
         self.canvas.xview(*args)
@@ -551,6 +1075,8 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         self.render_canvas()
         self.render_minimap()
         self._update_undo_redo_buttons()
+        self._refresh_boundary_selector()
+        self._update_a11y_status()
 
     def _update_undo_redo_buttons(self):
         if hasattr(self, 'btn_undo'):
@@ -1074,6 +1600,9 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         return "break"
 
     def on_key_prev(self, event=None):
+        if self.mode == 'cut':
+            self.step_cut_cursor(-1, event=event)
+            return "break"
         valid_indices = [i for i in range(len(self.segments)) if i not in self.deleted_indices]
         if not valid_indices:
             return "break"
@@ -1084,11 +1613,16 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         else:
             new_idx = valid_indices[0]
         self.selected_seg_idx = new_idx
+        self._refresh_boundary_selector()
         self._scroll_seg_into_view(new_idx)
         self.render_canvas()
+        self._update_a11y_status()
         return "break"
 
     def on_key_next(self, event=None):
+        if self.mode == 'cut':
+            self.step_cut_cursor(1, event=event)
+            return "break"
         valid_indices = [i for i in range(len(self.segments)) if i not in self.deleted_indices]
         if not valid_indices:
             return "break"
@@ -1099,8 +1633,10 @@ class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
         else:
             new_idx = valid_indices[0]
         self.selected_seg_idx = new_idx
+        self._refresh_boundary_selector()
         self._scroll_seg_into_view(new_idx)
         self.render_canvas()
+        self._update_a11y_status()
         return "break"
 
     # --- 确认应用 ---

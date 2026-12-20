@@ -44,10 +44,16 @@ class CanvasRendererMixin:
         self.char_texts.clear()
         self.undo_stack.clear()
         self.redo_stack.clear()
+        self.selected_boundary = None
+        self.selected_point_index = None
+        self.selected_point_marker = None
+        self.a11y_status_text = ""
         self._clear_playback_selection(redraw=False)
         self.canvas.draw()
         self.var_t_start.set("0.000")
         self.var_t_end.set("0.000")
+        if hasattr(self, '_refresh_boundary_selector'):
+            self._refresh_boundary_selector()
         self._update_playback_status()
 
     def load_item(self, item):
@@ -124,9 +130,15 @@ class CanvasRendererMixin:
 
         self.cursor_x = t_start  # Reset cursor position when loading new item
         self.cursor_char_index = 0 if item.get('chars_bounds') else None
+        self.selected_boundary = None
+        self.selected_point_index = None
+        self.selected_point_marker = None
+        self.a11y_status_text = ""
         self.playback_domain_start = None
         self.playback_domain_end = None
         self._clear_playback_selection(redraw=False)
+        if hasattr(self, '_refresh_boundary_selector'):
+            self._refresh_boundary_selector()
         self.plot_item_spectrogram()
 
     def plot_item_spectrogram(self):
@@ -146,6 +158,7 @@ class CanvasRendererMixin:
         self.eraser_circle = None
         self.pitch_main_line = None
         self.anomaly_line = None
+        self.selected_point_marker = None
         self._pitch_view_indices = None
 
         self.bound_lines.clear()
@@ -485,6 +498,10 @@ class CanvasRendererMixin:
             animated=True,
         )
         self._update_selection_graphics(redraw=False)
+        if hasattr(self, '_highlight_selected_boundary'):
+            self._highlight_selected_boundary(redraw=False)
+        if hasattr(self, '_update_selected_point_marker'):
+            self._update_selected_point_marker(redraw=False)
         self._update_playback_status()
 
         self.canvas.draw()

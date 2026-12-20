@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from modules.ui_widgets import CTkReleaseButton, make_context_menu, post_context_menu
+from modules.gui.canvas_controls import create_zoom_pan_strip, create_stepper_pair
 from modules.data_utils import split_into_syllables
 
 
@@ -152,6 +153,192 @@ class ToolbarNavMixin:
             fg_color="transparent",
             corner_radius=0,
         ).pack(padx=6, pady=3)
+
+        # --- 顶部第 3 排 (frame_a11y_controls: 边界选择/微调/数值/缩放平移) ---
+        self.frame_a11y_controls = ctk.CTkFrame(top_bar, fg_color="#F8FAFB", corner_radius=8)
+        self.frame_a11y_controls.pack(side=tk.TOP, fill=tk.X, pady=(6, 0))
+
+        self.var_selected_boundary = ctk.StringVar(value="起点 (起)")
+        self.boundary_selector = ctk.CTkOptionMenu(
+            self.frame_a11y_controls,
+            variable=self.var_selected_boundary,
+            values=["起点 (起)", "终点 (止)"],
+            command=self.on_boundary_selected,
+            width=102,
+            height=28,
+            corner_radius=12,
+            fg_color="#E5E7EB",
+            button_color="#CBD5E1",
+            button_hover_color="#94A3B8",
+            text_color="#1F2937",
+        )
+        self.boundary_selector.pack(side=tk.LEFT, padx=(6, 3), pady=4)
+
+        self.btn_nudge_left, self.btn_nudge_right = create_stepper_pair(
+            self.frame_a11y_controls,
+            on_dec=lambda: self.nudge_selected_boundary(-1),
+            on_inc=lambda: self.nudge_selected_boundary(1),
+            dec_text="◀",
+            inc_text="▶",
+            button_height=28,
+            button_width=30,
+            padx=2,
+            pady=4,
+        )
+
+        self.btn_nudge_step = CTkReleaseButton(
+            self.frame_a11y_controls,
+            text="5ms",
+            command=self.toggle_nudge_step_mode,
+            corner_radius=12,
+            height=28,
+            width=46,
+            fg_color="#E5E7EB",
+            text_color="#1F2937",
+            hover_color="#D1D5DB",
+        )
+        self.btn_nudge_step.pack(side=tk.LEFT, padx=2, pady=4)
+
+        self.var_boundary_time = tk.StringVar(value="0.000")
+        spin_wrap = ctk.CTkFrame(self.frame_a11y_controls, fg_color="transparent", height=28)
+        spin_wrap.pack(side=tk.LEFT, padx=(3, 3), pady=4)
+        self.spin_boundary_time = tk.Spinbox(
+            spin_wrap,
+            from_=0.0,
+            to=9999.0,
+            increment=0.005,
+            format="%.3f",
+            textvariable=self.var_boundary_time,
+            width=7,
+            command=self._on_boundary_spinbox_step,
+            font=("Consolas", 10),
+        )
+        self.spin_boundary_time.pack(side=tk.LEFT, ipady=3)
+        self.spin_boundary_time._last_applied_val = "0.000"
+        self.spin_boundary_time.bind("<Return>", self._on_boundary_spinbox_commit, add="+")
+        self.spin_boundary_time.bind("<FocusOut>", self._on_boundary_spinbox_commit, add="+")
+
+        self.btn_snap_zero = CTkReleaseButton(
+            self.frame_a11y_controls,
+            text="过零",
+            command=self.snap_selected_boundary_to_zero_crossing,
+            corner_radius=12,
+            height=28,
+            width=46,
+            fg_color="#E5E7EB",
+            text_color="#1F2937",
+            hover_color="#D1D5DB",
+        )
+        self.btn_snap_zero.pack(side=tk.LEFT, padx=2, pady=4)
+
+        zoom_widgets = create_zoom_pan_strip(
+            self.frame_a11y_controls,
+            on_pan_left=lambda: self.pan_time_axis(-1),
+            on_zoom_out=lambda: self.zoom_time_axis(-1),
+            on_zoom_reset=self.reset_time_zoom,
+            on_zoom_in=lambda: self.zoom_time_axis(1),
+            on_pan_right=lambda: self.pan_time_axis(1),
+            button_height=28,
+            reset_text="1:1",
+            pack_side=tk.RIGHT,
+            pack_padx=(4, 6),
+            pack_pady=2,
+        )
+        self.btn_pan_left = zoom_widgets["btn_pan_left"]
+        self.btn_zoom_out = zoom_widgets["btn_zoom_out"]
+        self.btn_zoom_reset = zoom_widgets["btn_zoom_reset"]
+        self.btn_zoom_in = zoom_widgets["btn_zoom_in"]
+        self.btn_pan_right = zoom_widgets["btn_pan_right"]
+
+        # --- 顶部第 4 排 (frame_point_controls: F0/共振峰点步进、八度修复、橡皮擦单点与半径) ---
+        self.frame_point_controls = ctk.CTkFrame(top_bar, fg_color="#F8FAFB", corner_radius=8)
+        self.frame_point_controls.pack(side=tk.TOP, fill=tk.X, pady=(4, 0))
+
+        self.btn_prev_pt, self.btn_next_pt = create_stepper_pair(
+            self.frame_point_controls,
+            on_dec=lambda: self.step_selected_point(-1),
+            on_inc=lambda: self.step_selected_point(1),
+            dec_text="上点",
+            inc_text="下点",
+            button_height=28,
+            button_width=44,
+            padx=2,
+            pady=4,
+        )
+
+        self.btn_toggle_pt = CTkReleaseButton(
+            self.frame_point_controls,
+            text="擦/复点",
+            command=lambda: self.toggle_selected_point("toggle"),
+            corner_radius=12,
+            height=28,
+            width=58,
+            fg_color="#E5E7EB",
+            text_color="#1F2937",
+            hover_color="#D1D5DB",
+        )
+        self.btn_toggle_pt.pack(side=tk.LEFT, padx=2, pady=4)
+
+        self.btn_fix_octave = CTkReleaseButton(
+            self.frame_point_controls,
+            text="修八度",
+            command=self.fix_octave_jump_at_selected_point,
+            corner_radius=12,
+            height=28,
+            width=56,
+            fg_color="#E5E7EB",
+            text_color="#1F2937",
+            hover_color="#D1D5DB",
+        )
+        self.btn_fix_octave.pack(side=tk.LEFT, padx=2, pady=4)
+
+        self.btn_eraser_click_mode = CTkReleaseButton(
+            self.frame_point_controls,
+            text="单点:关",
+            command=self.toggle_eraser_single_click_mode,
+            corner_radius=12,
+            height=28,
+            width=64,
+            fg_color="#E5E7EB",
+            text_color="#1F2937",
+            hover_color="#D1D5DB",
+        )
+        self.btn_eraser_click_mode.pack(side=tk.LEFT, padx=(6, 2), pady=4)
+
+        radius_frame = ctk.CTkFrame(self.frame_point_controls, fg_color="transparent")
+        radius_frame.pack(side=tk.RIGHT, padx=(4, 6), pady=2)
+        self.btn_radius_dec = CTkReleaseButton(
+            radius_frame,
+            text="−",
+            command=lambda: self.adjust_erase_radius(-2.0),
+            corner_radius=12,
+            height=28,
+            width=28,
+            fg_color="#E5E7EB",
+            text_color="#1F2937",
+            hover_color="#D1D5DB",
+        )
+        self.btn_radius_dec.pack(side=tk.LEFT, padx=2, pady=2)
+        self.lbl_erase_radius = ctk.CTkLabel(
+            radius_frame,
+            text=f"半径:{int(round(self.erase_radius))}",
+            font=ctk.CTkFont(family="Consolas", size=11),
+            text_color="#334155",
+            width=52,
+        )
+        self.lbl_erase_radius.pack(side=tk.LEFT, padx=2)
+        self.btn_radius_inc = CTkReleaseButton(
+            radius_frame,
+            text="+",
+            command=lambda: self.adjust_erase_radius(2.0),
+            corner_radius=12,
+            height=28,
+            width=28,
+            fg_color="#E5E7EB",
+            text_color="#1F2937",
+            hover_color="#D1D5DB",
+        )
+        self.btn_radius_inc.pack(side=tk.LEFT, padx=2, pady=2)
 
         # --- 双层语谱图画布 (顶部全局波形导航条 ax_nav + 主语谱图 ax / ax2) ---
         self.fig = plt.Figure(figsize=(7, 5), facecolor='white')
@@ -554,6 +741,224 @@ class ToolbarNavMixin:
             except Exception:
                 pass
 
+    def _get_boundary_options(self, item=None):
+        item = item or self.current_item
+        if not item:
+            return []
+        chars_bounds = item.get('chars_bounds', [])
+        if not chars_bounds:
+            return [("起点 (起)", ('start', 0)), ("终点 (止)", ('end', 0))]
+        options = [("起点 (起)", ('start', 0))]
+        for i in range(len(chars_bounds) - 1):
+            options.append((f"内界 {i + 1}", ('inner', i)))
+        options.append(("终点 (止)", ('end', len(chars_bounds) - 1)))
+        return options
+
+    def _get_boundary_label(self, boundary):
+        for label, b in getattr(self, '_boundary_options', []):
+            if b == boundary:
+                return label
+        if not boundary:
+            return "无"
+        b_type, idx = boundary
+        if b_type == 'start':
+            return "起点 (起)"
+        if b_type == 'end':
+            return "终点 (止)"
+        return f"内界 {idx + 1}"
+
+    def _get_boundary_time(self, boundary=None):
+        item = self.current_item
+        if not item:
+            return None
+        boundary = boundary or self.selected_boundary
+        chars_bounds = item.get('chars_bounds', [])
+        if not boundary:
+            return item.get('start')
+        b_type, idx = boundary
+        if not chars_bounds:
+            return item.get('start') if b_type == 'start' else item.get('end')
+        if b_type == 'start' and 0 <= idx < len(chars_bounds):
+            return float(chars_bounds[idx][0])
+        if b_type == 'end' and 0 <= idx < len(chars_bounds):
+            return float(chars_bounds[idx][1])
+        if b_type in ('inner', 'shared') and 0 <= idx < len(chars_bounds) - 1:
+            return float((chars_bounds[idx][1] + chars_bounds[idx + 1][0]) / 2.0)
+        return float(item.get('start', 0.0))
+
+    def _refresh_boundary_selector(self):
+        options = self._get_boundary_options()
+        self._boundary_options = options
+        if not options:
+            self.selected_boundary = None
+            if hasattr(self, 'boundary_selector') and self.boundary_selector:
+                self.boundary_selector.configure(values=["无边界"])
+                self.var_selected_boundary.set("无边界")
+            if hasattr(self, 'var_boundary_time'):
+                self.var_boundary_time.set("0.000")
+            return
+        valid_bounds = [b for _, b in options]
+        if self.selected_boundary not in valid_bounds:
+            self.selected_boundary = valid_bounds[0]
+        labels = [lbl for lbl, _ in options]
+        if hasattr(self, 'boundary_selector') and self.boundary_selector:
+            self.boundary_selector.configure(values=labels)
+            self.var_selected_boundary.set(self._get_boundary_label(self.selected_boundary))
+        self._sync_selected_boundary_spinbox()
+
+    def _sync_selected_boundary_spinbox(self):
+        t_val = self._get_boundary_time(self.selected_boundary)
+        if t_val is not None and hasattr(self, 'var_boundary_time'):
+            s_val = f"{t_val:.3f}"
+            self.var_boundary_time.set(s_val)
+            if hasattr(self, 'spin_boundary_time'):
+                self.spin_boundary_time._last_applied_val = s_val
+
+    def on_boundary_selected(self, choice):
+        for label, boundary in getattr(self, '_boundary_options', []):
+            if label == choice:
+                self.select_boundary(boundary)
+                return
+
+    def toggle_nudge_step_mode(self):
+        self.fine_nudge_mode = not getattr(self, 'fine_nudge_mode', False)
+        step_sec = 0.001 if self.fine_nudge_mode else 0.005
+        if hasattr(self, 'btn_nudge_step') and self.btn_nudge_step:
+            if self.fine_nudge_mode:
+                self.btn_nudge_step.configure(
+                    text="1ms",
+                    fg_color="#DBEAFE",
+                    text_color="#1D4ED8",
+                    hover_color="#BFDBFE",
+                )
+            else:
+                self.btn_nudge_step.configure(
+                    text="5ms",
+                    fg_color="#E5E7EB",
+                    text_color="#1F2937",
+                    hover_color="#D1D5DB",
+                )
+        if hasattr(self, 'spin_boundary_time') and self.spin_boundary_time:
+            try:
+                self.spin_boundary_time.configure(increment=step_sec)
+            except Exception:
+                pass
+        self._set_a11y_status(f"微调步长: {'1ms (精细)' if self.fine_nudge_mode else '5ms (标准)'}")
+
+    def _on_boundary_spinbox_step(self):
+        self._on_boundary_spinbox_commit()
+
+    def _on_boundary_spinbox_commit(self, event=None):
+        if not self.current_item or not hasattr(self, 'var_boundary_time'):
+            return
+        cur_str = self.var_boundary_time.get().strip()
+        if cur_str == getattr(self.spin_boundary_time, '_last_applied_val', None):
+            return
+        try:
+            new_t = float(cur_str)
+        except ValueError:
+            self._sync_selected_boundary_spinbox()
+            return
+        if not np.isfinite(new_t):
+            self._sync_selected_boundary_spinbox()
+            return
+        self.apply_selected_boundary_time(new_t)
+        if event is not None and getattr(event, 'keysym', '') == 'Return':
+            try:
+                self.spin_boundary_time.winfo_toplevel().focus_set()
+            except Exception:
+                pass
+
+    def apply_selected_boundary_time(self, new_t, boundary=None):
+        item = self.current_item
+        if not item:
+            return False
+        boundary = boundary or self.selected_boundary
+        if boundary is None:
+            self._refresh_boundary_selector()
+            boundary = self.selected_boundary
+        if boundary is None:
+            return False
+
+        chars_bounds = item.get('chars_bounds', [])
+        b_type, idx = boundary
+        domain = self._get_playback_domain()
+        dom_s = domain[0] if domain else 0.0
+        dom_e = domain[1] if domain else max(item.get('end', 0.0) + 1.0, new_t + 1.0)
+
+        self._push_undo_state()
+        if not chars_bounds:
+            if b_type == 'start':
+                item['start'] = float(np.clip(new_t, dom_s, item['end'] - 0.01))
+            else:
+                item['end'] = float(np.clip(new_t, item['start'] + 0.01, dom_e))
+            item['inner_splits'] = []
+            applied_t = item['start'] if b_type == 'start' else item['end']
+        elif b_type in ('inner', 'shared') and 0 <= idx < len(chars_bounds) - 1:
+            min_val = chars_bounds[idx][0] + 0.01
+            max_val = chars_bounds[idx + 1][1] - 0.01
+            if min_val > max_val:
+                min_val = max_val = (min_val + max_val) / 2.0
+            applied_t = float(np.clip(new_t, min_val, max_val))
+            chars_bounds[idx][1] = applied_t
+            chars_bounds[idx + 1][0] = applied_t
+            self.cursor_char_index = idx
+        elif b_type == 'start' and 0 <= idx < len(chars_bounds):
+            min_val = chars_bounds[idx - 1][1] if idx > 0 else dom_s
+            max_val = chars_bounds[idx][1] - 0.01
+            if min_val > max_val:
+                min_val = max_val
+            applied_t = float(np.clip(new_t, min_val, max_val))
+            chars_bounds[idx][0] = applied_t
+            self.cursor_char_index = idx
+        elif b_type == 'end' and 0 <= idx < len(chars_bounds):
+            min_val = chars_bounds[idx][0] + 0.01
+            max_val = chars_bounds[idx + 1][0] if idx + 1 < len(chars_bounds) else dom_e
+            if min_val > max_val:
+                max_val = min_val
+            applied_t = float(np.clip(new_t, min_val, max_val))
+            chars_bounds[idx][1] = applied_t
+            self.cursor_char_index = idx
+        else:
+            return False
+
+        if chars_bounds:
+            item['start'] = chars_bounds[0][0]
+            item['end'] = chars_bounds[-1][1]
+            self._sync_inner_splits_from_chars_bounds(item)
+
+        item['is_manual_edited'] = True
+        self.cursor_x = applied_t
+        self._finalize_boundary_edit(f"{self._get_boundary_label(boundary)}: {applied_t:.3f}s")
+        return True
+
+    def _finalize_boundary_edit(self, status_msg=""):
+        self._refresh_anomaly_layer()
+        self.update_lines()
+        if hasattr(self, '_highlight_selected_boundary'):
+            self._highlight_selected_boundary()
+        self.update_cursor_graphics()
+        self.update_ui_times()
+        if status_msg:
+            self._set_a11y_status(status_msg)
+        if self.app:
+            self.app.mark_modified()
+            panel = getattr(self.app, 'tree_panel', None) or getattr(self.app, 'project_panel', None)
+            if panel:
+                panel.update_item_icon(self.current_item_iid)
+                if hasattr(panel, 'update_preview'):
+                    panel.update_preview()
+
+    def _set_a11y_status(self, message: str):
+        self.a11y_status_text = message or ""
+        if hasattr(self, '_update_playback_status'):
+            self._update_playback_status()
+        if self.app and hasattr(self.app, 'set_status') and message:
+            try:
+                self.app.set_status(message, color="#2563EB", icon_key="status_success")
+            except Exception:
+                pass
+
     def update_ui_times(self):
         item = self.current_item
         if not item:
@@ -570,6 +975,7 @@ class ToolbarNavMixin:
             if hasattr(self, 'entry_t_end'):
                 self.entry_t_end._last_val = e_str
                 self.entry_t_end._last_applied_val = e_str
+        self._refresh_boundary_selector()
         if self.on_time_changed:
             self.on_time_changed(item)
 
@@ -582,6 +988,23 @@ class ToolbarNavMixin:
             if not (np.isfinite(t1) and np.isfinite(t2)):
                 raise ValueError("非有限数值")
             old_s, old_e = item['start'], item['end']
+
+            # 若起止输入框未变化，但用户通过内部边界数值框修改了内界，则应用选中的内部边界
+            if (
+                abs(t1 - old_s) < 1e-4
+                and abs(t2 - old_e) < 1e-4
+                and self.selected_boundary is not None
+                and self.selected_boundary[0] in ('inner', 'shared')
+                and hasattr(self, 'var_boundary_time')
+            ):
+                b_val = float(self.var_boundary_time.get())
+                if not np.isfinite(b_val):
+                    raise ValueError("非有限数值")
+                cur_b = self._get_boundary_time(self.selected_boundary)
+                if cur_b is None or abs(b_val - cur_b) >= 1e-4:
+                    self.apply_selected_boundary_time(b_val, self.selected_boundary)
+                    return
+
             new_s, new_e = min(t1, t2), max(t1, t2)
             if new_e - new_s < 0.01:
                 new_e = new_s + 0.01

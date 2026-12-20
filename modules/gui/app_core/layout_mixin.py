@@ -7,6 +7,11 @@ import tkinter as tk
 import customtkinter as ctk
 
 from modules.ui_widgets import CTkReleaseButton, ToolTip
+from modules.gui.canvas_controls import (
+    is_text_input_focused,
+    is_button_or_menu_focused,
+    bind_shortcut_map,
+)
 from modules.project_tree import ProjectTreePanel
 from modules.spectrogram_panel import SpectrogramPanel
 from modules.core.paths import get_asset_path
@@ -619,67 +624,253 @@ class AppLayoutMixin:
 
 
     def _is_text_input_focused(self, event=None):
-        widget = getattr(event, "widget", None)
-        if widget is None and hasattr(self, "root") and self.root:
-            try:
-                widget = self.root.focus_get()
-            except Exception:
-                widget = None
-        while widget is not None:
-            if isinstance(widget, (tk.Entry, tk.Text, ctk.CTkEntry, ctk.CTkTextbox)):
-                return True
-            try:
-                wclass = str(widget.winfo_class())
-                if wclass in ("Entry", "TEntry", "Text", "Spinbox"):
-                    return True
-            except Exception:
-                pass
-            widget = getattr(widget, "master", None)
-        return False
+        root = getattr(self, "root", None)
+        return is_text_input_focused(root, event)
 
 
     def _bind_global_shortcuts(self):
         if not hasattr(self, "root") or not self.root:
             return
 
+        def _panel():
+            return getattr(self, "spectrogram_panel", None)
+
         def on_space(event=None):
-            if self._is_text_input_focused(event):
-                return
-            if hasattr(self, "spectrogram_panel") and self.spectrogram_panel and hasattr(self.spectrogram_panel, "play_selected"):
-                self.spectrogram_panel.play_selected()
+            p = _panel()
+            if p and hasattr(p, "play_selected"):
+                p.play_selected()
                 return "break"
 
         def on_eraser(event=None):
-            if self._is_text_input_focused(event):
-                return
-            if hasattr(self, "spectrogram_panel") and self.spectrogram_panel and hasattr(self.spectrogram_panel, "toggle_eraser_mode"):
-                self.spectrogram_panel.toggle_eraser_mode()
+            p = _panel()
+            if p and hasattr(p, "toggle_eraser_mode"):
+                p.toggle_eraser_mode()
                 return "break"
 
         def on_undo(event=None):
-            if self._is_text_input_focused(event):
-                return
-            if hasattr(self, "spectrogram_panel") and self.spectrogram_panel and hasattr(self.spectrogram_panel, "undo_last_action"):
-                self.spectrogram_panel.undo_last_action()
+            p = _panel()
+            if p and hasattr(p, "undo_last_action"):
+                p.undo_last_action()
                 return "break"
 
         def on_redo(event=None):
-            if self._is_text_input_focused(event):
-                return
-            if hasattr(self, "spectrogram_panel") and self.spectrogram_panel and hasattr(self.spectrogram_panel, "redo_last_action"):
-                self.spectrogram_panel.redo_last_action()
+            p = _panel()
+            if p and hasattr(p, "redo_last_action"):
+                p.redo_last_action()
                 return "break"
 
-        try:
-            self.root.bind("<space>", on_space, add="+")
-            self.root.bind("<KeyPress-e>", on_eraser, add="+")
-            self.root.bind("<KeyPress-E>", on_eraser, add="+")
-            self.root.bind("<Control-z>", on_undo, add="+")
-            self.root.bind("<Control-Z>", on_undo, add="+")
-            self.root.bind("<Control-y>", on_redo, add="+")
-            self.root.bind("<Control-Y>", on_redo, add="+")
-        except Exception:
-            pass
+        def on_prev_boundary(event=None):
+            p = _panel()
+            if p and hasattr(p, "cycle_selected_boundary"):
+                p.cycle_selected_boundary(-1)
+                return "break"
+
+        def on_next_boundary(event=None):
+            p = _panel()
+            if p and hasattr(p, "cycle_selected_boundary"):
+                p.cycle_selected_boundary(1)
+                return "break"
+
+        def on_nudge_left(event=None):
+            p = _panel()
+            if p and hasattr(p, "nudge_selected_boundary"):
+                p.nudge_selected_boundary(-1, event=event)
+                return "break"
+
+        def on_nudge_right(event=None):
+            p = _panel()
+            if p and hasattr(p, "nudge_selected_boundary"):
+                p.nudge_selected_boundary(1, event=event)
+                return "break"
+
+        def on_nudge_left_fine(event=None):
+            p = _panel()
+            if p and hasattr(p, "nudge_selected_boundary"):
+                p.nudge_selected_boundary(-1, step_sec=0.001)
+                return "break"
+
+        def on_nudge_right_fine(event=None):
+            p = _panel()
+            if p and hasattr(p, "nudge_selected_boundary"):
+                p.nudge_selected_boundary(1, step_sec=0.001)
+                return "break"
+
+        def on_snap_zero(event=None):
+            p = _panel()
+            if p and hasattr(p, "snap_selected_boundary_to_zero_crossing"):
+                p.snap_selected_boundary_to_zero_crossing()
+                return "break"
+
+        def on_zoom_in(event=None):
+            p = _panel()
+            if p and hasattr(p, "zoom_time_axis"):
+                p.zoom_time_axis(1)
+                return "break"
+
+        def on_zoom_out(event=None):
+            p = _panel()
+            if p and hasattr(p, "zoom_time_axis"):
+                p.zoom_time_axis(-1)
+                return "break"
+
+        def on_zoom_reset(event=None):
+            p = _panel()
+            if p and hasattr(p, "reset_time_zoom"):
+                p.reset_time_zoom()
+                return "break"
+
+        def on_pan_left(event=None):
+            p = _panel()
+            if p and hasattr(p, "pan_time_axis"):
+                p.pan_time_axis(-1)
+                return "break"
+
+        def on_pan_right(event=None):
+            p = _panel()
+            if p and hasattr(p, "pan_time_axis"):
+                p.pan_time_axis(1)
+                return "break"
+
+        def on_pan_left_fine(event=None):
+            p = _panel()
+            if p and hasattr(p, "pan_time_axis"):
+                p.pan_time_axis(-1, fine=True)
+                return "break"
+
+        def on_pan_right_fine(event=None):
+            p = _panel()
+            if p and hasattr(p, "pan_time_axis"):
+                p.pan_time_axis(1, fine=True)
+                return "break"
+
+        def on_select_left(event=None):
+            p = _panel()
+            if p and hasattr(p, "adjust_playback_selection_by_key"):
+                p.adjust_playback_selection_by_key(-1, event=event)
+                return "break"
+
+        def on_select_right(event=None):
+            p = _panel()
+            if p and hasattr(p, "adjust_playback_selection_by_key"):
+                p.adjust_playback_selection_by_key(1, event=event)
+                return "break"
+
+        def on_clear_selection(event=None):
+            p = _panel()
+            if p and hasattr(p, "_clear_playback_selection"):
+                p._clear_playback_selection()
+                return "break"
+
+        def on_playback_mode(mode_name):
+            def _handler(event=None):
+                p = _panel()
+                if p and hasattr(p, "on_playback_range_changed"):
+                    p.on_playback_range_changed(mode_name)
+                    return "break"
+            return _handler
+
+        def on_step_point_prev(event=None):
+            p = _panel()
+            if p and hasattr(p, "step_selected_point"):
+                p.step_selected_point(-1)
+                return "break"
+
+        def on_step_point_next(event=None):
+            p = _panel()
+            if p and hasattr(p, "step_selected_point"):
+                p.step_selected_point(1)
+                return "break"
+
+        def on_erase_point(event=None):
+            p = _panel()
+            if p and hasattr(p, "toggle_selected_point"):
+                p.toggle_selected_point("erase")
+                return "break"
+
+        def on_restore_point(event=None):
+            p = _panel()
+            if p and hasattr(p, "toggle_selected_point"):
+                p.toggle_selected_point("restore")
+                return "break"
+
+        def on_toggle_point_return(event=None):
+            if is_button_or_menu_focused(self.root, event):
+                return None
+            p = _panel()
+            if p and hasattr(p, "toggle_selected_point") and (
+                getattr(p, "eraser_mode", False) or getattr(p, "selected_point_index", None) is not None
+            ):
+                p.toggle_selected_point("toggle")
+                return "break"
+            return None
+
+        def on_radius_dec(event=None):
+            p = _panel()
+            if p and hasattr(p, "adjust_erase_radius"):
+                p.adjust_erase_radius(-2.0)
+                return "break"
+
+        def on_radius_inc(event=None):
+            p = _panel()
+            if p and hasattr(p, "adjust_erase_radius"):
+                p.adjust_erase_radius(2.0)
+                return "break"
+
+        def on_fix_octave(event=None):
+            p = _panel()
+            if p and hasattr(p, "fix_octave_jump_at_selected_point"):
+                p.fix_octave_jump_at_selected_point()
+                return "break"
+
+        shortcuts = [
+            ("<space>", on_space),
+            ("<KeyPress-e>", on_eraser),
+            ("<KeyPress-E>", on_eraser),
+            ("<Control-z>", on_undo),
+            ("<Control-Z>", on_undo),
+            ("<Control-y>", on_redo),
+            ("<Control-Y>", on_redo),
+            ("<bracketleft>", on_prev_boundary),
+            ("<bracketright>", on_next_boundary),
+            ("<Left>", on_nudge_left),
+            ("<Right>", on_nudge_right),
+            ("<Shift-Left>", on_nudge_left_fine),
+            ("<Shift-Right>", on_nudge_right_fine),
+            ("<Alt-s>", on_snap_zero),
+            ("<Alt-S>", on_snap_zero),
+            ("<Control-plus>", on_zoom_in),
+            ("<Control-equal>", on_zoom_in),
+            ("<Control-KP_Add>", on_zoom_in),
+            ("<Control-minus>", on_zoom_out),
+            ("<Control-KP_Subtract>", on_zoom_out),
+            ("<Control-0>", on_zoom_reset),
+            ("<Control-KP_0>", on_zoom_reset),
+            ("<Control-Left>", on_pan_left),
+            ("<Control-Right>", on_pan_right),
+            ("<Control-Shift-Left>", on_pan_left_fine),
+            ("<Control-Shift-Right>", on_pan_right_fine),
+            ("<Control-Alt-Left>", on_select_left),
+            ("<Control-Alt-Right>", on_select_right),
+            ("<Escape>", on_clear_selection),
+            ("<Alt-1>", on_playback_mode("自动")),
+            ("<Alt-2>", on_playback_mode("选区")),
+            ("<Alt-3>", on_playback_mode("当前字")),
+            ("<Alt-4>", on_playback_mode("整段")),
+            ("<Alt-Left>", on_step_point_prev),
+            ("<Alt-Right>", on_step_point_next),
+            ("<comma>", on_step_point_prev),
+            ("<period>", on_step_point_next),
+            ("<Delete>", on_erase_point),
+            ("<BackSpace>", on_erase_point),
+            ("<Alt-r>", on_restore_point),
+            ("<Alt-R>", on_restore_point),
+            ("<Return>", on_toggle_point_return),
+            ("<Control-bracketleft>", on_radius_dec),
+            ("<Control-bracketright>", on_radius_inc),
+            ("<Alt-f>", on_fix_octave),
+            ("<Alt-F>", on_fix_octave),
+        ]
+        bind_shortcut_map(self.root, shortcuts, focus_guard=self._is_text_input_focused)
 
 
     def set_status(self, text, color="#10B981", icon_key="status_success"):

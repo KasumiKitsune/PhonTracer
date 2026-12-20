@@ -133,25 +133,52 @@ class CanvasMinimapMixin:
         if self.mode == 'cut':
             for cut in self.cuts:
                 self.draw_cut_line(cut, waveform_h)
+            cur_t = getattr(self, 'keyboard_cursor_t', None)
+            if cur_t is not None and 0 <= cur_t <= self.duration:
+                cx = cur_t * self.px_per_sec
+                self.canvas.create_line(cx, 0, cx, waveform_h, fill="#2563EB", width=2.5, dash=(4, 2), tags="cut_cursor")
+                self.canvas.create_text(cx + 5, waveform_h - 14, text=f"▼ {cur_t:.3f}s", anchor=tk.W, fill="#1D4ED8", font=("Arial", 9, "bold"), tags="cut_cursor")
         elif self.mode in ('edit', 'review'):
             self.play_rects = []
             self.delete_rects = []
+            sel_bound = getattr(self, 'selected_bound', None)
             for i, seg in enumerate(self.segments):
                 is_deleted = (i in self.deleted_indices)
                 x1 = seg['start'] * self.px_per_sec
                 x2 = seg['end'] * self.px_per_sec
 
+                is_sel_start = (i == self.selected_seg_idx and not is_deleted and sel_bound == ('start', None))
+                is_sel_end = (i == self.selected_seg_idx and not is_deleted and sel_bound == ('end', None))
                 line_color = "#D1D5DB" if is_deleted else "#EF4444"
                 line_dash = (4, 4) if is_deleted else ()
-                self.canvas.create_line(x1, 0, x1, waveform_h, fill=line_color, width=2, dash=line_dash, tags=f"seg_start_line_{i}")
-                self.canvas.create_line(x2, 0, x2, waveform_h, fill=line_color, width=2, dash=line_dash, tags=f"seg_end_line_{i}")
+                self.canvas.create_line(
+                    x1, 0, x1, waveform_h,
+                    fill="#D97706" if is_sel_start else line_color,
+                    width=4 if is_sel_start else 2,
+                    dash=line_dash,
+                    tags=f"seg_start_line_{i}",
+                )
+                self.canvas.create_line(
+                    x2, 0, x2, waveform_h,
+                    fill="#D97706" if is_sel_end else line_color,
+                    width=4 if is_sel_end else 2,
+                    dash=line_dash,
+                    tags=f"seg_end_line_{i}",
+                )
 
-                # 词语模式：绘制蓝线
+                # 词语模式：绘制蓝线（选中内界以高对比度琥珀色高亮）
                 inner_splits = seg.get('inner_splits', [])
                 if not is_deleted and inner_splits:
                     for split_idx, s_t in enumerate(inner_splits):
                         s_x = s_t * self.px_per_sec
-                        self.canvas.create_line(s_x, 0, s_x, waveform_h, fill="#3B82F6", width=2, dash=(4, 4), tags=f"seg_inner_line_{i}_{split_idx}")
+                        is_sel_inner = (i == self.selected_seg_idx and sel_bound == ('inner', split_idx))
+                        self.canvas.create_line(
+                            s_x, 0, s_x, waveform_h,
+                            fill="#D97706" if is_sel_inner else "#3B82F6",
+                            width=4 if is_sel_inner else 2,
+                            dash=() if is_sel_inner else (4, 4),
+                            tags=f"seg_inner_line_{i}_{split_idx}",
+                        )
 
                 display_label = seg.get('dyn_label', seg.get('label', ''))
 

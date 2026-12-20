@@ -531,3 +531,438 @@ class EraserMixin:
         else:
             self.btn_eraser.configure(text="橡皮擦")
 
+    def toggle_eraser_single_click_mode(self):
+        self.eraser_single_click_mode = not getattr(self, 'eraser_single_click_mode', False)
+        if self.eraser_single_click_mode and not self.eraser_mode:
+            self.toggle_eraser_mode()
+        if hasattr(self, 'btn_eraser_click_mode') and self.btn_eraser_click_mode:
+            if self.eraser_single_click_mode:
+                self.btn_eraser_click_mode.configure(
+                    text="单点:开",
+                    fg_color="#DBEAFE",
+                    text_color="#1D4ED8",
+                    hover_color="#BFDBFE",
+                )
+            else:
+                self.btn_eraser_click_mode.configure(
+                    text="单点:关",
+                    fg_color="#E5E7EB",
+                    text_color="#1F2937",
+                    hover_color="#D1D5DB",
+                )
+        if hasattr(self, '_set_a11y_status'):
+            self._set_a11y_status(
+                "单点擦除/恢复: 开启 (单击切换)" if self.eraser_single_click_mode else "单点擦除/恢复: 关闭"
+            )
+        return self.eraser_single_click_mode
+
+    def adjust_erase_radius(self, delta, event=None):
+        self.erase_radius = max(3.0, min(100.0, float(self.erase_radius) + float(delta)))
+        if hasattr(self, 'lbl_erase_radius') and self.lbl_erase_radius:
+            self.lbl_erase_radius.configure(text=f"半径:{int(round(self.erase_radius))}")
+        if (
+            self.eraser_mode
+            and event is not None
+            and getattr(event, 'x', None) is not None
+            and getattr(event, 'y', None) is not None
+            and getattr(event, 'inaxes', None) is not None
+        ):
+            self.update_eraser_circle(event)
+        if hasattr(self, '_set_a11y_status'):
+            self._set_a11y_status(f"橡皮擦半径: {int(round(self.erase_radius))}px")
+        return self.erase_radius
+
+    def _get_analysis_mode(self):
+        app_params = getattr(self.app, 'last_params', {}) if self.app else {}
+        if self.current_item is not None:
+            return self.current_item.get('analysis_mode', app_params.get('analysis_mode', 'f0'))
+        return app_params.get('analysis_mode', 'f0')
+
+    def _ensure_pitch_data(self, item):
+        if not item:
+            return False
+        if not item.get('pitch_data') and item.get('pitch'):
+            pitch = item['pitch']
+            item['pitch_data'] = {
+                'xs': pitch.xs(),
+                'freqs': pitch.selected_array['frequency'].copy(),
+            }
+        if item.get('pitch_data') and 'freqs' in item['pitch_data'] and '_orig_pitch_freqs' not in item:
+            item['_orig_pitch_freqs'] = np.array(item['pitch_data']['freqs'], copy=True)
+        return bool(item.get('pitch_data'))
+
+    def _ensure_formant_backup(self, item):
+        if not item or not item.get('formant_data'):
+            return False
+        if '_orig_formant_data' not in item:
+            item['_orig_formant_data'] = {
+                k: np.array(v, copy=True)
+                for k, v in item['formant_data'].items()
+                if isinstance(v, np.ndarray)
+            }
+        return True
+
+    def toggle_point_near(self, event):
+        """Single-pointer click toggle: erase active point or restore erased point without dragging."""
+        item = self.current_item
+        if not item or event is None or event.x is None or event.y is None:
+            return False
+        mode = self._get_analysis_mode()
+
+        if mode == 'formant':
+            if event.inaxes != self.ax or not self._ensure_formant_backup(item):
+                return False
+            xs = np.asarray(item['formant_data']['xs'])
+            if len(xs) == 0:
+                return False
+            app_params = getattr(self.app, 'last_params', {}) if self.app else {}
+            show_f3 = bool(item.get("show_f3", app_params.get("show_f3", False)))
+            curves = ["f1", "f2"] + (["f3"] if show_f3 and item['formant_data'].get('f3') is not None else [])
+            orig_fd = item.get('_orig_formant_data', {})
+
+            best = None  # (dist, curve, idx, is_erased)
+            for curve in curves:
+                arr = item['formant_data'].get(curve)
+                if arr is None:
+                    continue
+                orig_arr = orig_fd.get(curve)
+                remembered = self.session_erased_formant_points.get(curve, {})
+                erased_set = self.session_erased_formant_indices.get(curve, set())
+                for idx in range(len(xs)):
+                    is_erased = (idx in erased_set) or np.isnan(arr[idx])
+                    val = None
+                    if not is_erased:
+                        val = arr[idx]
+                    else:
+                        if idx in remembered:
+                            val = remembered[idx][1]
+                        elif orig_arr is not None and idx < len(orig_arr) and not np.isnan(orig_arr[idx]):
+                            val = orig_arr[idx]
+                    if val is None or np.isnan(val):
+                        continue
+                    px, py = self.ax.transData.transform((xs[idx], val))
+                    dist = float(np.hypot(px - event.x, py - event.y))
+                    if dist <= self.erase_radius and (best is None or dist < best[0]):
+                        best = (dist, curve, idx, is_erased)
+            if best is None:
+                return False
+            _, curve, idx, is_erased = best
+            self.selected_formant_curve = curve
+            self.selected_point_index = idx
+            return self.toggle_selected_point("restore" if is_erased else "erase")
+
+        if event.inaxes != self.ax2 or not self._ensure_pitch_data(item):
+            return False
+        xs = np.asarray(item['pitch_data']['xs'])
+        freqs = item['pitch_data']['freqs']
+        if len(xs) == 0:
+            return False
+        orig_freqs = item.get('_orig_pitch_freqs')
+        remembered = getattr(self, 'session_erased_pitch_points', {})
+
+        best = None  # (dist, idx, is_erased)
+        for idx in range(len(xs)):
+            is_erased = (idx in self.session_erased_pitch_indices) or (freqs[idx] <= 0)
+            val = None
+            if not is_erased and freqs[idx] > 0:
+                val = freqs[idx]
+            else:
+                if idx in remembered:
+                    val = remembered[idx][1]
+                elif orig_freqs is not None and idx < len(orig_freqs) and orig_freqs[idx] > 0:
+                    val = orig_freqs[idx]
+            if val is None or val <= 0:
+                continue
+            px, py = self.ax2.transData.transform((xs[idx], val))
+            dist = float(np.hypot(px - event.x, py - event.y))
+            if dist <= self.erase_radius and (best is None or dist < best[0]):
+                best = (dist, idx, is_erased)
+        if best is None:
+            return False
+        _, idx, is_erased = best
+        self.selected_point_index = idx
+        return self.toggle_selected_point("restore" if is_erased else "erase")
+
+    def _get_steppable_point_indices(self):
+        item = self.current_item
+        if not item:
+            return []
+        mode = self._get_analysis_mode()
+        if mode == 'formant':
+            if not self._ensure_formant_backup(item):
+                return []
+            curve = getattr(self, 'selected_formant_curve', 'f1')
+            arr = item['formant_data'].get(curve)
+            if arr is None:
+                return []
+            orig_arr = item.get('_orig_formant_data', {}).get(curve)
+            remembered = self.session_erased_formant_points.get(curve, {})
+            indices = []
+            for idx in range(len(arr)):
+                has_val = (not np.isnan(arr[idx])) or (idx in remembered) or (
+                    orig_arr is not None and idx < len(orig_arr) and not np.isnan(orig_arr[idx])
+                )
+                if has_val:
+                    indices.append(idx)
+            return indices
+
+        if not self._ensure_pitch_data(item):
+            return []
+        freqs = item['pitch_data']['freqs']
+        orig_freqs = item.get('_orig_pitch_freqs')
+        remembered = getattr(self, 'session_erased_pitch_points', {})
+        indices = []
+        for idx in range(len(freqs)):
+            has_val = (np.isfinite(freqs[idx]) and freqs[idx] > 0) or (idx in remembered) or (
+                orig_freqs is not None and idx < len(orig_freqs) and np.isfinite(orig_freqs[idx]) and orig_freqs[idx] > 0
+            )
+            if has_val:
+                indices.append(idx)
+        return indices
+
+    def _get_selected_point_coords(self):
+        item = self.current_item
+        idx = getattr(self, 'selected_point_index', None)
+        if not item or idx is None:
+            return None
+        mode = self._get_analysis_mode()
+        if mode == 'formant':
+            fd = item.get('formant_data')
+            if not fd:
+                return None
+            xs = fd.get('xs')
+            curve = getattr(self, 'selected_formant_curve', 'f1')
+            arr = fd.get(curve)
+            if xs is None or arr is None or not (0 <= idx < len(xs)):
+                return None
+            is_erased = (idx in self.session_erased_formant_indices.get(curve, set())) or bool(np.isnan(arr[idx]))
+            val = arr[idx] if not is_erased else self.session_erased_formant_points.get(curve, {}).get(idx, (None, None))[1]
+            if val is None or np.isnan(val):
+                orig_arr = item.get('_orig_formant_data', {}).get(curve)
+                if orig_arr is not None and idx < len(orig_arr) and not np.isnan(orig_arr[idx]):
+                    val = orig_arr[idx]
+            if val is None or np.isnan(val):
+                return None
+            return (float(xs[idx]), float(val), is_erased, curve.upper())
+
+        if not self._ensure_pitch_data(item):
+            return None
+        xs = item['pitch_data']['xs']
+        freqs = item['pitch_data']['freqs']
+        if not (0 <= idx < len(xs)):
+            return None
+        is_erased = (idx in self.session_erased_pitch_indices) or (freqs[idx] <= 0)
+        val = freqs[idx] if not is_erased else getattr(self, 'session_erased_pitch_points', {}).get(idx, (None, None))[1]
+        if val is None or val <= 0:
+            orig_freqs = item.get('_orig_pitch_freqs')
+            if orig_freqs is not None and idx < len(orig_freqs) and orig_freqs[idx] > 0:
+                val = orig_freqs[idx]
+        if val is None or val <= 0:
+            return None
+        return (float(xs[idx]), float(val), is_erased, "F0")
+
+    def _update_selected_point_marker(self, redraw=True):
+        if self.selected_point_marker is not None:
+            try:
+                self.selected_point_marker.remove()
+            except Exception:
+                pass
+            self.selected_point_marker = None
+
+        coords = self._get_selected_point_coords()
+        if coords is None:
+            if redraw and self.canvas:
+                self.canvas.draw_idle()
+            return
+        t_val, f_val, is_erased, _label = coords
+        target_ax = self.ax if self._get_analysis_mode() == 'formant' else self.ax2
+        if target_ax is None:
+            return
+        face_col = '#EF4444' if is_erased else '#F59E0B'
+        self.selected_point_marker = target_ax.plot(
+            [t_val],
+            [f_val],
+            marker='o',
+            markersize=9,
+            markerfacecolor=face_col,
+            markeredgecolor='#111827',
+            markeredgewidth=1.8,
+            zorder=15,
+        )[0]
+        if redraw and self.canvas:
+            self.canvas.draw_idle()
+
+    def step_selected_point(self, direction=1, step_count=1):
+        indices = self._get_steppable_point_indices()
+        if not indices:
+            return None
+        cur = getattr(self, 'selected_point_index', None)
+        if cur in indices:
+            pos = indices.index(cur)
+            next_pos = max(0, min(len(indices) - 1, pos + (step_count if direction >= 0 else -step_count)))
+            next_idx = indices[next_pos]
+        else:
+            mode = self._get_analysis_mode()
+            xs = (
+                np.asarray(self.current_item['formant_data']['xs'])
+                if mode == 'formant'
+                else np.asarray(self.current_item['pitch_data']['xs'])
+            )
+            ref_t = self.cursor_x if self.cursor_x is not None else float(self.current_item.get('start', xs[indices[0]]))
+            nearest_pos = int(np.argmin(np.abs(xs[indices] - ref_t)))
+            next_idx = indices[nearest_pos]
+
+        self.selected_point_index = int(next_idx)
+        coords = self._get_selected_point_coords()
+        if coords is not None:
+            t_val, f_val, is_erased, kind = coords
+            self._set_cursor_position(t_val)
+            if self.ax:
+                cur_s, cur_e = self.ax.get_xlim()
+                if t_val < cur_s or t_val > cur_e:
+                    self._pan_viewport_to_center(t_val)
+            self._update_selected_point_marker(redraw=True)
+            state_txt = "已擦除" if is_erased else "有效"
+            if hasattr(self, '_set_a11y_status'):
+                self._set_a11y_status(f"{kind}点 #{next_idx} ({t_val:.3f}s, {f_val:.1f}Hz, {state_txt})")
+        return self.selected_point_index
+
+    def cycle_selected_formant_curve(self):
+        item = self.current_item
+        app_params = getattr(self.app, 'last_params', {}) if self.app else {}
+        show_f3 = bool(item.get("show_f3", app_params.get("show_f3", False))) if item else False
+        order = ["f1", "f2", "f3"] if show_f3 else ["f1", "f2"]
+        cur = getattr(self, 'selected_formant_curve', 'f1')
+        next_curve = order[(order.index(cur) + 1) % len(order)] if cur in order else "f1"
+        self.selected_formant_curve = next_curve
+        self._update_selected_point_marker(redraw=True)
+        if hasattr(self, '_set_a11y_status'):
+            self._set_a11y_status(f"共振峰目标曲线: {next_curve.upper()}")
+        return next_curve
+
+    def toggle_selected_point(self, action="toggle"):
+        """Erase, restore, or toggle the currently selected F0 or formant frame point."""
+        item = self.current_item
+        if not item:
+            return False
+        if getattr(self, 'selected_point_index', None) is None:
+            if self.step_selected_point(1) is None:
+                return False
+        idx = int(self.selected_point_index)
+        mode = self._get_analysis_mode()
+
+        if mode == 'formant':
+            if not self._ensure_formant_backup(item):
+                return False
+            curve = getattr(self, 'selected_formant_curve', 'f1')
+            xs = item['formant_data']['xs']
+            arr = item['formant_data'].get(curve)
+            if arr is None or not (0 <= idx < len(arr)):
+                return False
+            orig_arr = item.get('_orig_formant_data', {}).get(curve)
+            remembered = self.session_erased_formant_points.setdefault(curve, {})
+            erased_set = self.session_erased_formant_indices.setdefault(curve, set())
+            is_erased = (idx in erased_set) or bool(np.isnan(arr[idx]))
+
+            do_restore = (action == "restore") or (action == "toggle" and is_erased)
+            if do_restore:
+                orig_val = remembered.get(idx, (None, None))[1]
+                if (orig_val is None or np.isnan(orig_val)) and orig_arr is not None and idx < len(orig_arr):
+                    orig_val = orig_arr[idx]
+                if orig_val is None or np.isnan(orig_val):
+                    return False
+                self._push_undo_state()
+                arr[idx] = orig_val
+                erased_set.discard(idx)
+                remembered.pop(idx, None)
+                item['is_manual_edited'] = True
+                item['_dirty_formant'] = True
+                item.pop('preview_formants', None)
+                self._update_erased_formant_layers()
+                self._update_selected_point_marker(redraw=False)
+                if self.canvas:
+                    self.canvas.draw_idle()
+                if hasattr(self, '_set_a11y_status'):
+                    self._set_a11y_status(f"已恢复 {curve.upper()} 点 #{idx} ({xs[idx]:.3f}s)")
+                if self.app:
+                    self.app.mark_modified()
+                    panel = getattr(self.app, 'tree_panel', None) or getattr(self.app, 'project_panel', None)
+                    if panel:
+                        panel.update_item_icon(self.current_item_iid)
+                        if hasattr(panel, 'update_preview'):
+                            panel.update_preview()
+                return True
+            else:
+                if is_erased:
+                    return False
+                self._push_undo_state()
+                remembered[idx] = (xs[idx], float(arr[idx]))
+                erased_set.add(idx)
+                self._update_erased_formant_layers()
+                self.light_apply_eraser_changes()
+                self._update_selected_point_marker(redraw=False)
+                if self.canvas:
+                    self.canvas.draw_idle()
+                if hasattr(self, '_set_a11y_status'):
+                    self._set_a11y_status(f"已擦除 {curve.upper()} 点 #{idx} ({xs[idx]:.3f}s)")
+                return True
+
+        # F0 mode
+        if not self._ensure_pitch_data(item):
+            return False
+        xs = item['pitch_data']['xs']
+        freqs = item['pitch_data']['freqs']
+        if not (0 <= idx < len(freqs)):
+            return False
+        orig_freqs = item.get('_orig_pitch_freqs')
+        remembered = getattr(self, 'session_erased_pitch_points', {})
+        is_erased = (idx in self.session_erased_pitch_indices) or (freqs[idx] <= 0)
+
+        do_restore = (action == "restore") or (action == "toggle" and is_erased)
+        if do_restore:
+            orig_val = remembered.get(idx, (None, None))[1]
+            if (orig_val is None or orig_val <= 0) and orig_freqs is not None and idx < len(orig_freqs):
+                orig_val = orig_freqs[idx]
+            if orig_val is None or orig_val <= 0:
+                return False
+            self._push_undo_state()
+            freqs[idx] = float(orig_val)
+            self.session_erased_pitch_indices.discard(idx)
+            remembered.pop(idx, None)
+            item['is_manual_edited'] = True
+            item['_dirty_pitch'] = True
+            item.pop('preview_f0', None)
+            self._refresh_pitch_main_line_ydata()
+            self._update_erased_pitch_layer()
+            self._refresh_anomaly_layer()
+            self._update_selected_point_marker(redraw=False)
+            if self.canvas:
+                self.canvas.draw_idle()
+            if hasattr(self, '_set_a11y_status'):
+                self._set_a11y_status(f"已恢复 F0 点 #{idx} ({xs[idx]:.3f}s, {float(orig_val):.1f}Hz)")
+            if self.app:
+                self.app.mark_modified()
+                panel = getattr(self.app, 'tree_panel', None) or getattr(self.app, 'project_panel', None)
+                if panel:
+                    panel.update_item_icon(self.current_item_iid)
+                    if hasattr(panel, 'update_preview'):
+                        panel.update_preview()
+            return True
+        else:
+            if is_erased:
+                return False
+            self._push_undo_state()
+            remembered[idx] = (xs[idx], float(freqs[idx]))
+            self.session_erased_pitch_points = remembered
+            self.session_erased_pitch_indices.add(idx)
+            self._update_erased_pitch_layer()
+            self.light_apply_eraser_changes()
+            self._refresh_pitch_main_line_ydata()
+            self._refresh_anomaly_layer()
+            self._update_selected_point_marker(redraw=False)
+            if self.canvas:
+                self.canvas.draw_idle()
+            if hasattr(self, '_set_a11y_status'):
+                self._set_a11y_status(f"已擦除 F0 点 #{idx} ({xs[idx]:.3f}s)")
+            return True
+

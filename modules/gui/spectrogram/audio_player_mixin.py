@@ -108,9 +108,11 @@ class AudioPlayerMixin:
         cursor_rel = max(0.0, min(end - start, cursor - start))
         if self._has_playback_selection():
             s, e = self.playback_selection
-            self.playback_status_var.set(f"{cursor_rel:.3f} / {end - start:.3f} s  ({e - s:.3f}s)")
+            base = f"{cursor_rel:.3f} / {end - start:.3f} s  ({e - s:.3f}s)"
         else:
-            self.playback_status_var.set(f"{cursor_rel:.3f} / {end - start:.3f} s")
+            base = f"{cursor_rel:.3f} / {end - start:.3f} s"
+        extra = getattr(self, 'a11y_status_text', '')
+        self.playback_status_var.set(f"{base} | {extra}" if extra else base)
 
     def on_playback_range_changed(self, value):
         self.playback_range_mode = value or "自动"
