@@ -24,7 +24,7 @@ from .models import (
 # 全局共享缓存引用（必须与 modules/script_api.py 门面保持同一 OrderedDict 实例）
 _GLOBAL_PROJECT_JSON_CACHE = OrderedDict()
 _GLOBAL_SOUND_LRU_CACHE = OrderedDict()
-_MAX_GLOBAL_SOUND_CACHE = 12
+_MAX_GLOBAL_SOUND_CACHE = 128
 _SOUND_LRU_MAX_ENTRIES = _MAX_GLOBAL_SOUND_CACHE
 
 
