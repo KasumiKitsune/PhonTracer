@@ -39,7 +39,7 @@ from modules.wordlist_v2 import (
     looks_like_csv_wordlist_text,
     looks_like_structured_wordlist_text,
 )
-from modules.ui_widgets import bind_text_context_menu
+from modules.ui_widgets import EmptyStateOverlay, bind_text_context_menu
 from modules.toolkit_ui.tk_utils import start_safe_thread
 
 def parse_wordlist(raw_text: str):
@@ -54,15 +54,37 @@ class AudioBatchTabMixin:
         self._refresh_merge_ui()
 
 
+    def _get_merge_drop_texts(self):
+        drop_enabled = bool(getattr(self, "window_drop_enabled", False))
+        if drop_enabled:
+            return (
+                "拖入 wav/mp3，或手动添加；列表内拖拽可调整拼接顺序。",
+                "将音频文件拖到这里",
+                "支持 .wav / .mp3；按 Delete 可移除选中项",
+            )
+        return (
+            "点击右上角「添加音频」导入 wav/mp3，列表内拖拽可调整拼接顺序",
+            "尚未添加待合并音频",
+            "支持 .wav / .mp3；列表内拖拽可调整拼接顺序，按 Delete 可移除选中项",
+        )
+
     def _refresh_merge_ui(self):
         count = len(self.merge_files)
+        subtitle_text, empty_title, empty_subtitle = self._get_merge_drop_texts()
         if hasattr(self, "lbl_merge_count"):
             self.lbl_merge_count.configure(text=f"{count} 个文件")
+        if hasattr(self, "lbl_merge_subtitle"):
+            self.lbl_merge_subtitle.configure(text=subtitle_text)
         if hasattr(self, "merge_empty_state"):
             if count == 0:
-                self.merge_empty_state.place(relx=0.5, rely=0.5, anchor="center")
+                self.merge_empty_state.show(
+                    title=empty_title,
+                    subtitle=empty_subtitle,
+                    action_text="添加音频",
+                    action_command=self.add_merge_files,
+                )
             else:
-                self.merge_empty_state.place_forget()
+                self.merge_empty_state.hide()
 
 
     def build_merge_tab(self):
@@ -81,12 +103,14 @@ class AudioBatchTabMixin:
         header.grid(row=0, column=0, sticky="ew", padx=20, pady=(18, 12))
         header.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(header, text="待合并文件", font=self.font_title, text_color=self.colors["text"]).grid(row=0, column=0, sticky="w")
-        ctk.CTkLabel(
+        subtitle_text, empty_title, empty_subtitle = self._get_merge_drop_texts()
+        self.lbl_merge_subtitle = ctk.CTkLabel(
             header,
-            text="拖入 wav/mp3，或手动添加；列表内拖拽可调整拼接顺序。",
+            text=subtitle_text,
             font=self.font_small,
             text_color=self.colors["muted"],
-        ).grid(row=1, column=0, sticky="w", pady=(4, 0))
+        )
+        self.lbl_merge_subtitle.grid(row=1, column=0, sticky="w", pady=(4, 0))
         self.lbl_merge_count = ctk.CTkLabel(header, text="0 个文件", font=self.font_small, text_color=self.colors["muted"])
         self.lbl_merge_count.grid(row=0, column=1, sticky="e", padx=(8, 0))
         self._make_button(header, "添加音频", self.add_merge_files, image=self.icons.get("plus"), width=132).grid(row=1, column=1, sticky="e", pady=(4, 0))
@@ -112,10 +136,17 @@ class AudioBatchTabMixin:
         self.tree_merge.bind("<B1-Motion>", self.on_tree_drag_motion)
         self.tree_merge.bind("<ButtonRelease-1>", self.on_tree_drag_drop)
 
-        self.merge_empty_state = ctk.CTkFrame(tree_container, fg_color="transparent")
-        ctk.CTkLabel(self.merge_empty_state, text="将音频文件拖到这里", font=ctk.CTkFont(family=self.font_family, size=18, weight="bold"), text_color=self.colors["text_soft"]).pack(pady=(0, 6))
-        ctk.CTkLabel(self.merge_empty_state, text="支持 .wav / .mp3；按 Delete 可移除选中项", font=self.font_small, text_color=self.colors["muted"]).pack()
-        self.merge_empty_state.place(relx=0.5, rely=0.5, anchor="center")
+        self.merge_empty_state = EmptyStateOverlay(
+            tree_container,
+            title=empty_title,
+            subtitle=empty_subtitle,
+            action_text="添加音频",
+            action_command=self.add_merge_files,
+            wraplength=360,
+            fg_color=self.colors["surface"],
+            font_family=self.font_family,
+        )
+        self.merge_empty_state.show()
 
         ctk.CTkLabel(
             left_panel,

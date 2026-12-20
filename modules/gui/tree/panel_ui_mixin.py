@@ -18,7 +18,7 @@ from modules.data_utils import (
     split_into_syllables,
 )
 from modules.anomaly_detection import detect_pitch_anomaly_points
-from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
+from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, EmptyStateOverlay, make_context_menu, post_context_menu
 from .tree_dialogs import (
     AnomalyWarningDialog,
     ExclusionReasonDialog,
@@ -82,15 +82,38 @@ class TreePanelUIMixin:
         search_filter_frame = ctk.CTkFrame(frame_list, fg_color="transparent")
         search_filter_frame.pack(fill=tk.X, padx=15, pady=(5, 5))
 
-        self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", lambda *args: self.filter_tree())
+        self._syncing_search_var = False
+        self._last_search_query = ""
+        self.search_var = tk.StringVar(value="")
+        self.search_var.trace_add("write", self._on_search_var_changed)
+
+        search_box_frame = ctk.CTkFrame(search_filter_frame, fg_color="transparent")
+        search_box_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
 
         self.entry_search = ctk.CTkEntry(
-            search_filter_frame, textvariable=self.search_var, placeholder_text="搜索...",
+            search_box_frame, placeholder_text="搜索...",
             font=("Microsoft YaHei", 12), height=32, fg_color="white", text_color="#1F2937",
             border_width=1, border_color="#E5E7EB", corner_radius=16, width=100
         )
-        self.entry_search.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        self.entry_search.pack(fill=tk.X, expand=True)
+        self.entry_search.bind("<KeyRelease>", self._on_search_entry_changed, add="+")
+        self.entry_search.bind("<<Paste>>", lambda e: self.parent.after(1, self._on_search_entry_changed), add="+")
+        self.entry_search.bind("<<Cut>>", lambda e: self.parent.after(1, self._on_search_entry_changed), add="+")
+        self.entry_search.bind("<FocusOut>", self._on_search_entry_changed, add="+")
+
+        self.btn_clear_search = CTkReleaseButton(
+            search_box_frame,
+            text="×",
+            width=20,
+            height=20,
+            corner_radius=10,
+            font=("Microsoft YaHei", 12, "bold"),
+            fg_color="transparent",
+            hover_color="#E5E7EB",
+            text_color="#6B7280",
+            command=self.clear_search,
+        )
+        self.btn_clear_search.place_forget()
 
         self.filter_var = ctk.StringVar(value="全部")
 
@@ -130,6 +153,15 @@ class TreePanelUIMixin:
         self.tree.grid(row=0, column=0, sticky="nsew")
         scroll_tree.grid(row=0, column=1, sticky="ns", padx=(5, 0))
 
+        self.tree_empty_state = EmptyStateOverlay(
+            tree_container,
+            title="尚未导入音频项目",
+            subtitle="在左侧导入音频或打开工程后，可在此浏览与管理条目",
+            compact=True,
+            wraplength=210,
+            fg_color="white",
+        )
+
         self.drag_indicator = tk.Frame(self.tree, height=2, bg="#3B82F6")
         self.tree.tag_configure('hover', background='#F3F4F6')
         self.tree.tag_configure('drag_target', background='#DBEAFE')
@@ -159,11 +191,26 @@ class TreePanelUIMixin:
         frame_preview = ctk.CTkFrame(right_sidebar, fg_color="white", corner_radius=10)
         frame_preview.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True, pady=(5, 0))
         ctk.CTkLabel(frame_preview, text="数据预览", font=self.font_title, text_color="#111827", anchor="w").pack(fill=tk.X, padx=15, pady=(15, 0))
-        self.text_preview = ctk.CTkTextbox(frame_preview, font=self.font_code, corner_radius=8, fg_color="#F9FAFB", text_color="#1F2937", border_width=1, border_color="#E5E7EB")
-        self.text_preview.pack(fill=tk.BOTH, expand=True, padx=15, pady=15)
+        preview_container = ctk.CTkFrame(frame_preview, fg_color="transparent")
+        preview_container.pack(fill=tk.BOTH, expand=True, padx=15, pady=15)
+        self.text_preview = ctk.CTkTextbox(preview_container, font=self.font_code, corner_radius=8, fg_color="#F9FAFB", text_color="#1F2937", border_width=1, border_color="#E5E7EB")
+        self.text_preview.pack(fill=tk.BOTH, expand=True)
         self.text_preview.configure(state='disabled')
         if hasattr(self.text_preview, "_textbox"):
             self.text_preview._textbox.configure(spacing1=0, spacing2=0, spacing3=0)
+
+        self.preview_empty_state = EmptyStateOverlay(
+            preview_container,
+            title="暂无数据预览",
+            subtitle="在项目目录中选择一条记录以预览声学数据",
+            compact=True,
+            wraplength=210,
+            fg_color="#F9FAFB",
+            bg_color="#F9FAFB",
+            corner_radius=0,
+        )
+        self._update_tree_empty_state()
+        self._update_preview_empty_state(False)
 
     def _debounce_zebra_stripes(self, event=None):
         if hasattr(self, '_zebra_timer') and self._zebra_timer:
@@ -206,6 +253,8 @@ class TreePanelUIMixin:
         self.text_preview.configure(state='normal')
         self.text_preview.delete('1.0', tk.END)
         self.text_preview.configure(state='disabled')
+        self._update_tree_empty_state()
+        self._update_preview_empty_state(False)
 
     def clear_all(self):
         self.tree.delete(*self.tree.get_children())
@@ -218,6 +267,8 @@ class TreePanelUIMixin:
         self.text_preview.configure(state='normal')
         self.text_preview.delete('1.0', tk.END)
         self.text_preview.configure(state='disabled')
+        self._update_tree_empty_state()
+        self._update_preview_empty_state(False)
 
     def ensure_group(self, group_name):
         if group_name not in self.project_groups:
@@ -227,6 +278,7 @@ class TreePanelUIMixin:
             if not self.tree.exists(gid):
                 self.tree.insert("", tk.END, iid=gid, text=group_name, open=True, tags=('group',))
             self.group_nodes[group_name] = gid
+        self._update_tree_empty_state()
         return self.group_nodes[group_name]
 
     def add_new_group(self):
@@ -240,6 +292,7 @@ class TreePanelUIMixin:
         self.project_groups.append(temp_name)
         gid = self.tree.insert("", tk.END, iid=f"group_node_{temp_name}", text=temp_name, open=True, tags=('group',))
         self.group_nodes[temp_name] = gid
+        self._update_tree_empty_state()
 
         if self.app:
             self.app.mark_modified()
@@ -621,7 +674,7 @@ class TreePanelUIMixin:
                 # 同步按组与树节点顺序全局重整 import_index，防止 rebuild_tree 抹除拖拽顺序或跨组索引碰撞
                 # 当搜索或状态过滤激活时，禁止重写 import_index
                 is_filtered = bool(
-                    (getattr(self, 'search_var', None) and self.search_var.get().strip()) or
+                    self._get_search_query() or
                     (getattr(self, 'filter_var', None) and self.filter_var.get() != "全部")
                 )
                 if not is_filtered:
@@ -737,6 +790,7 @@ class TreePanelUIMixin:
             self.text_preview.configure(state='normal')
             self.text_preview.delete('1.0', tk.END)
             self.text_preview.configure(state='disabled')
+            self._update_preview_empty_state(False)
             return
 
         item = self.items[self.current_iid]
@@ -832,6 +886,7 @@ class TreePanelUIMixin:
         self.text_preview.configure(state='normal')
         self.text_preview.delete('1.0', tk.END)
         self.text_preview.insert(tk.END, text)
+        self._update_preview_empty_state(bool(text.strip()))
 
         if not getattr(self, "_preview_tags_initialized", False):
             self.text_preview.tag_config("zero", background="#FEE2E2", foreground="#DC2626")
@@ -1043,6 +1098,160 @@ class TreePanelUIMixin:
         if self._rebuild_timer:
             self.parent.after_cancel(self._rebuild_timer)
         self._rebuild_timer = self.parent.after(delay, lambda: self.rebuild_tree(reanalyze=reanalyze))
+
+    def _get_search_query(self):
+        if hasattr(self, "entry_search") and self.entry_search is not None:
+            try:
+                return self.entry_search.get().strip().lower()
+            except Exception:
+                pass
+        if hasattr(self, 'search_var') and self.search_var:
+            return self.search_var.get().strip().lower()
+        return ""
+
+    def _update_clear_search_button(self, raw_text=None):
+        btn = getattr(self, "btn_clear_search", None)
+        if btn is None:
+            return
+        if raw_text is None:
+            raw_text = self.entry_search.get() if hasattr(self, "entry_search") and self.entry_search is not None else ""
+        if raw_text:
+            btn.place(relx=1.0, rely=0.5, x=-6, anchor="e")
+            try:
+                btn.lift()
+            except Exception:
+                pass
+        else:
+            btn.place_forget()
+
+    def _on_search_entry_changed(self, event=None):
+        if getattr(self, "_syncing_search_var", False):
+            return
+        raw_text = self.entry_search.get() if hasattr(self, "entry_search") and self.entry_search is not None else ""
+        self._update_clear_search_button(raw_text)
+        if hasattr(self, "search_var") and self.search_var is not None and self.search_var.get() != raw_text:
+            self._syncing_search_var = True
+            try:
+                self.search_var.set(raw_text)
+            finally:
+                self._syncing_search_var = False
+        query = raw_text.strip().lower()
+        if query != getattr(self, "_last_search_query", ""):
+            self._last_search_query = query
+            self.filter_tree()
+
+    def _on_search_var_changed(self, *args):
+        if getattr(self, "_syncing_search_var", False):
+            return
+        raw_text = self.search_var.get() if hasattr(self, "search_var") and self.search_var is not None else ""
+        if hasattr(self, "entry_search") and self.entry_search is not None:
+            try:
+                if self.entry_search.get() != raw_text:
+                    self._syncing_search_var = True
+                    try:
+                        self.entry_search.delete(0, tk.END)
+                        if raw_text:
+                            self.entry_search.insert(0, raw_text)
+                    finally:
+                        self._syncing_search_var = False
+            except Exception:
+                pass
+        self._update_clear_search_button(raw_text)
+        query = raw_text.strip().lower()
+        self._last_search_query = query
+        self.filter_tree()
+
+    def clear_search(self):
+        self._syncing_search_var = True
+        try:
+            if hasattr(self, "entry_search") and self.entry_search is not None:
+                self.entry_search.delete(0, tk.END)
+            if hasattr(self, "search_var") and self.search_var is not None:
+                self.search_var.set("")
+        finally:
+            self._syncing_search_var = False
+        self._last_search_query = ""
+        self._update_clear_search_button("")
+        try:
+            self.tree.focus_set()
+        except Exception:
+            pass
+        if hasattr(self, "entry_search") and self.entry_search is not None:
+            activate = getattr(self.entry_search, "_activate_placeholder", None)
+            if callable(activate):
+                try:
+                    activate()
+                except Exception:
+                    pass
+        self.filter_tree(delay=10)
+
+    def reset_filters(self):
+        self._syncing_search_var = True
+        try:
+            if hasattr(self, "entry_search") and self.entry_search is not None:
+                self.entry_search.delete(0, tk.END)
+            if hasattr(self, "search_var") and self.search_var is not None:
+                self.search_var.set("")
+        finally:
+            self._syncing_search_var = False
+        self._last_search_query = ""
+        self._update_clear_search_button("")
+        if hasattr(self, "filter_var") and self.filter_var is not None:
+            self.filter_var.set("全部")
+            self._update_filter_buttons()
+        try:
+            self.tree.focus_set()
+        except Exception:
+            pass
+        if hasattr(self, "entry_search") and self.entry_search is not None:
+            activate = getattr(self.entry_search, "_activate_placeholder", None)
+            if callable(activate):
+                try:
+                    activate()
+                except Exception:
+                    pass
+        if self._rebuild_timer:
+            try:
+                self.parent.after_cancel(self._rebuild_timer)
+            except Exception:
+                pass
+            self._rebuild_timer = None
+        self.rebuild_tree(reanalyze=False)
+
+    def _update_tree_empty_state(self):
+        overlay = getattr(self, "tree_empty_state", None)
+        if overlay is None:
+            return
+        has_visible_nodes = bool(self.tree.get_children()) if hasattr(self, "tree") else False
+        if has_visible_nodes:
+            overlay.hide()
+            return
+        search_query = self._get_search_query()
+        status_filter = self.filter_var.get() if hasattr(self, "filter_var") and self.filter_var else "全部"
+        is_filtered = bool(search_query or status_filter != "全部")
+        if is_filtered:
+            overlay.show(
+                title="未找到匹配条目",
+                subtitle="当前搜索词或状态筛选无匹配结果",
+                action_text="清空筛选",
+                action_command=self.reset_filters,
+            )
+        else:
+            overlay.show(
+                title="尚未导入音频项目",
+                subtitle="在左侧导入音频或打开工程后，可在此浏览与管理条目",
+                action_text=None,
+                action_command=None,
+            )
+
+    def _update_preview_empty_state(self, has_content: bool):
+        overlay = getattr(self, "preview_empty_state", None)
+        if overlay is None:
+            return
+        if has_content:
+            overlay.hide()
+        else:
+            overlay.show()
 
     def filter_tree(self, delay=250):
         self._schedule_rebuild(delay=delay, reanalyze=False)
@@ -1302,9 +1511,7 @@ class TreePanelUIMixin:
         self.warning_iids.clear()
 
         # 3. 读取搜索和过滤条件
-        search_query = ""
-        if hasattr(self, 'search_var') and self.search_var:
-            search_query = self.search_var.get().strip().lower()
+        search_query = self._get_search_query()
 
         status_filter = "全部"
         if hasattr(self, 'filter_var') and self.filter_var:
@@ -1433,8 +1640,11 @@ class TreePanelUIMixin:
                     pass
 
         self._debounce_zebra_stripes()
+        self._update_tree_empty_state()
         if self.current_iid:
             self.update_preview()
+        else:
+            self._update_preview_empty_state(False)
 
     def update_item_icon(self, iid):
         if str(iid).startswith('warning_'): return
@@ -1444,9 +1654,7 @@ class TreePanelUIMixin:
         item.pop('warnings', None)
         self._check_item_has_empty_data(item)
 
-        search_query = ""
-        if hasattr(self, 'search_var') and self.search_var:
-            search_query = self.search_var.get().strip().lower()
+        search_query = self._get_search_query()
         status_filter = "全部"
         if hasattr(self, 'filter_var') and self.filter_var:
             status_filter = self.filter_var.get()

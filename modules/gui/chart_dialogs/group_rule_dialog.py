@@ -11,9 +11,11 @@ from modules.core.ui_copy import TERM_GROUP_TAG, TERM_ITEM, TERM_ITEM_TAG
 try:
     import tkinter as tk
     import customtkinter as ctk
+    from modules.ui_widgets import EmptyStateOverlay
 except ImportError:
     tk = None
     ctk = None
+    EmptyStateOverlay = None
 
 
 class ChartGroupRuleDialogMixin:
@@ -359,11 +361,70 @@ class ChartGroupRuleDialogMixin:
         return visible_groups
 
 
+    def _reset_group_filters(self):
+        if hasattr(self, "search_group_var") and self.search_group_var is not None:
+            self.search_group_var.set("")
+        if hasattr(self, "entry_min_count") and self.entry_min_count is not None:
+            try:
+                self.entry_min_count.delete(0, tk.END)
+                self.entry_min_count.insert(0, "0")
+            except Exception:
+                pass
+        self._populate_groups_list()
+
+
+    def _ensure_groups_empty_overlay(self):
+        if EmptyStateOverlay is None or not hasattr(self, "filter_scroll") or self.filter_scroll is None:
+            return None
+        overlay = getattr(self, "_groups_empty_overlay", None)
+        if overlay is not None:
+            try:
+                if overlay.winfo_exists():
+                    return overlay
+            except Exception:
+                pass
+        overlay_host = getattr(self.filter_scroll, "_parent_frame", self.filter_scroll)
+        try:
+            self._groups_empty_overlay = EmptyStateOverlay(
+                overlay_host,
+                title="未找到匹配分组",
+                subtitle="",
+                action_text="重置筛选",
+                action_command=self._reset_group_filters,
+                compact=True,
+                wraplength=220,
+                fg_color="transparent",
+            )
+            return self._groups_empty_overlay
+        except Exception:
+            return None
+
+
     def _populate_groups_list(self):
         for w in self.filter_scroll.winfo_children():
             w.destroy()
 
         self.visible_group_names = self._visible_group_names()
+        overlay = self._ensure_groups_empty_overlay()
+        if not self.visible_group_names:
+            if overlay is not None:
+                if getattr(self, "available_groups", None):
+                    overlay.show(
+                        title="未找到匹配分组",
+                        subtitle="",
+                        action_text="重置筛选",
+                        action_command=self._reset_group_filters,
+                    )
+                else:
+                    overlay.show(
+                        title="暂无可用分组",
+                        subtitle="",
+                        action_text=None,
+                        action_command=None,
+                    )
+            return
+        if overlay is not None:
+            overlay.hide()
         row_frame = None
         row_col = 0
         row_index = -1

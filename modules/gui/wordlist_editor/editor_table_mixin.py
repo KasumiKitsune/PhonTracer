@@ -27,7 +27,7 @@ from modules.wordlist_v2 import (
     looks_like_csv_wordlist_text,
     looks_like_structured_wordlist_text,
 )
-from modules.ui_widgets import make_context_menu, post_context_menu
+from modules.ui_widgets import EmptyStateOverlay, make_context_menu, post_context_menu
 from modules.core.ui_copy import (
     TERM_COPY_AI_PROMPT,
     TERM_GROUP_TAG,
@@ -321,6 +321,17 @@ class EditorTableMixin:
         self.item_tree.grid(row=0, column=0, sticky="nsew")
         yscroll.grid(row=0, column=1, sticky="ns")
         xscroll.grid(row=1, column=0, sticky="ew")
+        self.item_empty_state = EmptyStateOverlay(
+            table_wrap,
+            title="当前分组暂无词项",
+            subtitle="点击下方按钮添加新词项，或从左侧切换其他分组",
+            action_text="添加词项",
+            action_command=self.add_item,
+            compact=True,
+            wraplength=260,
+            fg_color=self.colors["surface"],
+            font_family=self.font_family,
+        )
         self.item_tree.bind("<<TreeviewSelect>>", self._on_item_select)
         self.item_tree.bind("<Double-1>", self._start_cell_edit)
         self.item_tree.bind("<Button-3>", self._show_item_context_menu)
@@ -639,6 +650,12 @@ class EditorTableMixin:
         if keep_selection and selected is not None and str(selected) in self.item_tree.get_children():
             self._select_item(selected, notify=False)
         self._refresh_item_row_styles()
+        overlay = getattr(self, "item_empty_state", None)
+        if overlay is not None:
+            if not items:
+                overlay.show()
+            else:
+                overlay.hide()
 
     def _visible_item_columns(self, items):
         visible = ["label", "note", "tags"]
