@@ -40,6 +40,7 @@ from modules.cli_app.io_utils import (
     _natural_sort_key,
     dumps_utf8,
 )
+from modules.storage.archive_security import build_confined_export_path
 from modules.data_utils import (
     build_five_point_chart,
     clean_str,
@@ -519,12 +520,18 @@ class CLIExportMixin:
                     if scope == "separate":
                         os.makedirs(out_file, exist_ok=True)
                         sep_files = []
+                        used_names = set()
                         for speaker in all_speakers:
                             data = exporter._extract_active_data([speaker])
                             if not data and fmt == "duration":
                                 data = exporter._extract_duration_only_entries([speaker])
                             if data:
-                                out_path = os.path.join(out_file, f"{speaker.name}_{fmt}{ext}")
+                                out_path = build_confined_export_path(
+                                    out_file,
+                                    speaker.name,
+                                    suffix=f"_{fmt}{ext}",
+                                    used_names=used_names,
+                                )
                                 written = exporter._export_dataset(data, out_path, ext) or [out_path]
                                 sep_files.extend(written)
                         self._emit(
@@ -642,9 +649,15 @@ class CLIExportMixin:
                 if target == "separate":
                     os.makedirs(out_file, exist_ok=True)
                     ft_files = []
+                    used_names = set()
                     for s in speakers_to_process:
                         if len(s.items) > 0:
-                            s_path = os.path.join(out_file, f"{s.name}_formant_table.xlsx")
+                            s_path = build_confined_export_path(
+                                out_file,
+                                s.name,
+                                suffix="_formant_table.xlsx",
+                                used_names=used_names,
+                            )
                             self._export_formant_table(s_path, [s])
                             ft_files.append(s_path)
                     self._emit(True, f"Exported formant_table separately to {out_file}", path=out_file, files=ft_files, format=fmt, scope="separate")
@@ -658,32 +671,41 @@ class CLIExportMixin:
 
             if target == "separate":
                 os.makedirs(out_file, exist_ok=True)
+                used_names = set()
                 for s in speakers_to_process:
                     s_struct = [
                         (grp, [iid for iid, item in s.items.items() if item.get("group") == grp and not item.get("is_excluded", False)])
                         for grp in getattr(s, "cli_groups", [])
                     ]
-                    s_out = os.path.join(out_file, f"{s.name}_{fmt}")
 
                     if fmt == "txt":
-                        self._export_txt(f"{s_out}.txt", s_struct, rule, s)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.txt", used_names=used_names)
+                        self._export_txt(s_out, s_struct, rule, s)
                     elif fmt == "xlsx":
-                        self._export_xlsx(f"{s_out}.xlsx", s_struct, rule, s)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.xlsx", used_names=used_names)
+                        self._export_xlsx(s_out, s_struct, rule, s)
                     elif fmt == "line_chart":
-                        self._export_line_chart(f"{s_out}.png", s_struct, s)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.png", used_names=used_names)
+                        self._export_line_chart(s_out, s_struct, s)
                     elif fmt == "kde":
-                        self._export_kde_heatmap(f"{s_out}.png", s_struct, s)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.png", used_names=used_names)
+                        self._export_kde_heatmap(s_out, s_struct, s)
                     elif fmt == "wav":
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}", used_names=used_names)
                         self._export_wav(s_out, s_struct, rule, s)
                     elif fmt == "merged_wav":
-                        self._export_merged_wav(f"{s_out}.wav", s_struct, rule, s, explicit_sr=explicit_sr)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.wav", used_names=used_names)
+                        self._export_merged_wav(s_out, s_struct, rule, s, explicit_sr=explicit_sr)
                     elif fmt == "textgrid":
                         if s.tab_mode == "多条独立音频":
+                            s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}", used_names=used_names)
                             self._export_textgrid(s_out, s_struct, s, emit_output=False)
                         else:
-                            self._export_textgrid(f"{s_out}.TextGrid", s_struct, s, emit_output=False)
+                            s_out = build_confined_export_path(out_file, s.name, suffix=f"_{fmt}.TextGrid", used_names=used_names)
+                            self._export_textgrid(s_out, s_struct, s, emit_output=False)
                     elif fmt == "collection":
-                        self._export_collection(os.path.join(out_file, f"{s.name}.Collection"), s_struct, s, binary=use_binary)
+                        s_out = build_confined_export_path(out_file, s.name, suffix=".Collection", used_names=used_names)
+                        self._export_collection(s_out, s_struct, s, binary=use_binary)
                     else:
                         self._emit(False, error=f"Unknown format: {fmt}", supported_formats=self.SUPPORTED_EXPORT_FORMATS)
                         return
@@ -693,6 +715,7 @@ class CLIExportMixin:
                 if fmt == "textgrid":
                     os.makedirs(out_file, exist_ok=True)
                     tg_files = []
+                    used_names = set()
                     for s in speakers_to_process:
                         if not s.items:
                             continue
@@ -701,7 +724,8 @@ class CLIExportMixin:
                             (grp, [iid for iid, item in s.items.items() if item.get("group", "默认组") == grp and not item.get("is_excluded", False)])
                             for grp in s_groups
                         ]
-                        s_out = os.path.join(out_file, f"{s.name}") if s.tab_mode == "多条独立音频" else os.path.join(out_file, f"{s.name}.TextGrid")
+                        s_suffix = "" if s.tab_mode == "多条独立音频" else ".TextGrid"
+                        s_out = build_confined_export_path(out_file, s.name, suffix=s_suffix, used_names=used_names)
                         self._export_textgrid(s_out, s_struct, s, emit_output=False)
                         tg_files.append(s_out)
                     self._emit(
@@ -994,16 +1018,27 @@ class CLIExportMixin:
         stats_path = os.path.join(abs_out_dir, "acoustic_stats.json")
         try:
             from modules.report_generator import compute_acoustic_statistics
+            from modules.reporting.export_context import ArchiveExportContext
             stats_scope = "active" if scope == "active" else "integrated"
-            stats_group = compute_acoustic_statistics(
-                project_data, zip_ref=None, by="group", scope=stats_scope, active_speaker_id=self.speaker_manager.active_speaker_id
-            )
-            stats_item = compute_acoustic_statistics(
-                project_data, zip_ref=None, by="item", scope=stats_scope, active_speaker_id=self.speaker_manager.active_speaker_id
-            )
-            stats_speaker = compute_acoustic_statistics(
-                project_data, zip_ref=None, by="speaker", scope=stats_scope, active_speaker_id=self.speaker_manager.active_speaker_id
-            )
+            stats_ctx = ArchiveExportContext()
+            try:
+                stats_group = compute_acoustic_statistics(
+                    project_data, zip_ref=None, by="group", scope=stats_scope,
+                    active_speaker_id=self.speaker_manager.active_speaker_id,
+                    export_context=stats_ctx,
+                )
+                stats_item = compute_acoustic_statistics(
+                    project_data, zip_ref=None, by="item", scope=stats_scope,
+                    active_speaker_id=self.speaker_manager.active_speaker_id,
+                    export_context=stats_ctx,
+                )
+                stats_speaker = compute_acoustic_statistics(
+                    project_data, zip_ref=None, by="speaker", scope=stats_scope,
+                    active_speaker_id=self.speaker_manager.active_speaker_id,
+                    export_context=stats_ctx,
+                )
+            finally:
+                stats_ctx.clear()
             combined_stats = dict(stats_group)
             combined_stats["by_group"] = stats_group.get("summary", [])
             combined_stats["by_item"] = stats_item.get("summary", [])
@@ -1024,8 +1059,14 @@ class CLIExportMixin:
                     if os.path.exists(col_path):
                         bundle_files.append(col_path)
                     if scope == "separate":
+                        used_col_names = set()
                         for spk in speakers_with_items:
-                            spk_col = os.path.join(abs_out_dir, f"{spk.name}.Collection")
+                            spk_col = build_confined_export_path(
+                                abs_out_dir,
+                                spk.name,
+                                suffix=".Collection",
+                                used_names=used_col_names,
+                            )
                             g_list = getattr(spk, "cli_groups", None) or list(dict.fromkeys(it.get("group", "默认组") for it in spk.items.values()))
                             s_struct = [
                                 (grp, [iid for iid, it in spk.items.items() if it.get("group", "默认组") == grp and not it.get("is_excluded", False)])
@@ -1151,8 +1192,14 @@ class CLIExportMixin:
                 if written_c:
                     exported_chart_types.append(ctype)
                 if scope == "separate" and len(speakers_with_items) > 1:
+                    used_chart_names = set()
                     for spk in speakers_with_items:
-                        sep_out = os.path.join(charts_dir, f"{spk.name}_{ctype}{ext}")
+                        sep_out = build_confined_export_path(
+                            charts_dir,
+                            spk.name,
+                            suffix=f"_{ctype}{ext}",
+                            used_names=used_chart_names,
+                        )
                         sep_data = exporter._extract_active_data([spk])
                         if not sep_data and ctype == "duration":
                             sep_data = exporter._extract_duration_only_entries([spk])
@@ -1166,17 +1213,21 @@ class CLIExportMixin:
 
         # 6. Export report/ (研究方法报告.md, 研究档案.xlsx, provenance_meta.json)
         try:
-            from modules.report_generator import export_reports_from_teproj, calculate_sha256
+            from modules.report_generator import export_reports_from_teproj
+            from modules.reporting.export_context import ArchiveExportContext
             import shutil
             import time
             if os.path.exists(teproj_path):
-                rep_files, _ = export_reports_from_teproj(
-                    teproj_path,
-                    report_dir,
-                    export_markdown=True,
-                    export_excel=True,
-                    include_cache_details=False,
-                )
+                with ArchiveExportContext.open(teproj_path) as report_ctx:
+                    rep_files, _ = export_reports_from_teproj(
+                        teproj_path,
+                        report_dir,
+                        export_markdown=True,
+                        export_excel=True,
+                        include_cache_details=False,
+                        export_context=report_ctx,
+                    )
+                    teproj_sha256 = report_ctx.get_file_hash(teproj_path)
                 for rf in rep_files:
                     if os.path.exists(rf):
                         bundle_files.append(rf)
@@ -1189,7 +1240,7 @@ class CLIExportMixin:
                 prov_data = {
                     "project_title": safe_title,
                     "teproj_file": os.path.basename(teproj_path),
-                    "teproj_sha256": calculate_sha256(teproj_path),
+                    "teproj_sha256": teproj_sha256,
                     "software_version": __version__,
                     "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "scope": scope,
@@ -1501,7 +1552,7 @@ class CLIExportMixin:
         from modules.data_utils import (
             ExcelStyleManager, autofit_worksheet_columns,
             write_analysis_sheet_with_formulas, build_five_point_chart,
-            write_raw_pitch_sheet
+            write_raw_pitch_sheet, create_safe_workbook
         )
         is_continuous = (rule == "continuous")
         num_points = speaker.last_params['pts']
@@ -1512,7 +1563,7 @@ class CLIExportMixin:
                 lbl = speaker.items[child].get('label', '')
                 if len(lbl) > max_syls: max_syls = len(lbl)
 
-        workbook = xlsxwriter.Workbook(out_file)
+        workbook = create_safe_workbook(out_file)
         style = ExcelStyleManager(workbook)
         ws_data = workbook.add_worksheet("数据")
         ws_res = workbook.add_worksheet("分析结果")
@@ -1553,9 +1604,9 @@ class CLIExportMixin:
                     }
 
                 col = 0
-                ws_data.write(row_idx, col, grp_name, style.text_center); col += 1
+                ws_data.write_string(row_idx, col, str(grp_name), style.text_center); col += 1
                 ws_data.write(row_idx, col, global_idx, style.int_fmt); col += 1
-                ws_data.write(row_idx, col, item['label'], style.text_left); col += 1
+                ws_data.write_string(row_idx, col, str(item['label']), style.text_left); col += 1
                 ws_data.write(row_idx, col, round(total_dur, 6), style.duration_fmt); col += 1
 
                 sample_r = [grp_name, global_idx, item['label'], round(total_dur, 6)]
@@ -2008,7 +2059,7 @@ class CLIExportMixin:
         import math
         from modules.data_utils import (
             ExcelStyleManager, autofit_worksheet_columns,
-            write_raw_pitch_sheet
+            write_raw_pitch_sheet, create_safe_workbook
         )
         is_continuous = (rule == "continuous")
         num_points = self.current_speaker.last_params['pts']
@@ -2041,7 +2092,7 @@ class CLIExportMixin:
                 speaker_stats[spk_id] = (0.0, 0.0)
             speaker_rows[spk_id] = rows
 
-        workbook = xlsxwriter.Workbook(out_file)
+        workbook = create_safe_workbook(out_file)
         style = ExcelStyleManager(workbook)
 
         ws_data = workbook.add_worksheet("整合数据(T值)")
@@ -2084,10 +2135,10 @@ class CLIExportMixin:
                     'index': display_idx,
                     'item': r['raw_item']
                 })
-                ws_data.write(row_idx, 0, s.name, style.text_center)
-                ws_data.write(row_idx, 1, r['group'], style.text_center)
+                ws_data.write_string(row_idx, 0, str(s.name), style.text_center)
+                ws_data.write_string(row_idx, 1, str(r['group']), style.text_center)
                 ws_data.write(row_idx, 2, display_idx, style.int_fmt)
-                ws_data.write(row_idx, 3, r['label'], style.text_left)
+                ws_data.write_string(row_idx, 3, str(r['label']), style.text_left)
                 ws_data.write(row_idx, 4, round(r['total_dur'], 4), style.duration_fmt)
                 col_idx = 5
 
@@ -2451,10 +2502,10 @@ class CLIExportMixin:
             ExcelStyleManager, autofit_worksheet_columns,
             write_formant_analysis_sheet_with_formulas,
             clean_str, get_item_syllable_bounds, split_into_syllables,
-            sample_formant_points_by_bounds_extended
+            sample_formant_points_by_bounds_extended, create_safe_workbook
         )
 
-        workbook = xlsxwriter.Workbook(out_file)
+        workbook = create_safe_workbook(out_file)
         style = ExcelStyleManager(workbook)
 
         ws_data = workbook.add_worksheet("提取数据")
@@ -2527,12 +2578,12 @@ class CLIExportMixin:
                             group_char_pairs.append(pair_key)
 
                         for idx_pt in range(pts):
-                            ws_data.write(data_row, 0, spk.name, style.text_center)
-                            ws_data.write(data_row, 1, grp_name, style.text_center)
+                            ws_data.write_string(data_row, 0, str(spk.name), style.text_center)
+                            ws_data.write_string(data_row, 1, str(grp_name), style.text_center)
                             ws_data.write(data_row, 2, global_idx, style.int_fmt)
-                            ws_data.write(data_row, 3, item.get('label', ''), style.text_left)
+                            ws_data.write_string(data_row, 3, str(item.get('label', '')), style.text_left)
                             ws_data.write(data_row, 4, idx_syl + 1, style.int_fmt)
-                            ws_data.write(data_row, 5, char, style.text_center)
+                            ws_data.write_string(data_row, 5, str(char), style.text_center)
                             ws_data.write(data_row, 6, idx_pt + 1, style.int_fmt)
                             ws_data.write(data_row, 7, round(preview_times[flat_start + idx_pt], 6), style.duration_fmt)
 
@@ -2622,12 +2673,12 @@ class CLIExportMixin:
 
                     status = "有效" if (f1 > 0 and f2 > 0 and f2 > f1) else "无效"
 
-                    ws_raw.write(raw_row, 0, entry['speaker'], style.text_center)
-                    ws_raw.write(raw_row, 1, entry['group'], style.text_center)
+                    ws_raw.write_string(raw_row, 0, str(entry['speaker']), style.text_center)
+                    ws_raw.write_string(raw_row, 1, str(entry['group']), style.text_center)
                     ws_raw.write(raw_row, 2, entry['index'], style.int_fmt)
-                    ws_raw.write(raw_row, 3, item.get('label', ''), style.text_left)
+                    ws_raw.write_string(raw_row, 3, str(item.get('label', '')), style.text_left)
                     ws_raw.write(raw_row, 4, syl_idx + 1, style.int_fmt)
-                    ws_raw.write(raw_row, 5, char, style.text_center)
+                    ws_raw.write_string(raw_row, 5, str(char), style.text_center)
                     ws_raw.write(raw_row, 6, round(t, 6), style.decimal6_fmt)
                     ws_raw.write(raw_row, 7, round(t - c_s, 6), style.decimal6_fmt)
                     ws_raw.write(raw_row, 8, round(f1, 1) if f1 > 0 else 0.0, style.hz_fmt)
