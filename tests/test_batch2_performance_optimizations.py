@@ -126,3 +126,345 @@ def test_spectrogram_panel_stft_cache_key():
     # 当微调边界（chars_bounds）时，由于 view_s, view_e, spec_max_freq 不变，cache 依然有效
     item['chars_bounds'] = [[0.04, 0.16]]
     assert cache['key'] == (id(snd), round(view_s, 6), round(view_e, 6), round(spec_max_freq, 2))
+
+
+def _make_synthetic_multisyllable_sound(n_syllables: int = 4, sr: int = 16000):
+    """构造包含多个清晰能量谷底的合成多音节 Sound 对象（适合测试切分与韵母核提取）。"""
+    import parselmouth
+
+    syl_dur = 0.24
+    gap_dur = 0.08
+    pad_dur = 0.06
+    total_dur = pad_dur * 2 + n_syllables * syl_dur + (n_syllables - 1) * gap_dur
+    t = np.arange(int(round(total_dur * sr))) / sr
+    sig = np.zeros_like(t)
+
+    cursor = pad_dur
+    syl_intervals = []
+    for i in range(n_syllables):
+        s_t = cursor
+        e_t = cursor + syl_dur
+        syl_intervals.append((s_t, e_t))
+        mask = (t >= s_t) & (t <= e_t)
+        local_t = t[mask] - s_t
+        env = np.sin(np.pi * local_t / syl_dur) ** 0.7
+        f0 = 180.0 + 25.0 * i
+        sig[mask] = 0.45 * env * (
+            np.sin(2 * np.pi * f0 * local_t)
+            + 0.4 * np.sin(2 * np.pi * 2 * f0 * local_t)
+            + 0.2 * np.sin(2 * np.pi * 3 * f0 * local_t)
+        )
+        cursor = e_t + gap_dur
+
+    # 添加极低底噪，确保 intensity 计算稳定
+    rng = np.random.default_rng(42)
+    sig += 1e-4 * rng.standard_normal(len(sig))
+    return parselmouth.Sound(sig, sampling_frequency=sr), syl_intervals
+
+
+def _make_synthetic_global_pitch(n_frames: int, syl_intervals, offset: float = 0.0):
+    """构造指定帧数（例如 6,000 或 60,000 帧，10ms 步长）的全局合成 pitch 数组。"""
+    p_xs = np.arange(n_frames, dtype=float) * 0.01
+    p_freqs = np.zeros(n_frames, dtype=float)
+    for idx, (s_t, e_t) in enumerate(syl_intervals):
+        lo = int(np.searchsorted(p_xs, s_t + offset + 0.02, side="left"))
+        hi = int(np.searchsorted(p_xs, e_t + offset - 0.02, side="right"))
+        p_freqs[lo:hi] = 180.0 + 25.0 * idx
+    # 在远端也填充有声区间，模拟真实长录音
+    if n_frames > 1000:
+        p_freqs[500:n_frames:5] = 210.0
+    return p_xs, p_freqs
+
+
+def _ref_sample_preview_f0(p_xs, p_freqs, mic_s, mic_e, pts=11):
+    """全数组参考实现，用于对比验证 _sample_preview_f0 的输出一致性。"""
+    preview_times = np.linspace(mic_s, mic_e, pts)
+    p_xs_arr = np.asarray(p_xs, dtype=float)
+    p_freqs_arr = np.asarray(p_freqs, dtype=float)
+    p_freqs_clean = np.where(np.isnan(p_freqs_arr) | (p_freqs_arr <= 0), 0.0, p_freqs_arr)
+    if len(p_xs_arr) == 0:
+        return [0.0] * pts
+    preview_f0 = np.interp(preview_times, p_xs_arr, p_freqs_clean).tolist()
+    valid_xs = p_xs_arr[p_freqs_clean > 0]
+    if len(valid_xs) == 0:
+        return [0.0] * pts
+    for j, t in enumerate(preview_times):
+        if np.min(np.abs(valid_xs - t)) > 0.025:
+            preview_f0[j] = 0.0
+    return preview_f0
+
+
+def _ref_auto_split_inner_word(snd, t_min, t_max, word_len, pitch_data):
+    """全数组参考实现，用于对比验证 auto_split_inner_word 的切分结果与元信息。"""
+    import itertools
+    import scipy.signal
+
+    n_splits = word_len - 1
+    fallback_splits = [t_min + (t_max - t_min) * (i / word_len) for i in range(1, word_len)]
+    part = snd.extract_part(from_time=t_min, to_time=t_max)
+    intensity = part.to_intensity(time_step=0.01)
+    vals = intensity.values[0]
+    xs = intensity.xs() + t_min
+    window = np.ones(5) / 5.0
+    smoothed = np.convolve(vals, window, mode="same")
+    valleys, _ = scipy.signal.find_peaks(-smoothed, distance=8)
+    max_val = np.max(smoothed)
+    valleys = [v for v in valleys if max_val - smoothed[v] >= 2.0]
+    candidates = [float(xs[v]) for v in valleys]
+    if len(candidates) > 15:
+        def local_candidate_score(c):
+            dists = [abs(c - (t_min + (t_max - t_min) * (i / word_len))) for i in range(1, word_len)]
+            idx = np.argmin(np.abs(xs - c))
+            return smoothed[idx] + 50.0 * (min(dists) / (t_max - t_min))
+        candidates = sorted(candidates, key=local_candidate_score)[:15]
+        candidates.sort()
+
+    best_combination = None
+    best_cost = float("inf")
+    p_xs = pitch_data["xs"] if pitch_data is not None else None
+    p_freqs = pitch_data["freqs"] if pitch_data is not None else None
+    for combo in itertools.combinations(candidates, n_splits):
+        combo = list(combo)
+        cost = 0.0
+        splits_with_bounds = [t_min] + combo + [t_max]
+        for k in range(len(splits_with_bounds) - 1):
+            d = splits_with_bounds[k + 1] - splits_with_bounds[k]
+            ratio = d / (t_max - t_min)
+            if d < 0.08:
+                cost += 10000.0
+            elif ratio < (0.4 / word_len):
+                cost += 500.0
+            elif ratio < (0.5 / word_len):
+                cost += 100.0
+        for i, s in enumerate(combo):
+            t_ref = t_min + (t_max - t_min) * ((i + 1) / word_len)
+            cost += 100.0 * ((s - t_ref) / (t_max - t_min)) ** 2
+            cost += smoothed[np.argmin(np.abs(xs - s))]
+            if p_xs is not None and p_freqs is not None and len(p_xs) > 0:
+                p_idx = np.argmin(np.abs(p_xs - s))
+                if abs(p_xs[p_idx] - s) < 0.015 and p_freqs[p_idx] > 0:
+                    cost += 15.0
+        if cost < best_cost:
+            best_cost = cost
+            best_combination = combo
+
+    warnings = []
+    confidence = 1.0
+    if best_combination is None or best_cost >= 5000.0:
+        splits = fallback_splits
+        warnings.extend(["fallback_equal_split", "no_clear_valley"])
+        confidence = 0.3
+    else:
+        splits = best_combination
+        splits_with_bounds = [t_min] + splits + [t_max]
+        for k in range(len(splits_with_bounds) - 1):
+            d = splits_with_bounds[k + 1] - splits_with_bounds[k]
+            ratio = d / (t_max - t_min)
+            if d < 0.08:
+                warnings.append("tiny_segment")
+                confidence = min(confidence, 0.4)
+            if word_len == 2 and ratio < 0.20:
+                warnings.append("imbalanced_duration")
+                confidence = min(confidence, 0.5)
+            elif word_len > 2 and ratio < (0.4 / word_len):
+                warnings.append("imbalanced_duration")
+                confidence = min(confidence, 0.5)
+        if p_xs is not None and p_freqs is not None and len(p_xs) > 0:
+            for k in range(len(splits_with_bounds) - 1):
+                c_s, c_e = splits_with_bounds[k], splits_with_bounds[k + 1]
+                seg_freqs = p_freqs[(p_xs >= c_s) & (p_xs <= c_e)]
+                active_ratio = (np.sum(seg_freqs > 0) / len(seg_freqs)) if len(seg_freqs) > 0 else 0.0
+                if active_ratio < 0.30:
+                    warnings.append("low_f0_coverage")
+                    confidence = min(confidence, 0.5)
+    return splits, set(warnings), confidence
+
+
+def test_binary_search_pitch_equivalence_60k_frames():
+    """
+    验证 core_microscopic_vowel_nucleus、recalculate_bounds_fast、auto_split_inner_word、
+    _sample_preview_f0 在 60,000 帧合成全局基频数组上与全数组参考实现输出完全等价。
+    """
+    from modules.dsp.segmentation import (
+        core_microscopic_vowel_nucleus,
+        recalculate_bounds_fast,
+        auto_split_inner_word,
+    )
+    from modules.dsp.pitch_formant_unified import _sample_preview_f0
+
+    snd, syl_intervals = _make_synthetic_multisyllable_sound(n_syllables=4)
+    p_xs, p_freqs = _make_synthetic_global_pitch(60000, syl_intervals)
+    pitch_data = {"xs": p_xs, "freqs": p_freqs}
+    t_min, t_max = 0.0, snd.get_total_duration()
+
+    # 1. core_microscopic_vowel_nucleus
+    final_s, final_e, temp_s, temp_e = core_microscopic_vowel_nucleus(
+        snd, pitch_data, t_min, t_max, drop_db=15.0, skip_front=0.0, trim_silence=True
+    )
+    # 使用全数组 zip 参考收缩验证 final_s / final_e
+    ref_s, ref_e = recalculate_bounds_fast(snd, pitch_data, temp_s, temp_e, trim_silence=True)
+    # 独立计算全数组 zip 参考结果
+    from modules.dsp.sound_loader import _get_mono_values, trim_bounds_by_amplitude
+    trim_part = snd.extract_part(from_time=temp_s, to_time=temp_e)
+    amp_s, amp_e = trim_bounds_by_amplitude(temp_s, temp_e, trim_part.xs(), _get_mono_values(trim_part))
+    ref_valid = [x for x, f in zip(p_xs, p_freqs) if f > 0 and amp_s <= x <= amp_e]
+    expected_s, expected_e = (ref_valid[0], ref_valid[-1]) if len(ref_valid) >= 2 else (amp_s, amp_e)
+
+    assert final_s == pytest.approx(expected_s, abs=1e-12)
+    assert final_e == pytest.approx(expected_e, abs=1e-12)
+    assert ref_s == pytest.approx(expected_s, abs=1e-12)
+    assert ref_e == pytest.approx(expected_e, abs=1e-12)
+
+    # 2. auto_split_inner_word
+    meta = {}
+    splits = auto_split_inner_word(snd, t_min, t_max, word_len=4, pitch_data=pitch_data, output_meta=meta)
+    ref_splits, ref_warnings, ref_conf = _ref_auto_split_inner_word(snd, t_min, t_max, word_len=4, pitch_data=pitch_data)
+    assert splits == ref_splits
+    assert set(meta["split_warnings"]) == ref_warnings
+    assert meta["split_confidence"] == pytest.approx(ref_conf, abs=1e-12)
+
+    # 3. _sample_preview_f0（覆盖正常区间、跨空洞区间、含 NaN 区间）
+    p_freqs_with_nan = p_freqs.copy()
+    p_freqs_with_nan[10:15] = np.nan
+    for (mic_s, mic_e) in [
+        (syl_intervals[0][0], syl_intervals[0][1]),
+        (syl_intervals[0][0], syl_intervals[-1][1]),
+        (0.0, 0.45),
+        (599.5, 600.2),
+    ]:
+        got = _sample_preview_f0(p_xs, p_freqs_with_nan, mic_s, mic_e, pts=11)
+        exp = _ref_sample_preview_f0(p_xs, p_freqs_with_nan, mic_s, mic_e, pts=11)
+        assert got == pytest.approx(exp, abs=1e-12)
+
+
+def test_binary_search_pitch_edge_cases_and_tie_breaking():
+    """
+    验证边界条件：左邻等距 tie-breaking、空数组、NaN 频率、xs/freqs 长度不匹配、
+    final_s > final_e、mic_s > mic_e 以及 Python list 输入。
+    """
+    from modules.dsp.segmentation import (
+        _nearest_index_sorted,
+        _slice_voiced_pitch_xs,
+        core_microscopic_vowel_nucleus,
+        recalculate_bounds_fast,
+        auto_split_inner_word,
+    )
+    from modules.dsp.pitch_formant_unified import _sample_preview_f0
+
+    # 1. 等距 tie-breaking 必须与 np.argmin 一致（优先左侧邻居）
+    arr = np.array([0.10, 0.20, 0.30, 0.40], dtype=float)
+    for val in [0.05, 0.10, 0.15, 0.20, 0.25, 0.35, 0.40, 0.45]:
+        expected_idx = int(np.argmin(np.abs(arr - val)))
+        assert _nearest_index_sorted(arr, val) == expected_idx
+
+    # 2. _slice_voiced_pitch_xs 各类异常/边界输入
+    assert len(_slice_voiced_pitch_xs([], [], 0.0, 1.0)) == 0
+    assert len(_slice_voiced_pitch_xs(None, None, 0.0, 1.0)) == 0
+    assert len(_slice_voiced_pitch_xs([0.1, 0.2, 0.3], [100.0, 200.0, 300.0], 0.3, 0.1)) == 0  # final_s > final_e
+    # NaN 频率与长度不匹配 + list 输入
+    sliced = _slice_voiced_pitch_xs([0.1, 0.2, 0.3, 0.4], [np.nan, 180.0, 0.0], 0.0, 0.5)
+    assert sliced.tolist() == [0.2]
+
+    # 3. 分割函数在 list 输入、NaN、长度不匹配、空数组下不抛异常
+    snd, syl_intervals = _make_synthetic_multisyllable_sound(n_syllables=2)
+    t_min, t_max = 0.0, snd.get_total_duration()
+    list_pitch = {
+        "xs": [0.05, 0.10, 0.15, 0.20, 0.25, 0.30],
+        "freqs": [np.nan, 180.0, 185.0, 0.0],  # 长度短于 xs
+    }
+    res_core = core_microscopic_vowel_nucleus(snd, list_pitch, t_min, t_max, 15.0, 0.0, False)
+    assert len(res_core) == 4
+    res_recalc = recalculate_bounds_fast(snd, list_pitch, 0.25, 0.10, False)  # final_s > final_e
+    assert res_recalc == (0.25, 0.10)
+
+    meta = {}
+    splits = auto_split_inner_word(snd, t_min, t_max, word_len=2, pitch_data=list_pitch, output_meta=meta)
+    assert len(splits) == 1
+    assert "split_confidence" in meta
+
+    # 4. _sample_preview_f0 边界输入：空、None、长度不匹配、NaN、list、mic_s > mic_e
+    assert _sample_preview_f0([], [], 0.0, 0.5, pts=5) == [0.0] * 5
+    assert _sample_preview_f0(None, None, 0.0, 0.5, pts=5) == [0.0] * 5
+    assert _sample_preview_f0([0.1, 0.2, 0.3], [200.0, np.nan], 0.1, 0.2, pts=3) == pytest.approx(
+        _ref_sample_preview_f0([0.1, 0.2], [200.0, np.nan], 0.1, 0.2, pts=3),
+        abs=1e-12,
+    )
+    # mic_s > mic_e
+    p_xs = np.linspace(0.0, 1.0, 101)
+    p_freqs = np.where((p_xs >= 0.2) & (p_xs <= 0.6), 200.0, 0.0)
+    assert _sample_preview_f0(p_xs.tolist(), p_freqs.tolist(), 0.5, 0.2, pts=7) == pytest.approx(
+        _ref_sample_preview_f0(p_xs, p_freqs, 0.5, 0.2, pts=7),
+        abs=1e-12,
+    )
+
+
+def test_binary_search_pitch_scaling_6k_vs_60k():
+    """
+    缩放回归测试：验证 4 音节 auto_split_inner_word、100 词 recalculate_bounds_fast、
+    以及 _sample_preview_f0 在 6,000 帧与 60,000 帧之间保持近常数时间（O(log M)）。
+    """
+    import time
+    from modules.dsp.segmentation import (
+        recalculate_bounds_fast,
+        auto_split_inner_word,
+    )
+    from modules.dsp.pitch_formant_unified import _sample_preview_f0
+
+    snd, syl_intervals = _make_synthetic_multisyllable_sound(n_syllables=4)
+    t_min, t_max = 0.0, snd.get_total_duration()
+
+    p_xs_6k, p_freqs_6k = _make_synthetic_global_pitch(6000, syl_intervals)
+    p_xs_60k, p_freqs_60k = _make_synthetic_global_pitch(60000, syl_intervals)
+    pitch_6k = {"xs": p_xs_6k, "freqs": p_freqs_6k}
+    pitch_60k = {"xs": p_xs_60k, "freqs": p_freqs_60k}
+
+    # 预热，避免首次导入 scipy.signal / JIT 噪声
+    auto_split_inner_word(snd, t_min, t_max, word_len=4, pitch_data=pitch_6k)
+    recalculate_bounds_fast(snd, pitch_6k, t_min, t_max, trim_silence=False)
+    _sample_preview_f0(p_xs_6k, p_freqs_6k, t_min, t_max, pts=11)
+
+    # 1. 4-syllable auto_split_inner_word (10 iterations)
+    t0 = time.perf_counter()
+    for _ in range(10):
+        auto_split_inner_word(snd, t_min, t_max, word_len=4, pitch_data=pitch_6k)
+    dur_split_6k = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    for _ in range(10):
+        auto_split_inner_word(snd, t_min, t_max, word_len=4, pitch_data=pitch_60k)
+    dur_split_60k = time.perf_counter() - t0
+
+    # 10x 数据规模下，O(log M) 增长应远小于线性 10x（留出宽裕阈值防 CI 抖动）
+    assert dur_split_60k < max(dur_split_6k * 2.5, 0.25), (
+        f"auto_split_inner_word scaled poorly: 6k={dur_split_6k*1000:.2f}ms, 60k={dur_split_60k*1000:.2f}ms"
+    )
+
+    # 2. 100-word recalculate_bounds_fast (trim_silence=False 聚焦 pitch 切片耗时)
+    t0 = time.perf_counter()
+    for _ in range(100):
+        recalculate_bounds_fast(snd, pitch_6k, t_min, t_max, trim_silence=False)
+    dur_recalc_6k = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    for _ in range(100):
+        recalculate_bounds_fast(snd, pitch_60k, t_min, t_max, trim_silence=False)
+    dur_recalc_60k = time.perf_counter() - t0
+
+    assert dur_recalc_60k < max(dur_recalc_6k * 3.0, 0.05), (
+        f"recalculate_bounds_fast scaled poorly: 6k={dur_recalc_6k*1000:.2f}ms, 60k={dur_recalc_60k*1000:.2f}ms"
+    )
+
+    # 3. 100-word _sample_preview_f0
+    t0 = time.perf_counter()
+    for _ in range(100):
+        _sample_preview_f0(p_xs_6k, p_freqs_6k, t_min, t_max, pts=11)
+    dur_prev_6k = time.perf_counter() - t0
+
+    t0 = time.perf_counter()
+    for _ in range(100):
+        _sample_preview_f0(p_xs_60k, p_freqs_60k, t_min, t_max, pts=11)
+    dur_prev_60k = time.perf_counter() - t0
+
+    assert dur_prev_60k < max(dur_prev_6k * 3.0, 0.05), (
+        f"_sample_preview_f0 scaled poorly: 6k={dur_prev_6k*1000:.2f}ms, 60k={dur_prev_60k*1000:.2f}ms"
+    )
