@@ -36,9 +36,42 @@ jobs:
       env:
         PYTHONUTF8: "1"
 
+    - name: 配置 Rust 工具链 (x64)
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: x86_64-pc-windows-msvc
+
+    - name: 缓存 Rust 构建产物
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: native/tg-bridge
+
+    - name: 构建 Rust 原生桥接库 (tg_bridge.dll)
+      shell: pwsh
+      run: |
+        cargo build --release --target x86_64-pc-windows-msvc --manifest-path native/tg-bridge/Cargo.toml
+        New-Item -ItemType Directory -Force -Path modules/core/_native | Out-Null
+        Copy-Item -Force native/tg-bridge/target/x86_64-pc-windows-msvc/release/tg_bridge.dll modules/core/_native/tg_bridge.dll
+
     - name: 使用 PyInstaller 构建
       run: |
         pyinstaller --noconfirm --clean PhonTracer_Suite.spec
+
+    - name: 校验打包产物与 CLI 冒烟测试
+      shell: pwsh
+      run: |
+        $dll = "dist/PhonTracer_Suite/_internal/modules/core/_native/tg_bridge.dll"
+        if (-not (Test-Path $dll)) {
+            throw "PyInstaller 打包产物缺少 $dll"
+        }
+        $bytes = [System.IO.File]::ReadAllBytes($dll)
+        $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+        $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+        if ($machine -ne 0x8664) {
+            throw ("预期 x64 DLL (0x8664)，实际 Machine=0x{0:X4}" -f $machine)
+        }
+        & dist/PhonTracer_Suite/PhonTracerCLI.exe --version
+        if ($LASTEXITCODE -ne 0) { throw "PhonTracerCLI.exe --version 冒烟失败" }
 
     - name: 创建 Windows x64 压缩包
       shell: pwsh

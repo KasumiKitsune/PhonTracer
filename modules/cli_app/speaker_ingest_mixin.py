@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import copy
+import dataclasses
 import glob
 import json
 import os
@@ -23,7 +24,6 @@ except ImportError:
     from modules import _parselmouth_fallback as parselmouth
     sys.modules.setdefault("parselmouth", parselmouth)
     sys.modules.setdefault("parselmouth.praat", parselmouth.praat)
-import textgrid
 
 from modules.audio_core import (
     _sample_formants_helper,
@@ -78,6 +78,136 @@ from modules.wordlist_v2 import (
     summarize_wordlist_document,
     validate_wordlist_document,
 )
+
+
+VALID_VAD_ENGINES = ("auto", "tgrid_vad", "classic")
+VALID_SPLIT_ENGINES = ("auto", "tgrid_seg", "classic")
+
+
+def parse_engine_cli_args(tokens):
+    """
+    Parse optional --vad-engine and --split-engine flags (space or '=' forms).
+    Returns (remaining_tokens, vad_engine, split_engine), where unspecified engines are None.
+    """
+    remaining = []
+    vad_engine = None
+    split_engine = None
+
+    def _validate_engine(val, valid_set, flag_name):
+        norm = str(val or "").strip().lower()
+        if norm not in valid_set:
+            raise ValueError(
+                f"Invalid value '{val}' for {flag_name}. Choose from: {', '.join(valid_set)}"
+            )
+        return norm
+
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        low = tok.strip().lower()
+        if low in ("--vad-engine", "--split-engine"):
+            if idx + 1 >= len(tokens):
+                raise ValueError(f"Missing value for {tok}")
+            val = tokens[idx + 1]
+            if low == "--vad-engine":
+                vad_engine = _validate_engine(val, VALID_VAD_ENGINES, "--vad-engine")
+            else:
+                split_engine = _validate_engine(val, VALID_SPLIT_ENGINES, "--split-engine")
+            idx += 2
+            continue
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            k_low = k.strip().lstrip("-").lower()
+            v_clean = v.strip().strip('"').strip("'")
+            if k_low in ("vad-engine", "vad_engine"):
+                vad_engine = _validate_engine(v_clean, VALID_VAD_ENGINES, "--vad-engine")
+                idx += 1
+                continue
+            if k_low in ("split-engine", "split_engine"):
+                split_engine = _validate_engine(v_clean, VALID_SPLIT_ENGINES, "--split-engine")
+                idx += 1
+                continue
+        remaining.append(tok)
+        idx += 1
+
+    return remaining, vad_engine, split_engine
+
+
+def parse_textgrid_import_cli_args(tokens, *, allow_unknown_flags=False):
+    """Parse TextGrid import CLI flags into (remaining_tokens, tg_import_options, has_tg_options, json_flag)."""
+    remaining = []
+    word_tier_name = None
+    char_tier_name = None
+    group_tier_name = None
+    shift_nonzero_xmin = False
+    fix_overlaps = True
+    clamp_to_audio = True
+    has_tg_options = False
+    json_flag = False
+
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        low = tok.lower().strip()
+        if low == "--json" and not allow_unknown_flags:
+            json_flag = True
+            idx += 1
+            continue
+        if low == "--shift-xmin":
+            shift_nonzero_xmin = True
+            has_tg_options = True
+            idx += 1
+            continue
+        if low == "--no-fix-overlaps":
+            fix_overlaps = False
+            has_tg_options = True
+            idx += 1
+            continue
+        if low == "--no-clamp-audio":
+            clamp_to_audio = False
+            has_tg_options = True
+            idx += 1
+            continue
+        if low in ("--word-tier", "--char-tier", "--group-tier"):
+            if idx + 1 >= len(tokens):
+                raise ValueError(f"参数 {tok} 缺少层名称")
+            val = tokens[idx + 1].strip()
+            if low == "--word-tier":
+                word_tier_name = val
+            elif low == "--char-tier":
+                char_tier_name = val
+            else:
+                group_tier_name = val
+            has_tg_options = True
+            idx += 2
+            continue
+        if low.startswith(("--word-tier=", "--char-tier=", "--group-tier=")):
+            key, val = tok.split("=", 1)
+            k_low = key.strip().lower()
+            val_clean = val.strip()
+            if k_low == "--word-tier":
+                word_tier_name = val_clean
+            elif k_low == "--char-tier":
+                char_tier_name = val_clean
+            else:
+                group_tier_name = val_clean
+            has_tg_options = True
+            idx += 1
+            continue
+        if tok.startswith("--") and not allow_unknown_flags:
+            raise ValueError(f"未知参数：{tok}")
+        remaining.append(tok)
+        idx += 1
+
+    tg_options = {
+        "word_tier_name": word_tier_name,
+        "char_tier_name": char_tier_name,
+        "group_tier_name": group_tier_name,
+        "fix_overlaps": fix_overlaps,
+        "shift_nonzero_xmin": shift_nonzero_xmin,
+        "clamp_to_audio": clamp_to_audio,
+    }
+    return remaining, tg_options, has_tg_options, json_flag
 
 
 class CLISpeakerIngestMixin:
@@ -375,11 +505,12 @@ class CLISpeakerIngestMixin:
     def do_apply_wordlist(self, arg):
         """
         Apply a wordlist (.ptwl, .csv, structured .txt, or messy .txt) to split/match the audio.
-        Usage: apply_wordlist <wordlist_filepath> [match_mode]
+        Usage: apply_wordlist <wordlist_filepath> [match_mode] [--vad-engine auto|tgrid_vad|classic] [--split-engine auto|tgrid_seg|classic]
         match_mode for batch: 'fuzzy' or 'order' (default 'fuzzy')
         """
         try:
             args = shlex.split(arg)
+            args, vad_engine, split_engine = parse_engine_cli_args(args)
         except ValueError as e:
             self._emit(False, error=f"Invalid arguments: {e}")
             return
@@ -427,9 +558,24 @@ class CLISpeakerIngestMixin:
         self.items.clear()
 
         if self.mode in ("long", "single"):
-            self._process_long_wordlist(groups, flat_words, metadata_records=records, wordlist_doc=doc)
+            self._process_long_wordlist(
+                groups,
+                flat_words,
+                metadata_records=records,
+                wordlist_doc=doc,
+                vad_engine=vad_engine,
+                split_engine=split_engine,
+            )
         elif self.mode == "batch":
-            self._process_batch_wordlist(groups, flat_words, match_mode, metadata_records=records, wordlist_doc=doc)
+            self._process_batch_wordlist(
+                groups,
+                flat_words,
+                match_mode,
+                metadata_records=records,
+                wordlist_doc=doc,
+                vad_engine=vad_engine,
+                split_engine=split_engine,
+            )
         else:
             self._emit(False, error="No audio loaded. Use load_long or load_batch first.")
 
@@ -437,14 +583,32 @@ class CLISpeakerIngestMixin:
     def do_apply_textgrid(self, arg):
         """
         Apply a TextGrid file to segment and match the active long audio.
-        Usage: apply_textgrid <textgrid_filepath>
+        Usage: apply_textgrid <textgrid_filepath> [--word-tier <name>] [--char-tier <name>] [--group-tier <name>] [--shift-xmin] [--no-fix-overlaps] [--no-clamp-audio] [--json]
         """
-        args = shlex.split(arg)
-        if not args:
+        try:
+            tokens = shlex.split(arg)
+        except ValueError as e:
+            self._emit(False, error=f"Invalid arguments: {e}")
+            return
+
+        if not tokens:
             self._emit(False, error="TextGrid filepath required")
             return
 
-        filepath = args[0]
+        try:
+            tokens, _vad_engine, cli_split_engine = parse_engine_cli_args(tokens)
+            pos_args, tg_opts, _has_tg_opts, json_flag = parse_textgrid_import_cli_args(
+                tokens, allow_unknown_flags=False
+            )
+        except ValueError as e:
+            self._emit(False, error=str(e))
+            return
+
+        if not pos_args:
+            self._emit(False, error="TextGrid filepath required")
+            return
+
+        filepath = pos_args[0]
         if not os.path.exists(filepath):
             self._emit(False, error=f"File not found: {filepath}")
             return
@@ -454,85 +618,37 @@ class CLISpeakerIngestMixin:
             return
 
         try:
-            import textgrid
-            tg = textgrid.TextGrid.fromFile(filepath)
+            from modules.core.textgrid_codec import (
+                extract_segments_from_document,
+                format_friendly_notices,
+                load_textgrid_document,
+            )
 
-            words_tier = None
-            chars_tier = None
-            groups_tier = None
-            for t in tg.tiers:
-                if t.name == "words" and words_tier is None:
-                    words_tier = t
-                elif t.name == "chars" and chars_tier is None:
-                    chars_tier = t
-                elif t.name in ["groups", "group"] and groups_tier is None:
-                    groups_tier = t
-
-            if not words_tier:
-                for t in tg.tiers:
-                    if isinstance(t, textgrid.IntervalTier):
-                        words_tier = t
-                        break
-
-            if not words_tier:
-                self._emit(False, error="No IntervalTier found in TextGrid")
-                return
-
-            tg_intervals = []
-            for interval in words_tier:
-                lbl = interval.mark.strip()
-                if lbl:
-                    grp_name = "导入内容"
-                    if groups_tier:
-                        center = (interval.minTime + interval.maxTime) / 2.0
-                        for g_interval in groups_tier:
-                            if g_interval.minTime <= center <= g_interval.maxTime:
-                                g_lbl = g_interval.mark.strip()
-                                if g_lbl:
-                                    grp_name = g_lbl
-                                    break
-
-                    chars_bounds = []
-                    inner_splits = []
-                    if chars_tier:
-                        overlapping_chars = []
-                        for c_interval in chars_tier:
-                            c_lbl = c_interval.mark.strip()
-                            if c_lbl:
-                                center = (c_interval.minTime + c_interval.maxTime) / 2.0
-                                if interval.minTime <= center <= interval.maxTime:
-                                    overlapping_chars.append(c_interval)
-
-                        overlapping_chars.sort(key=lambda c: c.minTime)
-                        if overlapping_chars:
-                            for c in overlapping_chars:
-                                chars_bounds.append([c.minTime, c.maxTime])
-                            for j in range(len(overlapping_chars) - 1):
-                                inner_splits.append(overlapping_chars[j].maxTime)
-
-                    if not chars_bounds:
-                        syls = split_into_syllables(lbl)
-                        w_len = len(syls)
-                        if w_len > 1:
-                            splits = np.linspace(interval.minTime, interval.maxTime, w_len + 1).tolist()
-                            chars_bounds = [[splits[j], splits[j+1]] for j in range(w_len)]
-                            inner_splits = splits[1:-1]
-                        else:
-                            chars_bounds = [[interval.minTime, interval.maxTime]]
-                            inner_splits = []
-
-                    tg_intervals.append({
-                        'start': interval.minTime,
-                        'end': interval.maxTime,
-                        'label': lbl,
-                        'group': grp_name,
-                        'inner_splits': inner_splits,
-                        'chars_bounds': chars_bounds
-                    })
+            snd = self.long_snd
+            snd_dur = snd.get_total_duration()
+            doc = load_textgrid_document(filepath, audio_duration=snd_dur)
+            tg_intervals = extract_segments_from_document(
+                doc,
+                word_tier_name=tg_opts["word_tier_name"],
+                char_tier_name=tg_opts["char_tier_name"],
+                group_tier_name=tg_opts["group_tier_name"],
+                audio_duration=snd_dur,
+                fix_overlaps=tg_opts["fix_overlaps"],
+                shift_nonzero_xmin=tg_opts["shift_nonzero_xmin"],
+                clamp_to_audio=tg_opts["clamp_to_audio"],
+            )
 
             if not tg_intervals:
                 self._emit(False, error="No non-empty labeled intervals found in TextGrid")
                 return
+
+            notices = format_friendly_notices(
+                doc,
+                audio_duration=snd_dur,
+                fix_overlaps=tg_opts["fix_overlaps"],
+                shift_nonzero_xmin=tg_opts["shift_nonzero_xmin"],
+                clamp_to_audio=tg_opts["clamp_to_audio"],
+            )
 
             self.items.clear()
 
@@ -543,7 +659,6 @@ class CLISpeakerIngestMixin:
                     unique_groups.append(g)
             self.groups = unique_groups
 
-            snd = self.long_snd
             pitch_data = extract_f0(snd, self.params)
 
             pitch_xs = pitch_data['xs']
@@ -561,7 +676,7 @@ class CLISpeakerIngestMixin:
                 ref_chars_bounds = item.get('chars_bounds', [])
 
                 valid_ms = max(0, ms)
-                valid_me = min(snd.get_total_duration(), me)
+                valid_me = min(snd_dur, me)
 
                 if valid_me > valid_ms:
                     part = snd.extract_part(from_time=valid_ms, to_time=valid_me)
@@ -586,6 +701,10 @@ class CLISpeakerIngestMixin:
 
             from modules.audio_core import process_single_long_word
 
+            effective_params = dict(self.params)
+            if cli_split_engine is not None:
+                effective_params['split_engine'] = cli_split_engine
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(os.cpu_count() or 4, 8)) as executor:
                 futures = {}
                 for i, t in enumerate(tasks):
@@ -595,7 +714,7 @@ class CLISpeakerIngestMixin:
                     future = executor.submit(
                         process_single_long_word,
                         t['snd_values'], t['snd_sf'], t['word'], t['ms'], t['me'],
-                        self.params, self.params['trim_silence'], t['sliced_xs'], t['sliced_freqs'], t['ref_splits'], t['ref_chars_bounds']
+                        effective_params, effective_params['trim_silence'], t['sliced_xs'], t['sliced_freqs'], t['ref_splits'], t['ref_chars_bounds']
                     )
                     futures[future] = i
 
@@ -641,7 +760,74 @@ class CLISpeakerIngestMixin:
                     }
 
             self._after_state_change("apply_textgrid")
-            self._emit(True, f"TextGrid 已应用：完成 {matched_count}/{len(results)} 项。", processed=matched_count, total=len(results))
+
+            diag_obj = getattr(doc, "diagnostics", None)
+            if dataclasses.is_dataclass(diag_obj):
+                diagnostics_dict = dataclasses.asdict(diag_obj)
+            elif isinstance(diag_obj, dict):
+                diagnostics_dict = dict(diag_obj)
+            else:
+                diagnostics_dict = {}
+
+            tier_mapping = {
+                "word_tier": tg_opts["word_tier_name"] or getattr(doc, "recommended_word_tier", None),
+                "char_tier": tg_opts["char_tier_name"] or getattr(doc, "recommended_char_tier", None),
+                "group_tier": tg_opts["group_tier_name"] or getattr(doc, "recommended_group_tier", None),
+                "recommended_word_tier": getattr(doc, "recommended_word_tier", None),
+                "recommended_char_tier": getattr(doc, "recommended_char_tier", None),
+                "recommended_group_tier": getattr(doc, "recommended_group_tier", None),
+                "tiers": [
+                    {
+                        "name": getattr(t, "name", ""),
+                        "kind": getattr(t, "kind", ""),
+                        "count": getattr(t, "count", 0),
+                        "non_empty_count": getattr(t, "non_empty_count", 0),
+                    }
+                    for t in (getattr(doc, "tiers", None) or [])
+                ],
+                "options": {
+                    "fix_overlaps": tg_opts["fix_overlaps"],
+                    "shift_nonzero_xmin": tg_opts["shift_nonzero_xmin"],
+                    "clamp_to_audio": tg_opts["clamp_to_audio"],
+                },
+            }
+
+            is_json_mode = bool(json_flag or getattr(self, "json_mode", False))
+            friendly_texts = [
+                str(n.get("text", "")).strip()
+                for n in (notices or [])
+                if isinstance(n, dict) and str(n.get("text", "")).strip()
+            ]
+            summary_msg = f"TextGrid 已应用：完成 {matched_count}/{len(results)} 项。"
+            if not is_json_mode and friendly_texts:
+                summary_msg = f"{summary_msg} " + "；".join(friendly_texts)
+                if not getattr(self, "quiet", False):
+                    icon_map = {"ok": "✓", "info": "提示", "warn": "注意"}
+                    for notice in notices:
+                        if not isinstance(notice, dict):
+                            continue
+                        lvl = str(notice.get("level", "info")).lower()
+                        txt = str(notice.get("text", "")).strip()
+                        if txt:
+                            print(f"[{icon_map.get(lvl, '提示')}] {txt}")
+
+            if is_json_mode:
+                self._emit(
+                    True,
+                    summary_msg,
+                    processed=matched_count,
+                    total=len(results),
+                    diagnostics=diagnostics_dict,
+                    tier_mapping=tier_mapping,
+                    notices=notices,
+                )
+            else:
+                self._emit(
+                    True,
+                    summary_msg,
+                    processed=matched_count,
+                    total=len(results),
+                )
         except Exception as e:
             self._emit(False, error=str(e))
 
@@ -1059,8 +1245,23 @@ class CLISpeakerIngestMixin:
         return rows[:limit], len(rows) > limit
 
 
-    def _process_long_wordlist(self, groups, flat_words, metadata_records=None, wordlist_doc=None, emit_result=True):
+    def _process_long_wordlist(
+        self,
+        groups,
+        flat_words,
+        metadata_records=None,
+        wordlist_doc=None,
+        emit_result=True,
+        vad_engine=None,
+        split_engine=None,
+    ):
         metadata_records = metadata_records or []
+        effective_params = dict(self.params)
+        if vad_engine is not None:
+            effective_params['vad_engine'] = vad_engine
+        if split_engine is not None:
+            effective_params['split_engine'] = split_engine
+        effective_vad_engine = effective_params.get('vad_engine', 'auto')
         try:
             snd = self.long_snd
             if snd is None and self.long_snd_path and os.path.exists(self.long_snd_path):
@@ -1071,8 +1272,8 @@ class CLISpeakerIngestMixin:
                     snd = None
 
             if snd is not None:
-                pitch_data = extract_f0(snd, self.params)
-                macro_segments = macroscopic_vad(snd, expected_count=len(flat_words))
+                pitch_data = extract_f0(snd, effective_params)
+                macro_segments = macroscopic_vad(snd, expected_count=len(flat_words), engine=effective_vad_engine)
                 self.current_speaker.current_macro_segments = list(macro_segments)
                 pitch_xs = pitch_data['xs']
                 pitch_freqs = pitch_data['freqs']
@@ -1105,11 +1306,16 @@ class CLISpeakerIngestMixin:
                         syls = split_into_syllables(word)
                         if len(syls) > 1:
                             meta = {}
-                            inner_splits = auto_split_inner_word(snd, mic_s, mic_e, len(syls), pitch_data=pitch_data, output_meta=meta)
+                            effective_split_engine = effective_params.get('split_engine', 'auto')
+                            inner_splits = auto_split_inner_word(
+                                snd, mic_s, mic_e, len(syls), pitch_data=pitch_data, output_meta=meta,
+                                text=word, engine=effective_split_engine,
+                            )
                             split_warnings = meta.get('split_warnings', [])
                             split_confidence = meta.get('split_confidence', 1.0)
                             chars_bounds = auto_split_to_chars_bounds(
-                                snd, mic_s, mic_e, inner_splits, len(syls), self.params, pitch_data=pitch_data
+                                snd, mic_s, mic_e, inner_splits, len(syls), effective_params,
+                                pitch_data=pitch_data, text=word, engine=effective_split_engine,
                             )
                         else:
                             chars_bounds = [[mic_s, mic_e]]
@@ -1170,8 +1376,23 @@ class CLISpeakerIngestMixin:
                 raise
 
 
-    def _process_batch_wordlist(self, groups, flat_words, match_mode, metadata_records=None, wordlist_doc=None, emit_result=True):
+    def _process_batch_wordlist(
+        self,
+        groups,
+        flat_words,
+        match_mode,
+        metadata_records=None,
+        wordlist_doc=None,
+        emit_result=True,
+        vad_engine=None,
+        split_engine=None,
+    ):
         metadata_records = metadata_records or []
+        effective_params = dict(self.params)
+        if vad_engine is not None:
+            effective_params['vad_engine'] = vad_engine
+        if split_engine is not None:
+            effective_params['split_engine'] = split_engine
         tasks = []
         record_idx = 0
         if match_mode == 'fuzzy':
@@ -1205,7 +1426,7 @@ class CLISpeakerIngestMixin:
                         tasks.append({'word': word, 'group': grp['group'], 'missing': True, 'record': record})
                     record_idx += 1
 
-        submitted_params = dict(self.params)
+        submitted_params = dict(effective_params)
         submitted_trim = bool(submitted_params.get('trim_silence', True))
         submitted_fps = {}
         futures = {}
@@ -1233,9 +1454,14 @@ class CLISpeakerIngestMixin:
 
                 word = res['label']
                 if res.get('success'):
-                    trim_now = bool(self.params.get('trim_silence', True))
+                    expected_params = dict(self.params)
+                    if vad_engine is not None:
+                        expected_params['vad_engine'] = vad_engine
+                    if split_engine is not None:
+                        expected_params['split_engine'] = split_engine
+                    trim_now = bool(expected_params.get('trim_silence', True))
                     expected_fp = build_worker_params_fingerprint(
-                        self.params, trim_now, label=word, path=res.get('path', tasks[orig_idx]['path'])
+                        expected_params, trim_now, label=word, path=res.get('path', tasks[orig_idx]['path'])
                     )
                     if is_worker_payload_complete(res, expected_fp, submitted_fingerprint=submitted_fps.get(orig_idx)):
                         res.setdefault('split_warnings', [])
@@ -1256,7 +1482,7 @@ class CLISpeakerIngestMixin:
                             and pitch_data.get('freqs') is not None
                         )
                         if not fp_ok or not has_pitch:
-                            pitch_data = extract_f0(snd, self.params)
+                            pitch_data = extract_f0(snd, expected_params)
                             res['pitch_data'] = pitch_data
 
                         mac_s = res.get('macro_start', 0.0)
@@ -1269,7 +1495,7 @@ class CLISpeakerIngestMixin:
                         if not fp_ok or res.get('start') is None or res.get('end') is None:
                             mic_s, mic_e, raw_s, raw_e = core_microscopic_vowel_nucleus(
                                 snd, pitch_data, mac_s, mac_e,
-                                self.params['db'], self.params['skip_front'], trim_now,
+                                expected_params['db'], expected_params['skip_front'], trim_now,
                             )
                         else:
                             mic_s, mic_e = res['start'], res['end']
@@ -1282,13 +1508,16 @@ class CLISpeakerIngestMixin:
                             syls = split_into_syllables(word)
                             if len(syls) > 1:
                                 meta = {}
+                                effective_split_engine = expected_params.get('split_engine', 'auto')
                                 res['inner_splits'] = auto_split_inner_word(
-                                    snd, raw_s, raw_e, len(syls), pitch_data=pitch_data, output_meta=meta
+                                    snd, raw_s, raw_e, len(syls), pitch_data=pitch_data, output_meta=meta,
+                                    text=word, engine=effective_split_engine,
                                 )
                                 res['split_warnings'] = meta.get('split_warnings', [])
                                 res['split_confidence'] = meta.get('split_confidence', 1.0)
                                 res['chars_bounds'] = auto_split_to_chars_bounds(
-                                    snd, raw_s, raw_e, res['inner_splits'], len(syls), self.params, pitch_data=pitch_data
+                                    snd, raw_s, raw_e, res['inner_splits'], len(syls), expected_params,
+                                    pitch_data=pitch_data, text=word, engine=effective_split_engine,
                                 )
                                 if res['chars_bounds']:
                                     mic_s = res['chars_bounds'][0][0]

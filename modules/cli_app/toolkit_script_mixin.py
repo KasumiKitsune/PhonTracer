@@ -30,6 +30,7 @@ except ImportError:
 
 from modules.audio_core import load_compatible_sound, macroscopic_vad, trim_bounds_by_amplitude
 from modules.cli_app.io_utils import _natural_sort_key, dumps_utf8
+from modules.cli_app.speaker_ingest_mixin import parse_engine_cli_args
 from modules.data_utils import fuzzy_match_word_to_path, parse_wordlist
 from modules.project_patch import _append_or_update_script_run, apply_project_patch_to_teproj
 from modules.script_api import (
@@ -425,7 +426,7 @@ class CLIToolkitScriptMixin:
           tool_split <long_audio> <wordlist.ptwl|.txt|.csv> <output_dir> [buffer_sec] [trim]
           tool_split <long_audio> <output_dir> [buffer_sec] [trim]              # 无字表纯拆音
           tool_split <long_audio> none <output_dir> [buffer_sec] [trim]         # 无字表纯拆音
-        Options: wordlist=<path|none>, out=<dir>, buffer=<sec>, trim=true|false, merge_thresh=<sec>
+        Options: wordlist=<path|none>, out=<dir>, buffer=<sec>, trim=true|false, merge_thresh=<sec>, --vad-engine auto|tgrid_vad|classic
         """
         try:
             args = shlex.split(arg)
@@ -435,6 +436,12 @@ class CLIToolkitScriptMixin:
 
         if len(args) == 1 and args[0].strip().lower() in ("?", "--help", "-h", "help"):
             self._emit_subcommand_help("tool_split")
+            return
+
+        try:
+            args, cli_vad_engine, _cli_split_engine = parse_engine_cli_args(args)
+        except ValueError as e:
+            self._emit(False, error=str(e))
             return
 
         audio_path = None
@@ -512,7 +519,7 @@ class CLIToolkitScriptMixin:
                     self._emit(
                         False,
                         error=f"Unknown option for tool_split: {k.strip()}",
-                        hint="支持参数: wordlist=, out=, buffer=, trim=, merge_thresh=, min_dur=, db=",
+                        hint="支持参数: wordlist=, out=, buffer=, trim=, merge_thresh=, min_dur=, db=, vad_engine=",
                     )
                     return
             pos_args.append(tok)
@@ -613,7 +620,8 @@ class CLIToolkitScriptMixin:
 
         try:
             snd = load_compatible_sound(audio_path)
-            base_vad_kwargs: Dict[str, Any] = {}
+            effective_vad_engine = cli_vad_engine or self.params.get("vad_engine", "auto")
+            base_vad_kwargs: Dict[str, Any] = {"engine": effective_vad_engine}
             if user_min_dur is not None:
                 base_vad_kwargs["min_dur"] = float(user_min_dur)
             if user_drop_db is not None:
@@ -757,6 +765,7 @@ class CLIToolkitScriptMixin:
                 "missing_words_count": len(unmatched_words),
                 "unmatched_words": unmatched_words,
                 "sampling_frequency": sr_out,
+                "vad_engine": effective_vad_engine,
                 "warnings": warnings_list,
             }
             if warnings_list:

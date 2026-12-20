@@ -23,6 +23,7 @@
 
 # 4. 白名单：核心代码与资源目录
 !modules/**
+!native/**
 !assets/**
 !tests/**
 !.github/**
@@ -42,6 +43,11 @@ Example/**
 **/*.log
 **/*.tmp
 **/*.bak
+native/**/target/
+native/**/target/**
+modules/core/_native/*.dll
+modules/core/_native/*.dylib
+modules/core/_native/*.so
 .DS_Store
 desktop.ini
 
