@@ -6,7 +6,15 @@ from tkinter import ttk, messagebox
 import customtkinter as ctk
 import math
 from PIL import Image, ImageDraw, ImageTk
-from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
+from modules.ui_widgets import (
+    CTkReleaseButton,
+    AutoScrollbar,
+    make_context_menu,
+    post_context_menu,
+    configure_dialog_shell,
+    build_dialog_footer,
+    fit_and_center_dialog,
+)
 
 EXCLUSION_REASON_DETAIL_PLACEHOLDER = "可选：选择具体原因（默认使用大类）"
 EXCLUSION_REASON_CATEGORY_PLACEHOLDER = "请先选择上方原因分类"
@@ -270,24 +278,47 @@ class AnomalyWarningDialog(ctk.CTkToplevel):
         self.anomalous_labels = anomalous_labels
         self.result = False  # True if user ignores and continues, False if they return to edit
 
-        self.title("导出前数据复核提示")
-        self.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        self.geometry("540x440")
-        self.resizable(True, True)
-        self.transient(parent)
-        self.grab_set()
-
-        # Center the window
-        self.update_idletasks()
-        main_win = parent.winfo_toplevel()
-        x = main_win.winfo_rootx() + (main_win.winfo_width() - 540) // 2
-        y = main_win.winfo_rooty() + (main_win.winfo_height() - 440) // 2
-        self.geometry(f"+{x}+{y}")
+        configure_dialog_shell(
+            self,
+            parent,
+            subtitle=title or "导出前数据复核提示",
+            resizable=(True, True),
+            fg_color=("#FFFFFF", "#1A1D24"),
+            accent_color="#2563EB",
+        )
 
         # Fonts
         self.font_title = font_title or ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold")
         self.font_main = font_main or ctk.CTkFont(family="Microsoft YaHei", size=12)
         font_small = ctk.CTkFont(family="Microsoft YaHei", size=11)
+
+        def on_ignore():
+            self.result = True
+            self.destroy()
+
+        def on_cancel():
+            self.result = False
+            self.destroy()
+
+        # Footer anchored at bottom: Left = Return/Cancel (secondary), Right = Continue Export (primary)
+        footer = build_dialog_footer(
+            self,
+            secondary_text="返回修改",
+            secondary_command=on_cancel,
+            primary_text="保持现状并继续导出",
+            primary_command=on_ignore,
+            secondary_width=120,
+            primary_width=168,
+            height=36,
+            corner_radius=18,
+            font=self.font_main,
+            primary_font=self.font_main,
+            padx=30,
+            pady=(12, 18),
+            show_divider=True,
+        )
+        self.btn_cancel = footer["secondary_button"]
+        self.btn_continue = footer["primary_button"]
 
         # Header banner
         header_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -334,65 +365,72 @@ class AnomalyWarningDialog(ctk.CTkToplevel):
 
         # Count warning bar
         count_bar = ctk.CTkFrame(self, fg_color="transparent")
-        count_bar.pack(fill=tk.X, padx=30, pady=(6, 0))
+        count_bar.pack(fill=tk.X, padx=30, pady=(6, 6))
         ctk.CTkLabel(
             count_bar, text=f"共检出 {len(self.anomalous_labels)} 处需复核条目。",
             font=font_small, text_color=("#475569", "#94A3B8")
         ).pack(side=tk.LEFT)
 
-        # Action Buttons Card
-        btn_frame = ctk.CTkFrame(self, fg_color="transparent")
-        btn_frame.pack(fill=tk.X, padx=30, pady=(10, 30))
-
-        def on_ignore():
-            self.result = True
-            self.destroy()
-
-        def on_cancel():
-            self.result = False
-            self.destroy()
-
-        # Left button: Return to main window to fix anomalies
-        ctk.CTkButton(
-            btn_frame, text="返回修改", width=120, height=36, corner_radius=18,
-            fg_color=("#3B82F6", "#2563EB"), text_color="#FFFFFF", hover_color=("#2563EB", "#1D4ED8"),
-            font=self.font_main, command=on_cancel
-        ).pack(side=tk.LEFT)
-
-        # Right button: Keep status quo and continue export (secondary button style)
-        ctk.CTkButton(
-            btn_frame, text="保持现状并继续导出", width=160, height=36, corner_radius=18,
-            fg_color=("#F3F4F6", "#374151"), text_color=("#374151", "#E5E7EB"), hover_color=("#E5E7EB", "#4B5563"),
-            border_width=1, border_color=("#CBD5E1", "#4B5563"),
-            font=self.font_main, command=on_ignore
-        ).pack(side=tk.RIGHT)
+        fit_and_center_dialog(
+            self,
+            parent,
+            preferred_width=540,
+            preferred_height=440,
+            min_width=460,
+            min_height=360,
+            pad_y=12,
+        )
 
 
 class ExclusionReasonDialog(ctk.CTkToplevel):
     def __init__(self, parent, current_reason, font_title=None, font_main=None):
         super().__init__(parent)
-        self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 填写忽略原因")
-        self.geometry("520x300")
-        self.resizable(False, False)
-        self.configure(fg_color=("#F9FAFB", "#1A1D24"))
-        self.transient(parent)
-        self.grab_set()
-
+        self.parent = parent
         self.result = None
 
-        # Center the window
-        self.update_idletasks()
-        main_win = parent.winfo_toplevel()
-        x = main_win.winfo_rootx() + (main_win.winfo_width() - 520) // 2
-        y = main_win.winfo_rooty() + (main_win.winfo_height() - 300) // 2
-        self.geometry(f"+{x}+{y}")
+        configure_dialog_shell(
+            self,
+            parent,
+            subtitle="填写忽略原因",
+            resizable=(True, True),
+            fg_color=("#F9FAFB", "#1A1D24"),
+            accent_color="#3B82F6",
+        )
 
         self.font_title = font_title or ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold")
         self.font_main = font_main or ctk.CTkFont(family="Microsoft YaHei", size=12)
 
-        # Top accent stripe
-        accent = ctk.CTkFrame(self, height=4, corner_radius=0, fg_color="#3B82F6")
-        accent.pack(fill=tk.X, side=tk.TOP)
+        def on_confirm():
+            self.result = format_exclusion_reason(
+                self.reason_var.get(),
+                self.detail_var.get(),
+                self.entry_custom.get(),
+            )
+            self.destroy()
+
+        def on_cancel():
+            self.result = None
+            self.destroy()
+
+        # Footer anchored at bottom (cancel left, confirm right)
+        footer = build_dialog_footer(
+            self,
+            secondary_text="取消",
+            secondary_command=on_cancel,
+            primary_text="确定",
+            primary_command=on_confirm,
+            secondary_width=100,
+            primary_width=100,
+            height=36,
+            corner_radius=18,
+            font=self.font_main,
+            primary_font=self.font_main,
+            padx=24,
+            pady=(10, 16),
+            show_divider=True,
+        )
+        self.btn_cancel = footer["secondary_button"]
+        self.btn_confirm = footer["primary_button"]
 
         # Title
         ctk.CTkLabel(
@@ -481,39 +519,15 @@ class ExclusionReasonDialog(ctk.CTkToplevel):
         else:
             update_reason_input()
 
-        # Buttons row  (cancel left, confirm right — both pill, both blue)
-        btn_frame = ctk.CTkFrame(self, fg_color="transparent")
-        btn_frame.pack(fill=tk.X, padx=24, pady=(4, 20))
-
-        def on_confirm():
-            self.result = format_exclusion_reason(
-                self.reason_var.get(),
-                self.detail_var.get(),
-                self.entry_custom.get(),
-            )
-            self.destroy()
-
-        def on_cancel():
-            self.result = None
-            self.destroy()
-
-        _cancel_kw = dict(
-            height=38, corner_radius=19, font=self.font_main,
-            fg_color=("#F1F5F9", "#334155"),
-            text_color=("#475569", "#E2E8F0"),
-            hover_color=("#E2E8F0", "#475569"),
-            border_width=1, border_color=("#CBD5E1", "#475569"),
+        fit_and_center_dialog(
+            self,
+            parent,
+            preferred_width=520,
+            preferred_height=330,
+            min_width=460,
+            min_height=290,
+            pad_y=12,
         )
-        ctk.CTkButton(
-            btn_frame, text="取消", width=100, command=on_cancel, **_cancel_kw
-        ).pack(side=tk.LEFT)
-        ctk.CTkButton(
-            btn_frame, text="确定", width=100, command=on_confirm,
-            height=38, corner_radius=19, font=self.font_main,
-            fg_color=("#3B82F6", "#2563EB"),
-            text_color="#FFFFFF",
-            hover_color=("#2563EB", "#1D4ED8"),
-        ).pack(side=tk.RIGHT)
 
 
 class ItemPropertiesDialog(ctk.CTkToplevel):

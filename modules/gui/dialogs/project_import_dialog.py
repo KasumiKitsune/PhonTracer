@@ -3,8 +3,12 @@ import queue
 import threading
 import tkinter as tk
 import customtkinter as ctk
-from modules.version import APP_NAME, __version__
 from modules.project_manager import read_project_metadata_from_archive
+from modules.ui_widgets import (
+    configure_dialog_shell,
+    build_dialog_footer,
+    fit_and_center_dialog,
+)
 
 class ProjectImportPreviewDialog(ctk.CTkToplevel):
     def __init__(self, parent, app, zip_path):
@@ -12,20 +16,15 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
         self.parent = parent
         self.app = app
         self.zip_path = zip_path
-        
-        self.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__} - 导入工程")
-        self.resizable(True, True)
-        
-        self.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        
-        # Modal setup
-        self.transient(parent)
-        self.grab_set()
-        self.focus_set()
-        
-        # Top Accent Strip (Blue)
-        accent_strip = ctk.CTkFrame(self, height=4, fg_color="#2563EB", corner_radius=0)
-        accent_strip.pack(fill="x", side="top")
+
+        configure_dialog_shell(
+            self,
+            parent,
+            subtitle="导入工程",
+            resizable=(True, True),
+            fg_color=("#FFFFFF", "#1A1D24"),
+            accent_color="#2563EB",
+        )
         
         self.font_title = ctk.CTkFont(family="Microsoft YaHei", size=18, weight="bold")
         self.font_subtitle = ctk.CTkFont(family="Microsoft YaHei", size=14, weight="bold")
@@ -52,12 +51,14 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
             font=self.font_subtitle,
             text_color=("#374151", "#E5E7EB")
         ).pack(expand=True)
-        load_w, load_h = 460, 180
-        sw = self.winfo_screenwidth()
-        sh = self.winfo_screenheight()
-        cx = (sw - load_w) // 2
-        cy = (sh - load_h) // 2
-        self.geometry(f"{load_w}x{load_h}+{cx}+{cy}")
+        fit_and_center_dialog(
+            self,
+            self.parent,
+            preferred_width=460,
+            preferred_height=180,
+            min_width=360,
+            min_height=150,
+        )
 
     def _load_metadata(self):
         try:
@@ -92,37 +93,25 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
         main_frame = self.main_frame
         main_frame.pack(fill="both", expand=True, padx=24, pady=(10, 18))
 
-        # Footer Action Buttons (优先 pack side="bottom"，保证在任何窗口尺寸下底部按钮永远拥有完整高度且不被挤压)
-        btn_frame = ctk.CTkFrame(main_frame, fg_color="transparent")
-        btn_frame.pack(side="bottom", fill="x", padx=5, pady=(12, 2))
-
-        btn_cancel = ctk.CTkButton(
-            btn_frame,
-            text="取消",
-            font=self.font_subtitle,
-            width=100,
+        # Footer Action Buttons (优先 pack side="bottom"，左侧取消、右侧确认导入)
+        footer = build_dialog_footer(
+            main_frame,
+            secondary_text="取消",
+            secondary_command=self.destroy,
+            primary_text="确认导入",
+            primary_command=self.confirm_import,
+            secondary_width=100,
+            primary_width=120,
             height=36,
             corner_radius=18,
-            fg_color=("#F3F4F6", "#374151"),
-            text_color=("#4B5563", "#D1D5DB"),
-            hover_color=("#E5E7EB", "#4B5563"),
-            command=self.destroy
-        )
-        btn_cancel.pack(side="right", padx=(10, 0))
-
-        btn_confirm = ctk.CTkButton(
-            btn_frame,
-            text="确认导入",
             font=self.font_subtitle,
-            width=120,
-            height=36,
-            corner_radius=18,
-            fg_color="#2563EB",
-            hover_color="#1D4ED8",
-            text_color="white",
-            command=self.confirm_import
+            primary_font=self.font_subtitle,
+            padx=5,
+            pady=(12, 2),
+            show_divider=True,
         )
-        btn_confirm.pack(side="right")
+        self.btn_cancel = footer["secondary_button"]
+        self.btn_confirm = footer["primary_button"]
 
         # Title
         lbl_title = ctk.CTkLabel(
@@ -308,27 +297,25 @@ class ProjectImportPreviewDialog(ctk.CTkToplevel):
         self.after(10, self._fit_window_size)
 
     def _fit_window_size(self):
-        """Apply dynamic window size and center on screen."""
-        self.update_idletasks()
-        scaling = self._get_window_scaling() if hasattr(self, "_get_window_scaling") else 1.0
-        width = 580
-
-        # 精确动态计算弹窗逻辑高度，杜绝高分屏下的底部大面积空白
+        """Apply dynamic DPI-aware window size and center relative to parent."""
         table_h = getattr(self, "_scroll_frame_height", 116)
         if self.is_empty:
-            target_h = 240 + table_h + 46
+            target_h = 250 + table_h + 48
         else:
             mode = self.import_mode_var.get()
-            warn_h = 82 if mode == "overlay" else 56
-            target_h = 240 + table_h + 84 + warn_h
+            warn_h = 86 if mode == "overlay" else 60
+            target_h = 250 + table_h + 88 + warn_h
 
-        height = max(420, min(640, int(target_h)))
-
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = max(0, (screen_height - height) // 2)
-        self.geometry(f"{width}x{height}+{x}+{y}")
+        preferred_h = max(420, min(660, int(target_h)))
+        fit_and_center_dialog(
+            self,
+            self.parent,
+            preferred_width=580,
+            preferred_height=preferred_h,
+            min_width=520,
+            min_height=400,
+            pad_y=12,
+        )
 
     def confirm_import(self):
         overlay = (self.import_mode_var.get() == "overlay")

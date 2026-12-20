@@ -2,7 +2,12 @@ import tkinter as tk
 import customtkinter as ctk
 import webbrowser
 from modules.updater import save_ignored_version
-from modules.version import APP_NAME, __version__
+from modules.version import __version__
+from modules.ui_widgets import (
+    configure_dialog_shell,
+    build_dialog_footer,
+    fit_and_center_dialog,
+)
 
 class UpdateDialog(ctk.CTkToplevel):
     def __init__(self, parent, info, is_manual=False):
@@ -15,31 +20,52 @@ class UpdateDialog(ctk.CTkToplevel):
         self.publish_date = info.get("publish_date", "")
         self.is_manual = is_manual
 
-        self.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__} - 检查更新")
-        self.resizable(False, False)
-        
-        # 居中显示
-        width, height = 480, 440
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = (screen_height - height) // 2
-        self.geometry(f"{width}x{height}+{x}+{y}")
-        
-        self.configure(fg_color=("#FFFFFF", "#1A1D24"))  # 浅色模式纯白，暗色模式深海蓝
-        
-        # 设为临时窗口并聚焦
-        self.transient(parent)
-        self.grab_set()  # 模态对话框
-        self.focus_set()
-        
-        # 顶部装饰线条（主程序用的红/蓝偏现代科技风）
-        accent_strip = ctk.CTkFrame(self, height=4, fg_color="#2563EB", corner_radius=0)
-        accent_strip.pack(fill="x", side="top")
-        
+        configure_dialog_shell(
+            self,
+            parent,
+            subtitle="检查更新",
+            resizable=(True, True),
+            fg_color=("#FFFFFF", "#1A1D24"),
+            accent_color="#2563EB",
+        )
+
         self.setup_ui()
 
     def setup_ui(self):
+        # 3. 底部按钮区域（优先锚定在底部，左侧忽略/稍后、右侧立即下载）
+        footer = build_dialog_footer(
+            self,
+            extra_left_buttons=[
+                {
+                    "text": "忽略此版本",
+                    "width": 100,
+                    "fg_color": "transparent",
+                    "text_color": ("#64748B", "#94A3B8"),
+                    "hover_color": ("#F1F5F9", "#1E293B"),
+                    "border_width": 1,
+                    "border_color": ("#CBD5E1", "#334155"),
+                    "font": ctk.CTkFont(family="Microsoft YaHei", size=13),
+                    "command": self.ignore_version,
+                }
+            ],
+            secondary_text="稍后再说",
+            secondary_command=self.destroy,
+            primary_text=" 立即前往下载",
+            primary_command=self.open_download_url,
+            secondary_width=100,
+            primary_width=150,
+            height=36,
+            corner_radius=18,
+            font=ctk.CTkFont(family="Microsoft YaHei", size=13),
+            primary_font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"),
+            padx=25,
+            pady=(12, 18),
+            show_divider=True,
+        )
+        self.btn_ignore = footer["extra_left_buttons"][0]
+        self.btn_later = footer["secondary_button"]
+        self.btn_update = footer["primary_button"]
+
         # 1. 顶部标题区域
         title_frame = ctk.CTkFrame(self, fg_color="transparent")
         title_frame.pack(fill="x", padx=25, pady=(20, 10))
@@ -95,56 +121,15 @@ class UpdateDialog(ctk.CTkToplevel):
         txt_changelog.insert("1.0", changelog_content)
         txt_changelog.configure(state="disabled") # 只读
 
-        # 3. 底部按钮区域
-        btn_frame = ctk.CTkFrame(self, fg_color="transparent")
-        btn_frame.pack(fill="x", padx=25, pady=(15, 25))
-        
-        # 忽略此版本按钮 (低调幽灵按钮，突出右侧主次关系)
-        btn_ignore = ctk.CTkButton(
-            btn_frame,
-            text="忽略此版本",
-            width=100,
-            height=36,
-            corner_radius=18,
-            fg_color="transparent",
-            text_color=("#64748B", "#94A3B8"),
-            hover_color=("#F1F5F9", "#1E293B"),
-            border_width=1,
-            border_color=("#CBD5E1", "#334155"),
-            font=ctk.CTkFont(family="Microsoft YaHei", size=13),
-            command=self.ignore_version
+        fit_and_center_dialog(
+            self,
+            self.parent,
+            preferred_width=500,
+            preferred_height=450,
+            min_width=440,
+            min_height=380,
+            pad_y=12,
         )
-        btn_ignore.pack(side="left", padx=(0, 10))
-        
-        # 稍后更新按钮
-        btn_later = ctk.CTkButton(
-            btn_frame,
-            text="稍后再说",
-            width=100,
-            height=36,
-            corner_radius=18,
-            fg_color=("#E5E7EB", "#374151"),
-            text_color=("#4B5563", "#D1D5DB"),
-            hover_color=("#D1D5DB", "#4B5563"),
-            font=ctk.CTkFont(family="Microsoft YaHei", size=13),
-            command=self.destroy
-        )
-        btn_later.pack(side="left")
-        
-        # 立即更新按钮 (加粗高亮)
-        btn_update = ctk.CTkButton(
-            btn_frame,
-            text=" 立即前往下载",
-            width=150,
-            height=36,
-            corner_radius=18,
-            fg_color="#2563EB",
-            text_color="white",
-            hover_color="#1D4ED8",
-            font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"),
-            command=self.open_download_url
-        )
-        btn_update.pack(side="right")
 
     def open_download_url(self):
         """调用默认浏览器打开下载地址"""

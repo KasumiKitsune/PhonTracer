@@ -20,6 +20,12 @@ from modules.gui.widgets import (
     make_context_menu,
     post_context_menu,
     bind_text_context_menu,
+    format_window_title,
+    apply_dialog_icon,
+    configure_dialog_shell,
+    build_dialog_footer,
+    get_visible_screen_bounds,
+    fit_and_center_dialog,
 )
 
 __all__ = [
@@ -41,4 +47,10 @@ __all__ = [
     "make_context_menu",
     "post_context_menu",
     "bind_text_context_menu",
+    "format_window_title",
+    "apply_dialog_icon",
+    "configure_dialog_shell",
+    "build_dialog_footer",
+    "get_visible_screen_bounds",
+    "fit_and_center_dialog",
 ]

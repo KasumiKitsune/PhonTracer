@@ -15,6 +15,7 @@ from tkinter import messagebox, filedialog
 import customtkinter as ctk
 
 from modules.version import APP_NAME, __version__
+from modules.ui_widgets import format_window_title
 from modules.speaker_manager import SpeakerManager
 from modules.project_manager import ProjectManager
 from modules.core.paths import get_asset_path
@@ -39,7 +40,7 @@ class AppBootstrapMixin:
 
     def __init__(self, root, initial_files=None, defer_startup_check=False):
         self.root = root
-        self.root.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__}")
+        self.root.title(format_window_title())
         self.root.geometry("1200x700")
         self.root.minsize(1100, 650)
         self.root.configure(fg_color="#F3F4F6")

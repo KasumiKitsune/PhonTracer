@@ -10,9 +10,17 @@ import numpy as np
 try:
     import tkinter as tk
     import customtkinter as ctk
+    from modules.ui_widgets import (
+        configure_dialog_shell,
+        build_dialog_footer,
+        fit_and_center_dialog,
+    )
 except ImportError:
     tk = None
     ctk = None
+    configure_dialog_shell = None
+    build_dialog_footer = None
+    fit_and_center_dialog = None
 
 
 class ChartGroupRuleDialogMixin:
@@ -61,11 +69,14 @@ class ChartGroupRuleDialogMixin:
         label_to_mode = {label: mode for mode, label in mode_to_label.items()}
 
         dialog = ctk.CTkToplevel(self)
-        dialog.title("PhonTracer语音学标注与声学分析系统 V1.0 - 图表分组规则")
-        dialog.geometry("680x620")
-        dialog.resizable(False, False)
-        dialog.transient(self)
-        dialog.grab_set()
+        configure_dialog_shell(
+            dialog,
+            self,
+            subtitle="图表分组规则",
+            resizable=(True, True),
+            fg_color=("#F8FAFC", "#111827"),
+            accent_color="#2563EB",
+        )
 
         outer = ctk.CTkFrame(dialog, fg_color=("#F8FAFC", "#111827"))
         outer.pack(fill=tk.BOTH, expand=True)
@@ -257,44 +268,50 @@ class ChartGroupRuleDialogMixin:
         field_menu.configure(command=lambda _=None: refresh_preview())
         refresh_mode_state()
 
-        button_row = ctk.CTkFrame(card, fg_color="transparent")
-        button_row.grid(row=6, column=0, columnspan=2, sticky="ew", padx=20, pady=(0, 18))
-        button_row.grid_columnconfigure(0, weight=1)
-        ctk.CTkButton(
-            button_row,
-            text="恢复默认",
-            width=110,
-            height=32,
-            corner_radius=16,
+        footer = build_dialog_footer(
+            card,
+            extra_left_buttons=[
+                {
+                    "text": "恢复默认",
+                    "width": 110,
+                    "font": self.font_small,
+                    "fg_color": ("#E5E7EB", "#374151"),
+                    "text_color": ("#374151", "#E5E7EB"),
+                    "hover_color": ("#D1D5DB", "#4B5563"),
+                    "command": lambda: (self._apply_chart_group_rule_from_ui(self._default_chart_group_rule()), dialog.destroy()),
+                }
+            ],
+            secondary_text="取消",
+            secondary_command=dialog.destroy,
+            primary_text="应用规则",
+            primary_command=lambda: (self._apply_chart_group_rule_from_ui(build_rule()), dialog.destroy()),
+            secondary_width=96,
+            primary_width=116,
+            height=36,
+            corner_radius=18,
             font=self.font_small,
-            fg_color=("#E5E7EB", "#374151"),
-            text_color=("#374151", "#E5E7EB"),
-            hover_color=("#D1D5DB", "#4B5563"),
-            command=lambda: (self._apply_chart_group_rule_from_ui(self._default_chart_group_rule()), dialog.destroy()),
-        ).grid(row=0, column=0, sticky="w")
-        ctk.CTkButton(
-            button_row,
-            text="取消",
-            width=90,
-            height=32,
-            corner_radius=16,
-            font=self.font_small,
-            fg_color=("#E5E7EB", "#374151"),
-            text_color=("#374151", "#E5E7EB"),
-            hover_color=("#D1D5DB", "#4B5563"),
-            command=dialog.destroy,
-        ).grid(row=0, column=1, padx=(8, 8))
-        ctk.CTkButton(
-            button_row,
-            text="应用规则",
-            width=110,
-            height=32,
-            corner_radius=16,
-            font=self.font_main,
-            fg_color=(self.ui_primary, self.ui_primary_hover),
-            hover_color=self.ui_primary_hover,
-            command=lambda: (self._apply_chart_group_rule_from_ui(build_rule()), dialog.destroy()),
-        ).grid(row=0, column=2)
+            primary_font=self.font_main,
+            padx=20,
+            pady=(12, 16),
+            show_divider=True,
+            primary_fg_color=(self.ui_primary, self.ui_primary_hover),
+            primary_hover_color=self.ui_primary_hover,
+            pack_container=False,
+        )
+        footer["container"].grid(row=6, column=0, columnspan=2, sticky="ew")
+        dialog._btn_reset = footer["extra_left_buttons"][0]
+        dialog._btn_cancel = footer["secondary_button"]
+        dialog._btn_apply = footer["primary_button"]
+
+        fit_and_center_dialog(
+            dialog,
+            self,
+            preferred_width=680,
+            preferred_height=620,
+            min_width=600,
+            min_height=520,
+            pad_y=12,
+        )
 
 
     def _select_tree_selected_groups(self):

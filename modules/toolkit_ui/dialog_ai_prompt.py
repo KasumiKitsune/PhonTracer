@@ -5,7 +5,12 @@ import tkinter as tk
 from tkinter import messagebox
 import customtkinter as ctk
 
-from modules.ui_widgets import _apply_custom_arrow, bind_text_context_menu
+from modules.ui_widgets import (
+    _apply_custom_arrow,
+    bind_text_context_menu,
+    configure_dialog_shell,
+    fit_and_center_dialog,
+)
 
 class AIPromptDialog(ctk.CTkToplevel):
     """
@@ -19,26 +24,27 @@ class AIPromptDialog(ctk.CTkToplevel):
         self.colors = parent.colors
         self.font_family = getattr(parent, "font_family", "Microsoft YaHei")
 
-        self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 生成 AI 数据处理脚本提示词" if self.script_type == "data_process" else "PhonTracer语音学标注与声学分析系统 V1.0 - 生成 AI 脚本提示词")
-        self.geometry("620x620")
-        self.resizable(True, True)
-
-        # 居中显示
-        sw = self.winfo_screenwidth()
-        sh = self.winfo_screenheight()
-        x = (sw - 620) // 2
-        y = (sh - 620) // 2
-        self.geometry(f"620x620+{x}+{y}")
-        self.transient(parent)
-        self.grab_set()
-
-        self.configure(fg_color=("#F9FAFB", "#1A1D24"))
-
-        # 顶边条
-        accent_strip = ctk.CTkFrame(self, height=4, fg_color="#6366F1", corner_radius=0)
-        accent_strip.pack(fill="x", side="top")
+        subtitle = "生成 AI 数据处理脚本提示词" if self.script_type == "data_process" else "生成 AI 脚本提示词"
+        configure_dialog_shell(
+            self,
+            parent,
+            subtitle=subtitle,
+            app_role="toolkit",
+            resizable=(True, True),
+            fg_color=("#F9FAFB", "#1A1D24"),
+            accent_color="#6366F1",
+        )
 
         self.setup_ui()
+        fit_and_center_dialog(
+            self,
+            parent,
+            preferred_width=620,
+            preferred_height=620,
+            min_width=540,
+            min_height=500,
+            pad_y=12,
+        )
 
     def _section_label(self, parent, text):
         lbl = ctk.CTkLabel(parent, text=text, font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), text_color="#374151")

@@ -23,8 +23,16 @@ try:
     import customtkinter as ctk
     from tkinter import messagebox, filedialog
     from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+    from modules.ui_widgets import (
+        format_window_title,
+        configure_dialog_shell,
+        fit_and_center_dialog,
+    )
 except ImportError as exc:
     _GUI_IMPORT_ERROR = exc
+    format_window_title = None
+    configure_dialog_shell = None
+    fit_and_center_dialog = None
 
     import matplotlib
     matplotlib.use("Agg", force=True)
@@ -86,7 +94,7 @@ class AcousticChartExportDialog(
         self.initial_mode = mode
         self.all_speakers = all_speakers or []
 
-        self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 声学可视化与图表导出器")
+        self.title(format_window_title("声学可视化与图表导出器"))
         self.geometry("1040x680")
         self.resizable(True, True)
         if self.app:
@@ -2517,15 +2525,20 @@ class AcousticChartExportDialog(
         self._export_progress_queue = queue.Queue()
 
         prog = ctk.CTkToplevel(self)
-        prog.title("PhonTracer语音学标注与声学分析系统 V1.0 - 导出进行中")
-        prog.geometry("380x150")
-        prog.resizable(False, False)
-        prog.transient(self)
+        configure_dialog_shell(
+            prog,
+            self,
+            subtitle="导出进行中",
+            modal=False,
+            resizable=(True, True),
+            fg_color=("#FFFFFF", "#1A1D24"),
+            accent_color=self.ui_primary,
+        )
         prog.attributes('-topmost', True)
         prog.protocol("WM_DELETE_WINDOW", self._cancel_export_job)
 
         lbl = ctk.CTkLabel(prog, text="正在准备导出...", font=self.font_main)
-        lbl.pack(pady=(20, 8))
+        lbl.pack(pady=(16, 8), padx=20)
         pbar = ctk.CTkProgressBar(
             prog,
             width=320,
@@ -2534,14 +2547,14 @@ class AcousticChartExportDialog(
             fg_color=("#E5E7EB", "#374151"),
             progress_color=self.ui_primary,
         )
-        pbar.pack(pady=(0, 10))
+        pbar.pack(pady=(0, 12), padx=24, fill="x")
         pbar.set(0)
         self.btn_cancel_export = ctk.CTkButton(
             prog,
             text="取消导出",
             width=100,
-            height=30,
-            corner_radius=999,
+            height=32,
+            corner_radius=16,
             font=self.font_small,
             fg_color=("#F3F4F6", "#374151"),
             text_color=("#374151", "#E5E7EB"),
@@ -2550,7 +2563,17 @@ class AcousticChartExportDialog(
             border_color=("#D1D5DB", "#4B5563"),
             command=self._cancel_export_job,
         )
-        self.btn_cancel_export.pack()
+        self.btn_cancel_export.pack(pady=(0, 14))
+
+        fit_and_center_dialog(
+            prog,
+            self,
+            preferred_width=380,
+            preferred_height=160,
+            min_width=340,
+            min_height=145,
+            pad_y=12,
+        )
 
         prog._status_lbl = lbl
         prog._pbar = pbar

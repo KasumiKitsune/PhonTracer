@@ -1,5 +1,10 @@
 import tkinter as tk
 import customtkinter as ctk
+from modules.ui_widgets import (
+    configure_dialog_shell,
+    build_dialog_footer,
+    fit_and_center_dialog,
+)
 
 class F0DetectionDialog(ctk.CTkToplevel):
     def __init__(self, parent, app, p5, p10, p50, p90, p95, stable_count, stable_duration, cons_range, reco_range, fine_range, apply_scope="global"):
@@ -18,27 +23,14 @@ class F0DetectionDialog(ctk.CTkToplevel):
         self.fine_range = fine_range
         self.apply_scope = apply_scope
 
-        self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 估计 F0 分布与建议范围")
-        self.resizable(False, False)
-
-        # 居中显示
-        width, height = 580, 545
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = (screen_height - height) // 2
-        self.geometry(f"{width}x{height}+{x}+{y}")
-
-        self.configure(fg_color=("#FFFFFF", "#1A1D24"))  # 浅色模式纯白，暗色模式深海蓝
-
-        # 模态对话框
-        self.transient(parent)
-        self.grab_set()
-        self.focus_set()
-
-        # 顶部装饰线条
-        accent_strip = ctk.CTkFrame(self, height=4, fg_color="#2563EB", corner_radius=0)
-        accent_strip.pack(fill="x", side="top")
+        configure_dialog_shell(
+            self,
+            parent,
+            subtitle="估计 F0 分布与建议范围",
+            resizable=(True, True),
+            fg_color=("#FFFFFF", "#1A1D24"),
+            accent_color="#2563EB",
+        )
 
         self.font_title = ctk.CTkFont(family="Microsoft YaHei", size=15, weight="bold")
         self.font_subtitle = ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold")
@@ -48,9 +40,31 @@ class F0DetectionDialog(ctk.CTkToplevel):
         self.setup_ui()
 
     def setup_ui(self):
+        # 底部操作栏优先锚定在底部，确保高 DPI 下不被裁切（左取消、右主操作）
+        reco_floor, reco_ceiling = self.reco_range
+        footer = build_dialog_footer(
+            self,
+            secondary_text="取消",
+            secondary_command=self.destroy,
+            primary_text="应用推荐范围",
+            primary_command=lambda f=reco_floor, c=reco_ceiling: self.apply_and_close(f, c),
+            secondary_width=100,
+            primary_width=140,
+            height=36,
+            corner_radius=18,
+            font=self.font_main,
+            primary_font=self.font_subtitle,
+            padx=28,
+            pady=(12, 14),
+            show_divider=True,
+            fg_color=("#F8FAFC", "#161A22"),
+        )
+        self.btn_cancel = footer["secondary_button"]
+        self.btn_apply_recommended = footer["primary_button"]
+
         # 主卡片容器
         card = ctk.CTkFrame(self, fg_color="transparent")
-        card.pack(fill="both", expand=True, padx=20, pady=(12, 12))
+        card.pack(fill="both", expand=True, padx=20, pady=(10, 8))
 
         # 头部标题
         lbl_title = ctk.CTkLabel(
@@ -191,32 +205,16 @@ class F0DetectionDialog(ctk.CTkToplevel):
             )
             btn_apply.grid(row=0, column=1, sticky="e", padx=15, pady=15)
 
-        # 底部取消按钮 (优先 side="bottom" 保证不被压缩)
-        btn_cancel = ctk.CTkButton(
-            card,
-            text="取消",
-            font=self.font_main,
-            width=90,
-            height=32,
-            corner_radius=16,
-            fg_color=("#F3F4F6", "#374151"),
-            text_color=("#4B5563", "#D1D5DB"),
-            hover_color=("#E5E7EB", "#4B5563"),
-            command=self.destroy
+        # 动态自适应高 DPI 尺寸并相对父窗口居中
+        fit_and_center_dialog(
+            self,
+            self.parent,
+            preferred_width=580,
+            preferred_height=560,
+            min_width=520,
+            min_height=480,
+            pad_y=12,
         )
-        btn_cancel.pack(side="bottom", pady=(10, 8))
-
-        # 动态自适应高度并居中
-        self.update_idletasks()
-        scaling = self._get_window_scaling() if hasattr(self, "_get_window_scaling") else 1.0
-        width = 580
-        req_logical_h = int((card.winfo_reqheight() + 28) / max(1.0, scaling))
-        height = max(530, min(620, req_logical_h))
-        screen_width = self.winfo_screenwidth()
-        screen_height = self.winfo_screenheight()
-        x = (screen_width - width) // 2
-        y = max(0, (screen_height - height) // 2)
-        self.geometry(f"{width}x{height}+{x}+{y}")
 
     def apply_and_close(self, floor, ceiling):
         self.destroy()

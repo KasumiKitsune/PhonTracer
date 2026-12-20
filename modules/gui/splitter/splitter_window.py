@@ -15,7 +15,12 @@ except ImportError:
 import sounddevice as sd
 import platform
 import time
-from modules.ui_widgets import CTkReleaseButton, make_context_menu, post_context_menu
+from modules.ui_widgets import (
+    CTkReleaseButton,
+    make_context_menu,
+    post_context_menu,
+    format_window_title,
+)
 from modules.data_utils import split_into_syllables
 from .canvas_minimap_mixin import CanvasMinimapMixin
 
@@ -23,7 +28,7 @@ from .canvas_minimap_mixin import CanvasMinimapMixin
 class VisualSplitter(CanvasMinimapMixin, ctk.CTkToplevel):
     def __init__(self, master, snd, icons=None, callback=None, existing_items=None, vad_segments=None, word_items=None, **kwargs):
         super().__init__(master)
-        self.title("PhonTracer语音学标注与声学分析系统 V1.0 - 段落编辑器")
+        self.title(format_window_title("段落编辑器"))
 
         w, h = 950, 550
         sw = self.winfo_screenwidth()
