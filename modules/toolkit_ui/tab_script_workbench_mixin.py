@@ -1755,17 +1755,29 @@ class ScriptWorkbenchMixin:
         temp_fd, temp_path = tempfile.mkstemp(prefix=".script_update_", suffix=".teproj", dir=zip_dir)
         os.close(temp_fd)
         try:
-            import shutil
+            from modules.storage.archive_security import (
+                safe_copy_zip_member_stream,
+                validate_project_archive_members,
+            )
+
             with zipfile.ZipFile(zip_path, 'r') as yin:
+                infos = validate_project_archive_members(yin)
+                total_written = 0
                 with zipfile.ZipFile(temp_path, 'w', zipfile.ZIP_DEFLATED) as yout:
-                    for item in yin.infolist():
-                        if item.filename == 'project.json':
+                    for item in infos:
+                        if item.filename.replace("\\", "/") == 'project.json':
                             continue
                         if item.is_dir():
                             yout.writestr(item, b'')
                             continue
                         with yin.open(item, 'r') as src, yout.open(item, 'w') as dst:
-                            shutil.copyfileobj(src, dst, length=1024 * 1024)
+                            _, total_written = safe_copy_zip_member_stream(
+                                src,
+                                dst,
+                                item,
+                                total_written=total_written,
+                                check_ratio=True,
+                            )
                     json_bytes = json.dumps(self.project_data, ensure_ascii=False, indent=2).encode('utf-8')
                     yout.writestr('project.json', json_bytes)
             read_project_metadata_from_archive(temp_path)

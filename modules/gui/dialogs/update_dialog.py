@@ -1,19 +1,25 @@
+import logging
 import tkinter as tk
+from tkinter import messagebox
 import customtkinter as ctk
 import webbrowser
-from modules.updater import save_ignored_version
+from modules.updater import save_ignored_version, validate_release_url
 from modules.version import APP_NAME, __version__
 from modules.ui_widgets import configure_accessible_dialog
+
+logger = logging.getLogger(__name__)
 
 class UpdateDialog(ctk.CTkToplevel):
     def __init__(self, parent, info, is_manual=False):
         super().__init__(parent)
         self.parent = parent
-        self.info = info
-        self.latest_version = info.get("latest_version", "")
-        self.download_url = info.get("download_url", "")
-        self.changelog = info.get("changelog", "")
-        self.publish_date = info.get("publish_date", "")
+        self.info = info if isinstance(info, dict) else {}
+        self.latest_version = self.info.get("latest_version", "")
+        raw_download_url = self.info.get("download_url", "")
+        self.download_url = raw_download_url if validate_release_url(raw_download_url) else ""
+        self._has_valid_download_url = bool(self.download_url)
+        self.changelog = self.info.get("changelog", "")
+        self.publish_date = self.info.get("publish_date", "")
         self.is_manual = is_manual
 
         self.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__} - 检查更新")
@@ -83,7 +89,7 @@ class UpdateDialog(ctk.CTkToplevel):
         txt_changelog.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         
         # 格式化并填入更新日志
-        changelog_content = self.changelog.strip() if self.changelog else "无详细更新日志说明。"
+        changelog_content = self.changelog.strip() if isinstance(self.changelog, str) and self.changelog.strip() else "无详细更新日志说明。"
         txt_changelog.insert("1.0", changelog_content)
         txt_changelog.configure(state="disabled") # 只读
 
@@ -124,7 +130,7 @@ class UpdateDialog(ctk.CTkToplevel):
         btn_later.pack(side="left")
         
         # 立即更新按钮 (加粗高亮)
-        btn_update = ctk.CTkButton(
+        self.btn_update = ctk.CTkButton(
             btn_frame,
             text=" 立即前往下载",
             width=150,
@@ -134,14 +140,26 @@ class UpdateDialog(ctk.CTkToplevel):
             text_color="white",
             hover_color="#1D4ED8",
             font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"),
+            state="normal" if self._has_valid_download_url else "disabled",
             command=self.open_download_url
         )
-        btn_update.pack(side="right")
+        self.btn_update.pack(side="right")
 
     def open_download_url(self):
         """调用默认浏览器打开下载地址"""
-        if self.download_url:
-            webbrowser.open(self.download_url)
+        if not validate_release_url(self.download_url):
+            logger.warning("阻止打开无效或不受信任的更新下载地址")
+            try:
+                messagebox.showwarning(
+                    "安全提示",
+                    "检测到无效或不受信任的更新下载地址，已阻止打开。",
+                    parent=self,
+                )
+            except Exception:
+                pass
+            self.destroy()
+            return
+        webbrowser.open(self.download_url)
         self.destroy()
 
     def ignore_version(self):

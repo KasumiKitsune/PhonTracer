@@ -112,6 +112,45 @@ def _has_cjk_in_args(args_list) -> bool:
     return False
 
 
+def is_worker_payload_complete(res, expected_fingerprint, submitted_fingerprint=None) -> bool:
+    """Return True iff worker payload has all required DSP fields and matches expected parameters."""
+    if not isinstance(res, dict) or not res.get("success"):
+        return False
+
+    pitch_data = res.get("pitch_data")
+    has_pitch = (
+        isinstance(pitch_data, dict)
+        and pitch_data.get("xs") is not None
+        and pitch_data.get("freqs") is not None
+    )
+    if not has_pitch:
+        return False
+
+    if res.get("start") is None or res.get("end") is None:
+        return False
+
+    if not isinstance(res.get("inner_splits"), list):
+        return False
+
+    chars_bounds = res.get("chars_bounds")
+    if not isinstance(chars_bounds, list) or len(chars_bounds) == 0:
+        return False
+
+    if expected_fingerprint.get("analysis_mode") == "formant":
+        formant_data = res.get("formant_data")
+        if not isinstance(formant_data, dict) or formant_data.get("xs") is None:
+            return False
+        if res.get("preview_formants") is None:
+            return False
+
+    worker_fp = res.get("params_fingerprint")
+    if isinstance(worker_fp, dict):
+        return worker_fp == expected_fingerprint
+    if isinstance(submitted_fingerprint, dict):
+        return submitted_fingerprint == expected_fingerprint
+    return False
+
+
 __all__ = [
     "COMMON_AUDIO_EXTENSIONS",
     "dumps_utf8",
@@ -120,4 +159,5 @@ __all__ = [
     "AcousticChartCLIAdapter",
     "_calc_preview_f0",
     "_has_cjk_in_args",
+    "is_worker_payload_complete",
 ]

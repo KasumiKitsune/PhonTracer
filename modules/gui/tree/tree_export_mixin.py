@@ -41,6 +41,10 @@ from modules.data_utils import (
 )
 from modules.export_service import UnifiedExportService
 from modules.anomaly_detection import detect_pitch_anomaly_points
+from modules.storage.archive_security import (
+    build_confined_export_path,
+    build_confined_prefixed_export_path,
+)
 from modules.ui_widgets import (
     CTkReleaseButton,
     AutoScrollbar,
@@ -262,12 +266,12 @@ class TreeExportMixin:
                             if mode == 'single':
                                 self._export_formant_table(out_path, all_speakers, include_chart=inc_chart, show_popup=False)
                             elif mode == 'separate':
-                                import os
+                                used_names = set()
                                 for s in all_speakers:
-                                    if os.path.isdir(out_path): s_out = os.path.join(out_path, f"{s.name}.xlsx")
+                                    if os.path.isdir(out_path):
+                                        s_out = build_confined_export_path(out_path, s.name, suffix=".xlsx", used_names=used_names)
                                     else:
-                                        base, ext = os.path.splitext(out_path)
-                                        s_out = f"{base}_{s.name}{ext}"
+                                        s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
                                     self._export_formant_table(s_out, [s], include_chart=inc_chart, show_popup=False)
                             elif mode == 'integrated':
                                 self._export_formant_table(out_path, all_speakers, include_chart=inc_chart, show_popup=False)
@@ -276,12 +280,12 @@ class TreeExportMixin:
                             if mode == 'single':
                                 self._export_txt(out_path, tree_structure=tree_structure)
                             elif mode == 'separate':
-                                import os
+                                used_names = set()
                                 for s in all_speakers:
-                                    if os.path.isdir(out_path): s_out = os.path.join(out_path, f"{s.name}.txt")
+                                    if os.path.isdir(out_path):
+                                        s_out = build_confined_export_path(out_path, s.name, suffix=".txt", used_names=used_names)
                                     else:
-                                        base, ext = os.path.splitext(out_path)
-                                        s_out = f"{base}_{s.name}{ext}"
+                                        s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
                                     s_struct = self._get_items_by_group_for_dict(s.items)
                                     orig_items = self.items
                                     self.items = s.items
@@ -314,31 +318,33 @@ class TreeExportMixin:
                         finally:
                             self.items = orig_items
                     elif mode == 'separate':
-                        import os
+                        used_names = set()
                         for s in all_speakers:
                             s_struct = self._get_items_by_group_for_dict(s.items)
                             orig_items = self.items
                             self.items = s.items
                             try:
                                 if format_mode == 'textgrid':
-                                    s_out = os.path.join(out_path, s.name)
+                                    s_out = build_confined_export_path(out_path, s.name, used_names=used_names)
                                     os.makedirs(s_out, exist_ok=True)
                                     is_batch = False
                                     if getattr(s, 'tab_mode', None) == "多条独立音频": is_batch = True
                                     if is_batch: self._export_textgrid_batch(s_out, tree_structure=s_struct)
-                                    else: self._export_textgrid_long(os.path.join(s_out, f"{s.name}.TextGrid"), tree_structure=s_struct)
+                                    else:
+                                        tg_out = build_confined_export_path(s_out, s.name, suffix=".TextGrid")
+                                        self._export_textgrid_long(tg_out, tree_structure=s_struct)
                                 elif format_mode == 'collection':
                                     if os.path.isdir(out_path):
-                                        s_out = os.path.join(out_path, f"{s.name}.Collection")
+                                        s_out = build_confined_export_path(out_path, s.name, suffix=".Collection", used_names=used_names)
                                     else:
-                                        base, ext = os.path.splitext(out_path)
-                                        s_out = f"{base}_{s.name}{ext or '.Collection'}"
+                                        s_out = build_confined_prefixed_export_path(out_path, s.name, default_ext=".Collection", used_names=used_names)
                                     self._export_praat_collection(s_out, tree_structure=s_struct, speaker=s)
                                 else:
-                                    if os.path.isdir(out_path): s_out = os.path.join(out_path, f"{s.name}.{'txt' if format_mode=='txt' else 'xlsx' if format_mode=='xlsx' else 'png'}")
+                                    if os.path.isdir(out_path):
+                                        s_ext = ".txt" if format_mode == 'txt' else ".xlsx" if format_mode == 'xlsx' else ".png"
+                                        s_out = build_confined_export_path(out_path, s.name, suffix=s_ext, used_names=used_names)
                                     else:
-                                        base, ext = os.path.splitext(out_path)
-                                        s_out = f"{base}_{s.name}{ext}"
+                                        s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
                                     if format_mode == 'txt': self._export_txt(s_out, tree_structure=s_struct)
                                     elif format_mode == 'xlsx': self._export_xlsx(s_out, include_chart=inc_chart, tree_structure=s_struct)
                                     elif format_mode == 'line_chart': self._export_line_chart(s_out, tree_structure=s_struct)
@@ -561,8 +567,8 @@ class TreeExportMixin:
                 lbl = self.items[child].get('label', '')
                 if len(lbl) > max_syls: max_syls = len(lbl)
 
-        workbook = xlsxwriter.Workbook(out_file)
-        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, write_analysis_sheet_with_formulas, build_five_point_chart
+        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, write_analysis_sheet_with_formulas, build_five_point_chart, create_safe_workbook
+        workbook = create_safe_workbook(out_file)
         style = ExcelStyleManager(workbook)
 
         ws_data = workbook.add_worksheet("数据")
@@ -607,9 +613,9 @@ class TreeExportMixin:
                     }
 
                 col = 0
-                ws_data.write(row_idx, col, grp_name, style.text_center); col += 1
+                ws_data.write_string(row_idx, col, str(grp_name), style.text_center); col += 1
                 ws_data.write(row_idx, col, global_idx, style.int_fmt); col += 1
-                ws_data.write(row_idx, col, item['label'], style.text_left); col += 1
+                ws_data.write_string(row_idx, col, str(item['label']), style.text_left); col += 1
                 ws_data.write(row_idx, col, round(total_dur, 6), style.duration_fmt); col += 1
 
                 sample_row = [grp_name, global_idx, item['label'], round(total_dur, 6)]
@@ -730,8 +736,8 @@ class TreeExportMixin:
             speaker_rows[speaker.id] = rows
 
         if format_mode == 'xlsx':
-            workbook = xlsxwriter.Workbook(out_file)
-            from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns
+            from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, create_safe_workbook
+            workbook = create_safe_workbook(out_file)
             style = ExcelStyleManager(workbook)
 
             ws_data = workbook.add_worksheet("整合数据(T值)")
@@ -773,10 +779,10 @@ class TreeExportMixin:
                         'index': display_idx,
                         'item': r['raw_item']
                     })
-                    ws_data.write(row_idx, 0, speaker.name, style.text_center)
-                    ws_data.write(row_idx, 1, r['group'], style.text_center)
+                    ws_data.write_string(row_idx, 0, str(speaker.name), style.text_center)
+                    ws_data.write_string(row_idx, 1, str(r['group']), style.text_center)
                     ws_data.write(row_idx, 2, display_idx, style.int_fmt)
-                    ws_data.write(row_idx, 3, r['label'], style.text_left)
+                    ws_data.write_string(row_idx, 3, str(r['label']), style.text_left)
                     ws_data.write(row_idx, 4, round(r['total_dur'], 4), style.duration_fmt)
                     col_idx = 5
 
@@ -1302,20 +1308,21 @@ class TreeExportMixin:
                 if mode == 'single':
                     success = self._export_kde_heatmap(out, tree_structure=tree_structure, params=params)
                 elif mode == 'separate':
-                    import os
                     success = True
+                    used_names = set()
                     for s in all_speakers:
                         s_struct = self._get_items_by_group_for_dict(s.items)
                         orig_items = self.items
                         self.items = s.items
-                        if os.path.isdir(out):
-                            s_out = os.path.join(out, f"{s.name}.png")
-                        else:
-                            base, ext = os.path.splitext(out)
-                            s_out = f"{base}_{s.name}{ext}"
+                        try:
+                            if os.path.isdir(out):
+                                s_out = build_confined_export_path(out, s.name, suffix=".png", used_names=used_names)
+                            else:
+                                s_out = build_confined_prefixed_export_path(out, s.name, used_names=used_names)
 
-                        ret = self._export_kde_heatmap(s_out, tree_structure=s_struct, params=params)
-                        self.items = orig_items
+                            ret = self._export_kde_heatmap(s_out, tree_structure=s_struct, params=params)
+                        finally:
+                            self.items = orig_items
                         if not ret: success = False
                 else:
                     success = self._export_kde_heatmap_integrated(out, all_speakers, params=params)
@@ -2122,8 +2129,8 @@ class TreeExportMixin:
         if all_speakers is None:
             all_speakers = [self.app.speaker_manager.get_active_speaker()]
 
-        workbook = xlsxwriter.Workbook(out_file)
-        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns
+        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, create_safe_workbook
+        workbook = create_safe_workbook(out_file)
         style = ExcelStyleManager(workbook)
 
         ws_data = workbook.add_worksheet("提取数据")
@@ -2201,12 +2208,12 @@ class TreeExportMixin:
                             group_char_pairs.append(pair_key)
 
                         for idx_pt in range(pts):
-                            ws_data.write(data_row, 0, spk.name, style.text_center)
-                            ws_data.write(data_row, 1, grp_name, style.text_center)
+                            ws_data.write_string(data_row, 0, str(spk.name), style.text_center)
+                            ws_data.write_string(data_row, 1, str(grp_name), style.text_center)
                             ws_data.write(data_row, 2, global_idx, style.int_fmt)
-                            ws_data.write(data_row, 3, item.get('label', ''), style.text_left)
+                            ws_data.write_string(data_row, 3, str(item.get('label', '')), style.text_left)
                             ws_data.write(data_row, 4, idx_syl + 1, style.int_fmt)
-                            ws_data.write(data_row, 5, char, style.text_center)
+                            ws_data.write_string(data_row, 5, str(char), style.text_center)
                             ws_data.write(data_row, 6, idx_pt + 1, style.int_fmt)
                             ws_data.write(data_row, 7, round(preview_times[flat_start + idx_pt], 6), style.duration_fmt)
 
@@ -2299,12 +2306,12 @@ class TreeExportMixin:
 
                     status = "有效" if (f1 > 0 and f2 > 0 and f2 > f1) else "无效"
 
-                    ws_raw.write(raw_row, 0, entry['speaker'], style.text_center)
-                    ws_raw.write(raw_row, 1, entry['group'], style.text_center)
+                    ws_raw.write_string(raw_row, 0, str(entry['speaker']), style.text_center)
+                    ws_raw.write_string(raw_row, 1, str(entry['group']), style.text_center)
                     ws_raw.write(raw_row, 2, entry['index'], style.int_fmt)
-                    ws_raw.write(raw_row, 3, item.get('label', ''), style.text_left)
+                    ws_raw.write_string(raw_row, 3, str(item.get('label', '')), style.text_left)
                     ws_raw.write(raw_row, 4, syl_idx + 1, style.int_fmt)
-                    ws_raw.write(raw_row, 5, char, style.text_center)
+                    ws_raw.write_string(raw_row, 5, str(char), style.text_center)
                     ws_raw.write(raw_row, 6, round(t, 6), style.decimal6_fmt)
                     ws_raw.write(raw_row, 7, round(t - c_s, 6), style.decimal6_fmt)
                     ws_raw.write(raw_row, 8, round(f1, 1) if f1 > 0 else 0.0, style.hz_fmt)
