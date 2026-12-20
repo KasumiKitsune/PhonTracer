@@ -17,9 +17,17 @@ import numpy as np
 import math
 import matplotlib
 matplotlib.use("Agg", force=True)
-import matplotlib.pyplot as plt
+matplotlib.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei', 'Arial Unicode MS', 'DejaVu Sans']
+matplotlib.rcParams['axes.unicode_minus'] = False
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 import logging
+import queue
 import threading
+import time
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
 from PIL import Image, ImageTk
 from modules.core.ui_copy import (
     FILETYPES_CHART_EXPORT,
@@ -30,6 +38,10 @@ from modules.core.ui_copy import (
     FILETYPES_TEXT_ONLY,
 )
 from modules.gui.widgets import show_error_dialog
+from modules.storage.archive_security import (
+    build_confined_export_path,
+    build_confined_prefixed_export_path,
+)
 from modules.data_utils import (
     get_export_text_for_item,
     build_five_point_chart,
@@ -48,12 +60,8 @@ from modules.data_utils import (
     hz_to_t_value,
     write_raw_pitch_sheet,
 )
-from modules.export_service import UnifiedExportService
+from modules.export_service import UnifiedExportService, PraatExportCancelled
 from modules.anomaly_detection import detect_pitch_anomaly_points
-from modules.storage.archive_security import (
-    build_confined_export_path,
-    build_confined_prefixed_export_path,
-)
 from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
 from .tree_dialogs import (
     AnomalyWarningDialog,
@@ -64,9 +72,391 @@ from .tree_dialogs import (
 logger = logging.getLogger(__name__)
 
 
+class ProjectExportCancelled(Exception):
+    """Raised when a background project export is cancelled cooperatively."""
+
+
+class ProjectExportWarning(Exception):
+    """Raised when an export cannot proceed and should display a warning on the main thread."""
+
+
+@dataclass(frozen=True)
+class SpeakerExportSnapshot:
+    id: object
+    name: str
+    tab_mode: object
+    pending_long_snd: object
+    items: dict
+    tree_structure: tuple
+
+
+@dataclass(frozen=True)
+class ProjectExportSnapshot:
+    is_continuous: bool
+    is_batch_mode: bool
+    app_state_params: dict
+    show_f3: bool
+    f0_bounds_method: str
+    app_long_sound: object
+    app_pending_long_snd: object
+    tree_structure: tuple
+    items_dict: dict
+    speakers: tuple
+
+
+def _check_export_cancelled(cancel_event):
+    if cancel_event is not None and cancel_event.is_set():
+        raise ProjectExportCancelled("导出已取消")
+
+
+@contextmanager
+def _atomic_output_path(out_file):
+    """Write export outputs to a sibling temporary path and atomically replace on success."""
+    abs_out = os.path.abspath(out_file)
+    parent_dir = os.path.dirname(abs_out)
+    base_name = os.path.basename(abs_out)
+    stem, ext = os.path.splitext(base_name)
+    tmp_path = os.path.join(parent_dir, f".{stem}.tmp_{uuid.uuid4().hex[:8]}{ext}")
+    try:
+        yield tmp_path
+        if os.path.exists(tmp_path):
+            os.replace(tmp_path, out_file)
+    except BaseException:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 class TreeExportMixin:
 
+    def _get_export_runtime_local(self):
+        local = getattr(self, '_export_runtime_local', None)
+        if local is None:
+            local = threading.local()
+            self._export_runtime_local = local
+        return local
+
+    def _set_project_export_runtime(self, *, app_state_params=None, long_snd=None, cancel_event=None, progress_callback=None):
+        local = self._get_export_runtime_local()
+        local.active = True
+        local.app_state_params = app_state_params
+        local.long_snd = long_snd
+        local.cancel_event = cancel_event
+        local.progress_callback = progress_callback
+
+    def _clear_project_export_runtime(self):
+        local = self._get_export_runtime_local()
+        local.active = False
+        local.app_state_params = None
+        local.long_snd = None
+        local.cancel_event = None
+        local.progress_callback = None
+
+    def _get_project_export_runtime(self):
+        local = getattr(self, '_export_runtime_local', None)
+        if local is None or not getattr(local, 'active', False):
+            return False, None, None, None, None
+        return (
+            True,
+            getattr(local, 'app_state_params', None),
+            getattr(local, 'long_snd', None),
+            getattr(local, 'cancel_event', None),
+            getattr(local, 'progress_callback', None),
+        )
+
+    def _is_project_export_running(self):
+        worker = getattr(self, '_project_export_worker', None)
+        return worker is not None and worker.is_alive()
+
+    def _capture_project_export_snapshot(self, tree_structure=None, mode='single', all_speakers=None):
+        """Capture an immutable export snapshot on the main Tk thread before starting a worker."""
+        num_rule_var = getattr(self, 'num_rule_var', None)
+        is_continuous = (num_rule_var.get() == "continuous") if num_rule_var is not None else True
+
+        is_batch_mode = False
+        app = getattr(self, 'app', None)
+        parent = getattr(self, 'parent', None)
+        if app is not None and hasattr(app, 'tabview'):
+            is_batch_mode = (app.tabview.get() == "多条独立音频")
+        elif parent is not None and hasattr(parent, 'tabview'):
+            is_batch_mode = (parent.tabview.get() == "多条独立音频")
+
+        app_state_params = dict(getattr(self, 'app_state_params', {}) or {})
+        last_params = getattr(app, 'last_params', {}) if app is not None else {}
+        show_f3 = bool((last_params or {}).get("show_f3", False))
+        f0_bounds_method = getattr(self, 'f0_bounds_method', 'p5_p95_iqr')
+
+        app_pending_long_snd = getattr(app, 'pending_long_snd', None) if app is not None else None
+        app_long_sound = (getattr(app, 'long_sound', None) or app_pending_long_snd) if app is not None else None
+
+        speakers_list = list(all_speakers) if all_speakers is not None else []
+        if not speakers_list and app is not None and getattr(app, 'speaker_manager', None) is not None:
+            active_spk = app.speaker_manager.get_active_speaker()
+            if active_spk is not None:
+                speakers_list = [active_spk]
+
+        frozen_speakers = []
+        for s in speakers_list:
+            if s is None:
+                continue
+            s_items = {
+                k: (dict(v) if isinstance(v, dict) else v)
+                for k, v in (getattr(s, 'items', {}) or {}).items()
+            }
+            if mode == 'single' and len(speakers_list) == 1 and tree_structure is not None:
+                raw_struct = tree_structure
+            else:
+                raw_struct = self._get_items_by_group_for_dict(s_items)
+            s_struct = tuple((grp, tuple(children)) for grp, children in raw_struct)
+            frozen_speakers.append(
+                SpeakerExportSnapshot(
+                    id=getattr(s, 'id', None),
+                    name=str(getattr(s, 'name', '') or ''),
+                    tab_mode=getattr(s, 'tab_mode', None),
+                    pending_long_snd=getattr(s, 'pending_long_snd', None),
+                    items=s_items,
+                    tree_structure=s_struct,
+                )
+            )
+        speakers_tuple = tuple(frozen_speakers)
+
+        if mode == 'single' and len(speakers_tuple) == 1:
+            single_items = speakers_tuple[0].items
+            single_struct = speakers_tuple[0].tree_structure
+        else:
+            single_items = {
+                k: (dict(v) if isinstance(v, dict) else v)
+                for k, v in (getattr(self, 'items', {}) or {}).items()
+            }
+            raw_struct = tree_structure if tree_structure is not None else self._get_all_items_by_group()
+            single_struct = tuple((grp, tuple(children)) for grp, children in raw_struct)
+
+        return ProjectExportSnapshot(
+            is_continuous=is_continuous,
+            is_batch_mode=is_batch_mode,
+            app_state_params=app_state_params,
+            show_f3=show_f3,
+            f0_bounds_method=f0_bounds_method,
+            app_long_sound=app_long_sound,
+            app_pending_long_snd=app_pending_long_snd,
+            tree_structure=single_struct,
+            items_dict=single_items,
+            speakers=speakers_tuple,
+        )
+
+    def _destroy_project_export_progress_dialog(self):
+        poll_job = getattr(self, '_project_export_poll_job', None)
+        if poll_job is not None:
+            parent = getattr(self, 'parent', None)
+            if parent is not None and hasattr(parent, 'after_cancel'):
+                try:
+                    parent.after_cancel(poll_job)
+                except Exception:
+                    pass
+            self._project_export_poll_job = None
+
+        prog = getattr(self, '_project_export_progress_dialog', None)
+        if prog is not None:
+            try:
+                prog.destroy()
+            except Exception:
+                pass
+            self._project_export_progress_dialog = None
+
+    def _cancel_project_export(self):
+        cancel_event = getattr(self, '_project_export_cancel_event', None)
+        if cancel_event is not None:
+            cancel_event.set()
+        prog = getattr(self, '_project_export_progress_dialog', None)
+        if prog is not None:
+            lbl = getattr(prog, '_status_lbl', None)
+            btn = getattr(prog, '_cancel_btn', None)
+            if lbl is not None:
+                try:
+                    lbl.configure(text="正在取消导出...")
+                except Exception:
+                    pass
+            if btn is not None:
+                try:
+                    btn.configure(state="disabled")
+                except Exception:
+                    pass
+
+    def _poll_project_export_updates(self):
+        q = getattr(self, '_project_export_queue', None)
+        if q is None:
+            return
+
+        latest_progress = None
+        done_payload = None
+        while True:
+            try:
+                msg_type, payload = q.get_nowait()
+            except queue.Empty:
+                break
+            if msg_type == "progress":
+                latest_progress = payload
+            elif msg_type == "done":
+                done_payload = payload
+
+        prog = getattr(self, '_project_export_progress_dialog', None)
+        if latest_progress is not None and prog is not None:
+            bar = getattr(prog, '_pbar', None)
+            lbl = getattr(prog, '_status_lbl', None)
+            cancel_event = getattr(self, '_project_export_cancel_event', None)
+            is_cancelling = cancel_event is not None and cancel_event.is_set()
+            if bar is not None and latest_progress.get("progress") is not None:
+                try:
+                    bar.set(max(0.0, min(1.0, float(latest_progress["progress"]))))
+                except Exception:
+                    pass
+            if lbl is not None and latest_progress.get("message") and not is_cancelling:
+                try:
+                    lbl.configure(text=latest_progress["message"])
+                except Exception:
+                    pass
+
+        if done_payload is not None:
+            self._destroy_project_export_progress_dialog()
+            on_complete = getattr(self, '_project_export_on_complete', None)
+            self._project_export_worker = None
+            self._project_export_queue = None
+            self._project_export_cancel_event = None
+            self._project_export_on_complete = None
+
+            status = done_payload.get("status")
+            if status == "ok":
+                msg = done_payload.get("message")
+                if msg:
+                    messagebox.showinfo("成功", msg)
+            elif status == "warning":
+                messagebox.showwarning("提示", done_payload.get("message", "没有可导出的数据。"))
+            elif status == "error":
+                messagebox.showerror("错误", done_payload.get("message", "导出失败。"))
+            # status == "cancelled": progress dialog already closed cleanly
+
+            if callable(on_complete):
+                try:
+                    on_complete(done_payload)
+                except Exception:
+                    logger.error("Error in project export completion callback", exc_info=True)
+            return
+
+        parent = getattr(self, 'parent', None)
+        if parent is not None and hasattr(parent, 'after'):
+            self._project_export_poll_job = parent.after(50, self._poll_project_export_updates)
+
+    def _start_async_project_export(
+        self,
+        task_fn,
+        *,
+        title="正在导出",
+        success_message="导出完成。",
+        initial_message="正在准备导出，请稍候...",
+        error_prefix="",
+        on_complete=None,
+    ):
+        """Run a project export callable on a daemon worker thread with a cancellable progress dialog."""
+        if self._is_project_export_running():
+            messagebox.showwarning("提示", "已有导出任务正在进行，请稍候或先取消。")
+            return False
+
+        cancel_event = threading.Event()
+        progress_queue = queue.Queue()
+        self._project_export_cancel_event = cancel_event
+        self._project_export_queue = progress_queue
+        self._project_export_on_complete = on_complete
+        self._project_export_poll_job = None
+
+        parent = getattr(self, 'parent', None)
+        prog = None
+        if parent is not None and hasattr(parent, 'winfo_toplevel'):
+            try:
+                prog = ctk.CTkToplevel(parent)
+                prog.title(title)
+                prog.configure(fg_color=("#FFFFFF", "#1A1D24"))
+                prog.geometry("360x145")
+                prog.attributes('-topmost', True)
+                prog.resizable(False, False)
+                prog.transient(parent)
+                prog.protocol("WM_DELETE_WINDOW", self._cancel_project_export)
+                prog.update_idletasks()
+                main_win = parent.winfo_toplevel()
+                x = main_win.winfo_rootx() + (main_win.winfo_width() - 360) // 2
+                y = main_win.winfo_rooty() + (main_win.winfo_height() - 145) // 2
+                prog.geometry(f"+{x}+{y}")
+
+                font_main = getattr(self, 'font_main', None)
+                lbl_status = ctk.CTkLabel(
+                    prog,
+                    text=initial_message,
+                    font=font_main,
+                    text_color=("#374151", "#E5E7EB"),
+                )
+                lbl_status.pack(pady=(18, 8))
+                pbar = ctk.CTkProgressBar(prog, width=290)
+                pbar.pack(pady=(0, 10))
+                pbar.set(0)
+                cancel_btn = ctk.CTkButton(
+                    prog,
+                    text="取消",
+                    width=90,
+                    height=30,
+                    corner_radius=14,
+                    fg_color=("#E5E7EB", "#374151"),
+                    text_color=("#374151", "#D1D5DB"),
+                    hover_color=("#D1D5DB", "#4B5563"),
+                    command=self._cancel_project_export,
+                )
+                cancel_btn.pack(pady=(2, 16))
+                prog._status_lbl = lbl_status
+                prog._pbar = pbar
+                prog._cancel_btn = cancel_btn
+            except Exception as dlg_err:
+                logger.debug(f"Progress dialog creation skipped in headless context: {dlg_err}")
+                prog = None
+
+        self._project_export_progress_dialog = prog
+
+        def report_progress(progress, message=None):
+            progress_queue.put(("progress", {"progress": progress, "message": message}))
+            if threading.current_thread() is not threading.main_thread():
+                # Briefly release the GIL between items so Tk's main loop stays
+                # responsive even during tight native parselmouth extraction loops.
+                time.sleep(0.0005)
+
+        def worker():
+            try:
+                result = task_fn(cancel_event, report_progress)
+                if cancel_event.is_set() or result is False:
+                    progress_queue.put(("done", {"status": "cancelled"}))
+                else:
+                    progress_queue.put(("done", {"status": "ok", "message": success_message}))
+            except (ProjectExportCancelled, PraatExportCancelled):
+                progress_queue.put(("done", {"status": "cancelled"}))
+            except ProjectExportWarning as w:
+                progress_queue.put(("done", {"status": "warning", "message": str(w)}))
+            except Exception as e:
+                logger.error(f"Export error: {e}", exc_info=True)
+                err_msg = f"{error_prefix}{e}" if error_prefix else str(e)
+                progress_queue.put(("done", {"status": "error", "message": err_msg}))
+            finally:
+                self._clear_project_export_runtime()
+
+        worker_thread = threading.Thread(target=worker, daemon=True)
+        self._project_export_worker = worker_thread
+        worker_thread.start()
+
+        if parent is not None and hasattr(parent, 'after'):
+            self._project_export_poll_job = parent.after(50, self._poll_project_export_updates)
+        return True
+
     def export_project(self):
+        if self._is_project_export_running():
+            return messagebox.showwarning("提示", "已有导出任务正在进行，请稍候或先取消。")
         if self.app and hasattr(self.app, 'flush_eraser_changes'):
             self.app.flush_eraser_changes()
         sm = getattr(self.app, 'speaker_manager', None)
@@ -201,10 +591,10 @@ class TreeExportMixin:
 
         if len(selected_speakers) == 1 and not do_integrate:
             s = selected_speakers[0]
-            orig_items = self.items
-            self.items = s.items
-            tree_structure = self._get_all_items_by_group()
-            self.items = orig_items
+            if s.items is self.items:
+                tree_structure = self._get_all_items_by_group()
+            else:
+                tree_structure = self._get_items_by_group_for_dict(s.items)
             self._show_export_menu(tree_structure=tree_structure, mode='single', all_speakers=selected_speakers)
         else:
             if do_integrate:
@@ -273,114 +663,36 @@ class TreeExportMixin:
                 self._show_kde_params_dialog(mode=mode, tree_structure=tree_structure, all_speakers=all_speakers)
                 return
             dlg.destroy()
-            def execute_export(out_path, inc_chart=False):
-                try:
-                    analysis_mode = getattr(self, 'app_state_params', {}).get('analysis_mode', 'f0')
-                    if analysis_mode == 'formant':
-                        if format_mode == 'xlsx':
-                            if mode == 'single':
-                                self._export_formant_table(out_path, all_speakers, include_chart=inc_chart, show_popup=False)
-                            elif mode == 'separate':
-                                used_names = set()
-                                for s in all_speakers:
-                                    if os.path.isdir(out_path):
-                                        s_out = build_confined_export_path(out_path, s.name, suffix=".xlsx", used_names=used_names)
-                                    else:
-                                        s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
-                                    self._export_formant_table(s_out, [s], include_chart=inc_chart, show_popup=False)
-                            elif mode == 'integrated':
-                                self._export_formant_table(out_path, all_speakers, include_chart=inc_chart, show_popup=False)
-                            return True
-                        elif format_mode == 'txt':
-                            if mode == 'single':
-                                self._export_txt(out_path, tree_structure=tree_structure)
-                            elif mode == 'separate':
-                                used_names = set()
-                                for s in all_speakers:
-                                    if os.path.isdir(out_path):
-                                        s_out = build_confined_export_path(out_path, s.name, suffix=".txt", used_names=used_names)
-                                    else:
-                                        s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
-                                    s_struct = self._get_items_by_group_for_dict(s.items)
-                                    orig_items = self.items
-                                    self.items = s.items
-                                    try:
-                                        self._export_txt(s_out, tree_structure=s_struct)
-                                    finally:
-                                        self.items = orig_items
-                            elif mode == 'integrated':
-                                self._export_formant_table_txt(out_path, all_speakers)
-                            return True
 
-                    if mode == 'single':
-                        orig_items = self.items
-                        single_spk = all_speakers[0] if (all_speakers and len(all_speakers) == 1) else None
-                        if single_spk is not None:
-                            self.items = single_spk.items
-                        try:
-                            if format_mode == 'txt': self._export_txt(out_path, tree_structure=tree_structure)
-                            elif format_mode == 'xlsx': self._export_xlsx(out_path, include_chart=inc_chart, tree_structure=tree_structure)
-                            elif format_mode == 'textgrid':
-                                is_batch = False
-                                if self.app and hasattr(self.app, 'tabview'): is_batch = (self.app.tabview.get() == "多条独立音频")
-                                elif hasattr(self.parent, 'tabview'): is_batch = (self.parent.tabview.get() == "多条独立音频")
-                                if is_batch: self._export_textgrid_batch(out_path, tree_structure=tree_structure)
-                                else: self._export_textgrid_long(out_path, tree_structure=tree_structure)
-                            elif format_mode == 'collection':
-                                self._export_praat_collection(out_path, tree_structure=tree_structure, speaker=single_spk)
-                            elif format_mode == 'line_chart': self._export_line_chart(out_path, tree_structure=tree_structure)
-                            elif format_mode == 'kde': self._export_kde_heatmap(out_path, tree_structure=tree_structure)
-                        finally:
-                            self.items = orig_items
-                    elif mode == 'separate':
-                        used_names = set()
-                        for s in all_speakers:
-                            s_struct = self._get_items_by_group_for_dict(s.items)
-                            orig_items = self.items
-                            self.items = s.items
-                            try:
-                                if format_mode == 'textgrid':
-                                    s_out = build_confined_export_path(out_path, s.name, used_names=used_names)
-                                    os.makedirs(s_out, exist_ok=True)
-                                    is_batch = False
-                                    if getattr(s, 'tab_mode', None) == "多条独立音频": is_batch = True
-                                    if is_batch: self._export_textgrid_batch(s_out, tree_structure=s_struct)
-                                    else:
-                                        tg_out = build_confined_export_path(s_out, s.name, suffix=".TextGrid")
-                                        self._export_textgrid_long(tg_out, tree_structure=s_struct)
-                                elif format_mode == 'collection':
-                                    if os.path.isdir(out_path):
-                                        s_out = build_confined_export_path(out_path, s.name, suffix=".Collection", used_names=used_names)
-                                    else:
-                                        s_out = build_confined_prefixed_export_path(out_path, s.name, default_ext=".Collection", used_names=used_names)
-                                    self._export_praat_collection(s_out, tree_structure=s_struct, speaker=s)
-                                else:
-                                    if os.path.isdir(out_path):
-                                        s_ext = ".txt" if format_mode == 'txt' else ".xlsx" if format_mode == 'xlsx' else ".png"
-                                        s_out = build_confined_export_path(out_path, s.name, suffix=s_ext, used_names=used_names)
-                                    else:
-                                        s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
-                                    if format_mode == 'txt': self._export_txt(s_out, tree_structure=s_struct)
-                                    elif format_mode == 'xlsx': self._export_xlsx(s_out, include_chart=inc_chart, tree_structure=s_struct)
-                                    elif format_mode == 'line_chart': self._export_line_chart(s_out, tree_structure=s_struct)
-                                    elif format_mode == 'kde': self._export_kde_heatmap(s_out, tree_structure=s_struct)
-                            finally:
-                                self.items = orig_items
-                    elif mode == 'integrated':
-                        if format_mode in ('txt', 'xlsx'): self._export_integrated(out_path, format_mode, inc_chart, all_speakers)
-                        elif format_mode == 'collection': self._export_praat_collection_integrated(out_path, all_speakers)
-                        elif format_mode == 'line_chart': self._export_line_chart_integrated(out_path, all_speakers)
-                        elif format_mode == 'kde': self._export_kde_heatmap_integrated(out_path, all_speakers)
-                        else:
-                            messagebox.showwarning("提示", "未知的整合导出格式。")
-                            return False
-                    return True
-                except Exception as e:
-                    show_error_dialog("导出数据", e, parent=self.parent, logger_name=__name__)
-                    return False
+            def start_export(out_path, inc_chart=False, success_msg="导出完成。"):
+                snapshot = self._capture_project_export_snapshot(
+                    tree_structure=tree_structure,
+                    mode=mode,
+                    all_speakers=all_speakers,
+                )
+
+                def task(cancel_event, report_progress):
+                    return self._run_project_export_job(
+                        snapshot=snapshot,
+                        format_mode=format_mode,
+                        mode=mode,
+                        out_path=out_path,
+                        inc_chart=inc_chart,
+                        cancel_event=cancel_event,
+                        progress_callback=report_progress,
+                    )
+
+                self._start_async_project_export(
+                    task,
+                    title="正在导出",
+                    success_message=success_msg,
+                    initial_message="正在导出数据，请稍候...",
+                )
+
             if format_mode == 'txt':
                 out = filedialog.askdirectory(title="选择导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出文本", defaultextension=".txt", initialfile="tone_export_data", filetypes=list(FILETYPES_TEXT_ONLY))
-                if out and execute_export(out): messagebox.showinfo("成功", f"数据已导出至：\n{out}")
+                if out:
+                    start_export(out, success_msg=f"数据已导出至：\n{out}")
             elif format_mode == 'textgrid':
                 if mode == 'integrated': return messagebox.showwarning("提示", "不支持整合导出 TextGrid。")
                 out = filedialog.askdirectory(title="选择 TextGrid 导出文件夹") if mode == 'separate' else None
@@ -389,22 +701,28 @@ class TreeExportMixin:
                     if self.app and hasattr(self.app, 'tabview'): is_batch = (self.app.tabview.get() == "多条独立音频")
                     elif hasattr(self.parent, 'tabview'): is_batch = (self.parent.tabview.get() == "多条独立音频")
                     out = filedialog.askdirectory(title="选择 TextGrid 导出文件夹") if is_batch else filedialog.asksaveasfilename(title="导出 TextGrid", defaultextension=".TextGrid", initialfile="tone_export_data", filetypes=list(FILETYPES_TEXTGRID_ONLY))
-                if out and execute_export(out): messagebox.showinfo("成功", f"TextGrid 已导出至：\n{out}")
+                if out:
+                    start_export(out, success_msg=f"TextGrid 已导出至：\n{out}")
             elif format_mode == 'collection':
                 out = filedialog.askdirectory(title="选择 Praat 集合导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出 Praat 工程集合 (.Collection)", defaultextension=".Collection", initialfile="phontracer_workspace.Collection", filetypes=list(FILETYPES_COLLECTION))
-                if out and execute_export(out):
-                    messagebox.showinfo("成功", f"Praat 工程集合已导出至：\n{out}\n\n可直接用 Praat 打开以恢复音频、TextGrid 与精修后的基频/共振峰对象。")
+                if out:
+                    start_export(
+                        out,
+                        success_msg=f"Praat 工程集合已导出至：\n{out}\n\n可直接用 Praat 打开以恢复音频、TextGrid 与精修后的基频/共振峰对象。",
+                    )
             elif format_mode == 'xlsx':
                 out = filedialog.askdirectory(title="选择导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出 Excel", defaultextension=".xlsx", initialfile="tone_export_data", filetypes=list(FILETYPES_EXCEL))
                 if out:
                     inc_chart = False if mode == 'integrated' else messagebox.askyesno("导出设置", "是否在 Excel 中包含分析图表？", default=messagebox.NO)
-                    if execute_export(out, inc_chart): messagebox.showinfo("成功", f"数据已导出至：\n{out}")
+                    start_export(out, inc_chart=inc_chart, success_msg=f"数据已导出至：\n{out}")
             elif format_mode == 'line_chart':
                 out = filedialog.askdirectory(title="选择图表导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出折线图", defaultextension=".png", initialfile="tone_line_chart", filetypes=list(FILETYPES_CHART_EXPORT))
-                if out and execute_export(out): messagebox.showinfo("成功", f"图表已导出至：\n{out}")
+                if out:
+                    start_export(out, success_msg=f"图表已导出至：\n{out}")
             elif format_mode == 'kde':
                 out = filedialog.askdirectory(title="选择热力图导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出热力图", defaultextension=".png", initialfile="tone_heatmap", filetypes=list(FILETYPES_PNG))
-                if out and execute_export(out): messagebox.showinfo("成功", f"热力图已导出至：\n{out}")
+                if out:
+                    start_export(out, success_msg=f"热力图已导出至：\n{out}")
 
         ctk.CTkButton(dlg, text="  📄  文本文件 (.txt)", command=lambda: do_export('txt'),
                       fg_color=("#F3F4F6", "#374151"), text_color=("#374151", "#E5E7EB"), hover_color=("#E5E7EB", "#4B5563"), border_color=("#D1D5DB", "#475569"), **btn_kwargs).pack(fill=tk.X, padx=25, pady=4)
@@ -433,11 +751,348 @@ class TreeExportMixin:
         btn_cancel.pack(fill=tk.X, padx=25, pady=(10, 20))
         # 时序密度热力图已整合至声学图表导出中
 
+    def _run_project_export_job(
+        self,
+        snapshot,
+        format_mode,
+        mode,
+        out_path,
+        inc_chart=False,
+        kde_params=None,
+        cancel_event=None,
+        progress_callback=None,
+    ):
+        """Execute a project export pipeline purely from an immutable snapshot (safe on a worker thread)."""
+        def _notify(progress, message=None):
+            if progress_callback is not None:
+                progress_callback(progress, message)
+
+        self._set_project_export_runtime(
+            app_state_params=snapshot.app_state_params,
+            long_snd=snapshot.app_long_sound,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
+        )
+        try:
+            _check_export_cancelled(cancel_event)
+            analysis_mode = snapshot.app_state_params.get('analysis_mode', 'f0')
+            speakers = snapshot.speakers
+
+            if analysis_mode == 'formant':
+                if format_mode == 'xlsx':
+                    if mode == 'single':
+                        self._export_formant_table(
+                            out_path,
+                            speakers,
+                            include_chart=inc_chart,
+                            show_popup=False,
+                            snapshot=snapshot,
+                            cancel_event=cancel_event,
+                            progress_callback=progress_callback,
+                        )
+                    elif mode == 'separate':
+                        total_spks = max(len(speakers), 1)
+                        used_names = set()
+                        for s_idx, s in enumerate(speakers):
+                            _check_export_cancelled(cancel_event)
+                            _notify(s_idx / total_spks, f"正在导出 {s.name} ({s_idx + 1}/{total_spks})...")
+                            if os.path.isdir(out_path):
+                                s_out = build_confined_export_path(out_path, s.name, suffix=".xlsx", used_names=used_names)
+                            else:
+                                s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
+                            self._export_formant_table(
+                                s_out,
+                                [s],
+                                include_chart=inc_chart,
+                                show_popup=False,
+                                snapshot=snapshot,
+                                cancel_event=cancel_event,
+                                progress_callback=lambda p, m=None, _i=s_idx, _n=total_spks: _notify((_i + p) / _n, m),
+                            )
+                    elif mode == 'integrated':
+                        self._export_formant_table(
+                            out_path,
+                            speakers,
+                            include_chart=inc_chart,
+                            show_popup=False,
+                            snapshot=snapshot,
+                            cancel_event=cancel_event,
+                            progress_callback=progress_callback,
+                        )
+                    _notify(1.0, "导出完成")
+                    return True
+                elif format_mode == 'txt':
+                    if mode == 'single':
+                        self._export_txt(
+                            out_path,
+                            tree_structure=snapshot.tree_structure,
+                            items_dict=snapshot.items_dict,
+                            snapshot=snapshot,
+                            cancel_event=cancel_event,
+                            progress_callback=progress_callback,
+                        )
+                    elif mode == 'separate':
+                        total_spks = max(len(speakers), 1)
+                        used_names = set()
+                        for s_idx, s in enumerate(speakers):
+                            _check_export_cancelled(cancel_event)
+                            _notify(s_idx / total_spks, f"正在导出 {s.name} ({s_idx + 1}/{total_spks})...")
+                            if os.path.isdir(out_path):
+                                s_out = build_confined_export_path(out_path, s.name, suffix=".txt", used_names=used_names)
+                            else:
+                                s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
+                            self._export_txt(
+                                s_out,
+                                tree_structure=s.tree_structure,
+                                items_dict=s.items,
+                                snapshot=snapshot,
+                                cancel_event=cancel_event,
+                                progress_callback=lambda p, m=None, _i=s_idx, _n=total_spks: _notify((_i + p) / _n, m),
+                            )
+                    elif mode == 'integrated':
+                        self._export_formant_table_txt(
+                            out_path,
+                            speakers,
+                            snapshot=snapshot,
+                            cancel_event=cancel_event,
+                            progress_callback=progress_callback,
+                        )
+                    _notify(1.0, "导出完成")
+                    return True
+
+            if mode == 'single':
+                single_spk = speakers[0] if len(speakers) == 1 else None
+                single_items = snapshot.items_dict
+                single_struct = snapshot.tree_structure
+                if format_mode == 'txt':
+                    self._export_txt(
+                        out_path,
+                        tree_structure=single_struct,
+                        items_dict=single_items,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                elif format_mode == 'xlsx':
+                    self._export_xlsx(
+                        out_path,
+                        include_chart=inc_chart,
+                        tree_structure=single_struct,
+                        items_dict=single_items,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                elif format_mode == 'textgrid':
+                    if snapshot.is_batch_mode:
+                        self._export_textgrid_batch(
+                            out_path,
+                            tree_structure=single_struct,
+                            items_dict=single_items,
+                            snapshot=snapshot,
+                            cancel_event=cancel_event,
+                            progress_callback=progress_callback,
+                        )
+                    else:
+                        self._export_textgrid_long(
+                            out_path,
+                            tree_structure=single_struct,
+                            items_dict=single_items,
+                            snapshot=snapshot,
+                            cancel_event=cancel_event,
+                            progress_callback=progress_callback,
+                        )
+                elif format_mode == 'collection':
+                    self._export_praat_collection(
+                        out_path,
+                        tree_structure=single_struct,
+                        speaker=single_spk,
+                        items_dict=single_items,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                elif format_mode == 'line_chart':
+                    self._export_line_chart(
+                        out_path,
+                        tree_structure=single_struct,
+                        items_dict=single_items,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                elif format_mode == 'kde':
+                    ret = self._export_kde_heatmap(
+                        out_path,
+                        tree_structure=single_struct,
+                        params=kde_params,
+                        items_dict=single_items,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                    if ret is False:
+                        return False
+            elif mode == 'separate':
+                total_spks = max(len(speakers), 1)
+                used_names = set()
+                for s_idx, s in enumerate(speakers):
+                    _check_export_cancelled(cancel_event)
+                    _notify(s_idx / total_spks, f"正在导出 {s.name} ({s_idx + 1}/{total_spks})...")
+                    s_long_snd = s.pending_long_snd if s.pending_long_snd is not None else snapshot.app_long_sound
+                    self._set_project_export_runtime(
+                        app_state_params=snapshot.app_state_params,
+                        long_snd=s_long_snd,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+
+                    def _spk_progress(p, m=None, _i=s_idx, _n=total_spks, _name=s.name):
+                        _notify((_i + max(0.0, min(1.0, float(p)))) / _n, m or f"正在导出 {_name} ({_i + 1}/{_n})...")
+
+                    if format_mode == 'textgrid':
+                        s_out = build_confined_export_path(out_path, s.name, used_names=used_names)
+                        os.makedirs(s_out, exist_ok=True)
+                        is_batch = (s.tab_mode == "多条独立音频")
+                        if is_batch:
+                            self._export_textgrid_batch(
+                                s_out,
+                                tree_structure=s.tree_structure,
+                                items_dict=s.items,
+                                snapshot=snapshot,
+                                cancel_event=cancel_event,
+                                progress_callback=_spk_progress,
+                            )
+                        else:
+                            tg_out = build_confined_export_path(s_out, s.name, suffix=".TextGrid")
+                            self._export_textgrid_long(
+                                tg_out,
+                                tree_structure=s.tree_structure,
+                                items_dict=s.items,
+                                snapshot=snapshot,
+                                cancel_event=cancel_event,
+                                progress_callback=_spk_progress,
+                            )
+                    elif format_mode == 'collection':
+                        if os.path.isdir(out_path):
+                            s_out = build_confined_export_path(out_path, s.name, suffix=".Collection", used_names=used_names)
+                        else:
+                            s_out = build_confined_prefixed_export_path(out_path, s.name, default_ext=".Collection", used_names=used_names)
+                        self._export_praat_collection(
+                            s_out,
+                            tree_structure=s.tree_structure,
+                            speaker=s,
+                            items_dict=s.items,
+                            snapshot=snapshot,
+                            cancel_event=cancel_event,
+                            progress_callback=_spk_progress,
+                        )
+                    else:
+                        if os.path.isdir(out_path):
+                            s_ext = ".txt" if format_mode == 'txt' else ".xlsx" if format_mode == 'xlsx' else ".png"
+                            s_out = build_confined_export_path(out_path, s.name, suffix=s_ext, used_names=used_names)
+                        else:
+                            s_out = build_confined_prefixed_export_path(out_path, s.name, used_names=used_names)
+                        if format_mode == 'txt':
+                            self._export_txt(
+                                s_out,
+                                tree_structure=s.tree_structure,
+                                items_dict=s.items,
+                                snapshot=snapshot,
+                                cancel_event=cancel_event,
+                                progress_callback=_spk_progress,
+                            )
+                        elif format_mode == 'xlsx':
+                            self._export_xlsx(
+                                s_out,
+                                include_chart=inc_chart,
+                                tree_structure=s.tree_structure,
+                                items_dict=s.items,
+                                snapshot=snapshot,
+                                cancel_event=cancel_event,
+                                progress_callback=_spk_progress,
+                            )
+                        elif format_mode == 'line_chart':
+                            self._export_line_chart(
+                                s_out,
+                                tree_structure=s.tree_structure,
+                                items_dict=s.items,
+                                snapshot=snapshot,
+                                cancel_event=cancel_event,
+                                progress_callback=_spk_progress,
+                            )
+                        elif format_mode == 'kde':
+                            ret = self._export_kde_heatmap(
+                                s_out,
+                                tree_structure=s.tree_structure,
+                                params=kde_params,
+                                items_dict=s.items,
+                                snapshot=snapshot,
+                                cancel_event=cancel_event,
+                                progress_callback=_spk_progress,
+                            )
+                            if ret is False:
+                                return False
+            elif mode == 'integrated':
+                if format_mode in ('txt', 'xlsx'):
+                    self._export_integrated(
+                        out_path,
+                        format_mode,
+                        inc_chart,
+                        speakers,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                elif format_mode == 'collection':
+                    self._export_praat_collection_integrated(
+                        out_path,
+                        speakers,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                elif format_mode == 'line_chart':
+                    self._export_line_chart_integrated(
+                        out_path,
+                        speakers,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                elif format_mode == 'kde':
+                    ret = self._export_kde_heatmap_integrated(
+                        out_path,
+                        speakers,
+                        params=kde_params,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+                    if ret is False:
+                        return False
+                else:
+                    raise ProjectExportWarning("未知的整合导出格式。")
+
+            _notify(1.0, "导出完成")
+            return True
+        finally:
+            self._clear_project_export_runtime()
+
     def _ensure_item_loaded(self, item):
         """确保 item.snd 和 item.pitch / item.pitch_data 已正确加载或计算"""
-        if not item: return
+        rt_active, rt_params, rt_long_snd, rt_cancel_event, _ = self._get_project_export_runtime()
+        _check_export_cancelled(rt_cancel_event)
+        if not item:
+            return
 
-        long_snd = getattr(self.app, 'long_sound', None) or getattr(self.app, 'pending_long_snd', None) if self.app else None
+        if rt_active:
+            long_snd = rt_long_snd
+            params = rt_params if rt_params is not None else {}
+        else:
+            long_snd = getattr(self.app, 'long_sound', None) or getattr(self.app, 'pending_long_snd', None) if self.app else None
+            params = getattr(self, 'app_state_params', {}) or {}
+
         has_path = bool(item.get('path') and os.path.exists(item['path']))
         is_long = (not has_path) and (long_snd is not None) and (item.get('macro_start') is not None)
 
@@ -450,15 +1105,16 @@ class TreeExportMixin:
         if not has_snd or not has_pitch:
             try:
                 if not has_snd:
+                    _check_export_cancelled(rt_cancel_event)
                     if has_path:
                         item['snd'] = parselmouth.Sound(item['path'])
                     elif is_long:
                         item['snd'] = long_snd
                 if not has_pitch:
-                    from modules.audio_core import extract_f0
-                    pf = item.get('pitch_floor', self.app_state_params.get('pitch_floor', 75))
-                    pc = item.get('pitch_ceiling', self.app_state_params.get('pitch_ceiling', 600))
-                    vt = item.get('voicing_threshold', self.app_state_params.get('voicing_threshold', 0.25))
+                    _check_export_cancelled(rt_cancel_event)
+                    pf = item.get('pitch_floor', params.get('pitch_floor', 75))
+                    pc = item.get('pitch_ceiling', params.get('pitch_ceiling', 600))
+                    vt = item.get('voicing_threshold', params.get('voicing_threshold', 0.25))
                     if has_path:
                         global_pitch = item['snd'].to_pitch_ac(time_step=None, pitch_floor=pf, pitch_ceiling=pc, voicing_threshold=vt, very_accurate=True, octave_jump_cost=0.9)
                         item['pitch'] = global_pitch
@@ -478,6 +1134,8 @@ class TreeExportMixin:
                             'xs': pxs[mask].copy(),
                             'freqs': pfreqs[mask].copy()
                         }
+            except ProjectExportCancelled:
+                raise
             except Exception as e:
                 logger.error(f"Error lazy loading sound/pitch for {item.get('path') or item.get('label')}: {e}", exc_info=True)
 
@@ -563,475 +1221,575 @@ class TreeExportMixin:
         from modules.export_service import UnifiedExportService
         return UnifiedExportService.extract_kde_contour(p_xs, p_freqs, c_s, c_e, n_dense)
 
-    def _export_xlsx(self, out_file, include_chart=False, tree_structure=None):
+    def _export_xlsx(self, out_file, include_chart=False, tree_structure=None, items_dict=None, snapshot=None, cancel_event=None, progress_callback=None):
         try:
             import xlsxwriter
         except ImportError:
+            if snapshot is not None:
+                raise RuntimeError("缺少 xlsxwriter 库，请先安装：pip install xlsxwriter")
             messagebox.showerror("错误", "缺少 xlsxwriter 库，请先安装：pip install xlsxwriter")
             return
 
-        is_continuous = (self.num_rule_var.get() == "continuous")
-        num_points = self.app_state_params['pts']
-        if tree_structure is None: tree_structure = self._get_all_items_by_group()
+        _check_export_cancelled(cancel_event)
+        items_map = items_dict if items_dict is not None else (snapshot.items_dict if snapshot is not None else self.items)
+        is_continuous = snapshot.is_continuous if snapshot is not None else (self.num_rule_var.get() == "continuous")
+        params = snapshot.app_state_params if snapshot is not None else self.app_state_params
+        num_points = params['pts']
+        if tree_structure is None:
+            tree_structure = snapshot.tree_structure if snapshot is not None else self._get_all_items_by_group()
 
         max_syls = 1
+        total_items = 0
         for grp_name, children in tree_structure:
+            total_items += len(children)
             for child in children:
-                lbl = self.items[child].get('label', '')
+                lbl = items_map[child].get('label', '')
                 if len(lbl) > max_syls: max_syls = len(lbl)
 
-        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, write_analysis_sheet_with_formulas, build_five_point_chart, create_safe_workbook
-        workbook = create_safe_workbook(out_file)
-        style = ExcelStyleManager(workbook)
+        with _atomic_output_path(out_file) as tmp_out_file:
+            from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, write_analysis_sheet_with_formulas, build_five_point_chart, create_safe_workbook
+            workbook = create_safe_workbook(tmp_out_file)
+            closed = False
+            try:
+                style = ExcelStyleManager(workbook)
 
-        ws_data = workbook.add_worksheet("数据")
-        ws_res = workbook.add_worksheet("分析结果")
-        raw_pitch_rows = []
+                ws_data = workbook.add_worksheet("数据")
+                ws_res = workbook.add_worksheet("分析结果")
+                raw_pitch_rows = []
 
-        headers = ["组别", "编号", "词语", "总时长(s)"]
-        for k in range(1, max_syls + 1):
-            headers.append(f"字{k}_时长(s)")
-            for i in range(1, num_points + 1):
-                headers.append(f"字{k}_P{i}(Hz)")
-        for col, header in enumerate(headers):
-            ws_data.write(0, col, header, style.header_fmt)
+                headers = ["组别", "编号", "词语", "总时长(s)"]
+                for k in range(1, max_syls + 1):
+                    headers.append(f"字{k}_时长(s)")
+                    for i in range(1, num_points + 1):
+                        headers.append(f"字{k}_P{i}(Hz)")
+                for col, header in enumerate(headers):
+                    ws_data.write(0, col, header, style.header_fmt)
 
-        global_idx = 1
-        row_idx = 1
+                global_idx = 1
+                row_idx = 1
+                processed_items = 0
 
-        dict_data = {}
-        data_sample_rows = []
+                dict_data = {}
+                data_sample_rows = []
 
-        for grp_name, children in tree_structure:
-            if not is_continuous: global_idx = 1
-            for child in children:
-                item = self.items[child]
-                self._ensure_item_loaded(item)
-                if not item.get('snd') or (not item.get('pitch') and not item.get('pitch_data')):
-                    continue
+                for grp_name, children in tree_structure:
+                    _check_export_cancelled(cancel_event)
+                    if not is_continuous: global_idx = 1
+                    for child in children:
+                        _check_export_cancelled(cancel_event)
+                        item = items_map[child]
+                        self._ensure_item_loaded(item)
+                        processed_items += 1
+                        if progress_callback is not None and total_items > 0:
+                            progress_callback(0.85 * (processed_items / total_items), f"正在导出数据 ({processed_items}/{total_items})...")
+                        if not item.get('snd') or (not item.get('pitch') and not item.get('pitch_data')):
+                            continue
 
-                total_dur, syl_data = self._extract_syl_data(item, num_points)
-                if total_dur <= 0: continue
-                raw_pitch_rows.append({
-                    'group': grp_name,
-                    'index': global_idx,
-                    'item': item
-                })
+                        total_dur, syl_data = self._extract_syl_data(item, num_points)
+                        if total_dur <= 0: continue
+                        raw_pitch_rows.append({
+                            'group': grp_name,
+                            'index': global_idx,
+                            'item': item
+                        })
 
-                if grp_name not in dict_data:
-                    dict_data[grp_name] = {
-                        'syl_dur_sums': [0.0]*max_syls, 'syl_counts': [0]*max_syls,
-                        'f0_sums': [[0.0]*num_points for _ in range(max_syls)],
-                        'f0_counts': [[0]*num_points for _ in range(max_syls)]
-                    }
+                        if grp_name not in dict_data:
+                            dict_data[grp_name] = {
+                                'syl_dur_sums': [0.0]*max_syls, 'syl_counts': [0]*max_syls,
+                                'f0_sums': [[0.0]*num_points for _ in range(max_syls)],
+                                'f0_counts': [[0]*num_points for _ in range(max_syls)]
+                            }
 
-                col = 0
-                ws_data.write_string(row_idx, col, str(grp_name), style.text_center); col += 1
-                ws_data.write(row_idx, col, global_idx, style.int_fmt); col += 1
-                ws_data.write_string(row_idx, col, str(item['label']), style.text_left); col += 1
-                ws_data.write(row_idx, col, round(total_dur, 6), style.duration_fmt); col += 1
+                        col = 0
+                        ws_data.write_string(row_idx, col, str(grp_name), style.text_center); col += 1
+                        ws_data.write(row_idx, col, global_idx, style.int_fmt); col += 1
+                        ws_data.write_string(row_idx, col, str(item['label']), style.text_left); col += 1
+                        ws_data.write(row_idx, col, round(total_dur, 6), style.duration_fmt); col += 1
 
-                sample_row = [grp_name, global_idx, item['label'], round(total_dur, 6)]
-                for k in range(max_syls):
-                    if k < len(syl_data):
-                        dur, f0s = syl_data[k]
-                        ws_data.write(row_idx, col, round(dur, 6), style.duration_fmt); col += 1
-                        sample_row.append(round(dur, 6))
-                        dict_data[grp_name]['syl_dur_sums'][k] += dur
-                        dict_data[grp_name]['syl_counts'][k] += 1
-                        for i, f0 in enumerate(f0s):
-                            if not np.isnan(f0) and f0 > 0:
-                                ws_data.write(row_idx, col, round(f0, 6), style.hz_fmt); col += 1
-                                sample_row.append(round(f0, 6))
-                                dict_data[grp_name]['f0_sums'][k][i] += f0
-                                dict_data[grp_name]['f0_counts'][k][i] += 1
+                        sample_row = [grp_name, global_idx, item['label'], round(total_dur, 6)]
+                        for k in range(max_syls):
+                            if k < len(syl_data):
+                                dur, f0s = syl_data[k]
+                                ws_data.write(row_idx, col, round(dur, 6), style.duration_fmt); col += 1
+                                sample_row.append(round(dur, 6))
+                                dict_data[grp_name]['syl_dur_sums'][k] += dur
+                                dict_data[grp_name]['syl_counts'][k] += 1
+                                for i, f0 in enumerate(f0s):
+                                    if not np.isnan(f0) and f0 > 0:
+                                        ws_data.write(row_idx, col, round(f0, 6), style.hz_fmt); col += 1
+                                        sample_row.append(round(f0, 6))
+                                        dict_data[grp_name]['f0_sums'][k][i] += f0
+                                        dict_data[grp_name]['f0_counts'][k][i] += 1
+                                    else:
+                                        ws_data.write(row_idx, col, "", style.text_center); col += 1
+                                        sample_row.append("")
                             else:
                                 ws_data.write(row_idx, col, "", style.text_center); col += 1
                                 sample_row.append("")
-                    else:
-                        ws_data.write(row_idx, col, "", style.text_center); col += 1
-                        sample_row.append("")
-                        for _ in range(num_points):
-                            ws_data.write(row_idx, col, "", style.text_center); col += 1
-                            sample_row.append("")
+                                for _ in range(num_points):
+                                    ws_data.write(row_idx, col, "", style.text_center); col += 1
+                                    sample_row.append("")
 
-                if len(data_sample_rows) < 100:
-                    data_sample_rows.append(sample_row)
+                        if len(data_sample_rows) < 100:
+                            data_sample_rows.append(sample_row)
 
-                row_idx += 1
-                global_idx += 1
+                        row_idx += 1
+                        global_idx += 1
 
-        ws_data.freeze_panes(1, 0)
-        ws_data.autofilter(0, 0, max(row_idx - 1, 1), len(headers) - 1)
-        autofit_worksheet_columns(ws_data, headers, data_sample_rows)
+                _check_export_cancelled(cancel_event)
+                ws_data.freeze_panes(1, 0)
+                ws_data.autofilter(0, 0, max(row_idx - 1, 1), len(headers) - 1)
+                autofit_worksheet_columns(ws_data, headers, data_sample_rows)
 
-        self._write_raw_pitch_sheet(workbook, raw_pitch_rows, include_speaker=False)
+                self._write_raw_pitch_sheet(workbook, raw_pitch_rows, include_speaker=False)
 
-        all_avg_hz = []
-        avg_points_map = {}
+                all_avg_hz = []
+                avg_points_map = {}
 
-        for grp, st in dict_data.items():
-            avg_points_map[grp] = []
-            for k in range(max_syls):
-                syl_avgs = []
-                for i in range(num_points):
-                    cnt = st['f0_counts'][k][i]
-                    avg_hz = st['f0_sums'][k][i] / cnt if cnt > 0 else 0
-                    syl_avgs.append(avg_hz)
-                    if avg_hz > 0: all_avg_hz.append(avg_hz)
-                avg_points_map[grp].append(syl_avgs)
+                for grp, st in dict_data.items():
+                    avg_points_map[grp] = []
+                    for k in range(max_syls):
+                        syl_avgs = []
+                        for i in range(num_points):
+                            cnt = st['f0_counts'][k][i]
+                            avg_hz = st['f0_sums'][k][i] / cnt if cnt > 0 else 0
+                            syl_avgs.append(avg_hz)
+                            if avg_hz > 0: all_avg_hz.append(avg_hz)
+                        avg_points_map[grp].append(syl_avgs)
 
-        if not all_avg_hz:
-            workbook.close()
-            return
+                if not all_avg_hz:
+                    workbook.close()
+                    closed = True
+                    return
 
-        min_hz, max_hz = min(all_avg_hz), max(all_avg_hz)
+                min_hz, max_hz = min(all_avg_hz), max(all_avg_hz)
 
-        # 写入分析结果 Sheet（全部使用 Excel 公式引用数据表）
-        group_list = list(dict_data.keys())
-        last_data_row = row_idx - 1  # 0-indexed
-        res_row, _, _ = write_analysis_sheet_with_formulas(
-            workbook, ws_res, group_list, num_points, max_syls, last_data_row
-        )
-
-        if include_chart:
-            try:
-                build_five_point_chart(
-                    workbook, ws_res, dict_data, avg_points_map,
-                    num_points, max_syls, min_hz, max_hz,
-                    insert_cell=f'A{res_row + 3}',
-                    chart_title='各声调平均基频五度标调图（保留真实时长）'
+                # 写入分析结果 Sheet（全部使用 Excel 公式引用数据表）
+                group_list = list(dict_data.keys())
+                last_data_row = row_idx - 1  # 0-indexed
+                res_row, _, _ = write_analysis_sheet_with_formulas(
+                    workbook, ws_res, group_list, num_points, max_syls, last_data_row
                 )
-            except Exception as chart_err:
-                logger.error(f"Error generating Excel chart: {chart_err}", exc_info=True)
 
-        workbook.close()
+                if include_chart:
+                    try:
+                        build_five_point_chart(
+                            workbook, ws_res, dict_data, avg_points_map,
+                            num_points, max_syls, min_hz, max_hz,
+                            insert_cell=f'A{res_row + 3}',
+                            chart_title='各声调平均基频五度标调图（保留真实时长）'
+                        )
+                    except Exception as chart_err:
+                        logger.error(f"Error generating Excel chart: {chart_err}", exc_info=True)
 
-    def _export_integrated(self, out_file, format_mode, include_chart, all_speakers):
+                _check_export_cancelled(cancel_event)
+                workbook.close()
+                closed = True
+            finally:
+                if not closed:
+                    try:
+                        workbook.close()
+                    except Exception:
+                        pass
+
+    def _export_integrated(self, out_file, format_mode, include_chart, all_speakers, snapshot=None, cancel_event=None, progress_callback=None):
         import math
         try: import xlsxwriter
         except ImportError:
-            if format_mode == 'xlsx': return messagebox.showerror("错误", "缺少 xlsxwriter 库，请先安装：pip install xlsxwriter")
-        is_continuous = (self.num_rule_var.get() == "continuous")
-        num_points = self.app_state_params['pts']
+            if format_mode == 'xlsx':
+                if snapshot is not None:
+                    raise RuntimeError("缺少 xlsxwriter 库，请先安装：pip install xlsxwriter")
+                return messagebox.showerror("错误", "缺少 xlsxwriter 库，请先安装：pip install xlsxwriter")
+
+        _check_export_cancelled(cancel_event)
+        is_continuous = snapshot.is_continuous if snapshot is not None else (self.num_rule_var.get() == "continuous")
+        params = snapshot.app_state_params if snapshot is not None else self.app_state_params
+        num_points = params['pts']
         speaker_stats = {}
         speaker_rows = {}
         max_syls = 1
         from modules.data_utils import compute_speaker_f0_bounds, hz_to_t_value
-        bounds_method = getattr(self, 'f0_bounds_method', 'p5_p95_iqr')
+        bounds_method = snapshot.f0_bounds_method if snapshot is not None else getattr(self, 'f0_bounds_method', 'p5_p95_iqr')
+
+        speaker_structs = []
+        total_items = 0
         for speaker in all_speakers:
-            s_struct = self._get_items_by_group_for_dict(speaker.items)
+            s_struct = getattr(speaker, 'tree_structure', None)
+            if s_struct is None:
+                s_struct = self._get_items_by_group_for_dict(speaker.items)
+            speaker_structs.append((speaker, s_struct))
+            for _, children in s_struct:
+                total_items += len(children)
+
+        processed_items = 0
+        for speaker, s_struct in speaker_structs:
+            _check_export_cancelled(cancel_event)
             rows = []
             f0_values = []
-            orig_items = self.items
-            try:
-                self.items = speaker.items
-                for grp_name, children in s_struct:
-                    for child in children:
-                        item = self.items[child]
-                        lbl = item.get('label', '')
-                        if len(lbl) > max_syls: max_syls = len(lbl)
-                        self._ensure_item_loaded(item)
-                        if not item.get('snd') or (not item.get('pitch') and not item.get('pitch_data')):
-                            continue
-                        total_dur, syl_data = self._extract_syl_data(item, num_points)
-                        if total_dur <= 0: continue
-                        rows.append({'group': grp_name, 'label': lbl, 'total_dur': total_dur, 'syl_data': syl_data, 'raw_item': item})
-                        for _, freqs in syl_data:
-                            for f in freqs:
-                                if f > 0: f0_values.append(f)
-            finally:
-                self.items = orig_items
+            s_items = speaker.items
+            if snapshot is not None:
+                s_long_snd = speaker.pending_long_snd if getattr(speaker, 'pending_long_snd', None) is not None else snapshot.app_long_sound
+                self._set_project_export_runtime(
+                    app_state_params=params,
+                    long_snd=s_long_snd,
+                    cancel_event=cancel_event,
+                    progress_callback=progress_callback,
+                )
+            for grp_name, children in s_struct:
+                _check_export_cancelled(cancel_event)
+                for child in children:
+                    _check_export_cancelled(cancel_event)
+                    item = s_items[child]
+                    lbl = item.get('label', '')
+                    if len(lbl) > max_syls: max_syls = len(lbl)
+                    self._ensure_item_loaded(item)
+                    processed_items += 1
+                    if progress_callback is not None and total_items > 0:
+                        progress_callback(0.8 * (processed_items / total_items), f"正在处理 {speaker.name} ({processed_items}/{total_items})...")
+                    if not item.get('snd') or (not item.get('pitch') and not item.get('pitch_data')):
+                        continue
+                    total_dur, syl_data = self._extract_syl_data(item, num_points)
+                    if total_dur <= 0: continue
+                    rows.append({'group': grp_name, 'label': lbl, 'total_dur': total_dur, 'syl_data': syl_data, 'raw_item': item})
+                    for _, freqs in syl_data:
+                        for f in freqs:
+                            if f > 0: f0_values.append(f)
             if f0_values:
                 speaker_stats[speaker.id] = compute_speaker_f0_bounds(f0_values, method=bounds_method)
             else:
                 speaker_stats[speaker.id] = (0.0, 0.0)
             speaker_rows[speaker.id] = rows
 
+        _check_export_cancelled(cancel_event)
         if format_mode == 'xlsx':
-            from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, create_safe_workbook
-            workbook = create_safe_workbook(out_file)
-            style = ExcelStyleManager(workbook)
+            with _atomic_output_path(out_file) as tmp_out_file:
+                from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, create_safe_workbook
+                workbook = create_safe_workbook(tmp_out_file)
+                closed = False
+                try:
+                    style = ExcelStyleManager(workbook)
 
-            ws_data = workbook.add_worksheet("整合数据(T值)")
-            ws_res = workbook.add_worksheet("分析结果")
-            headers = ["发音人", "组别", "编号", "词语", "总时长(s)"]
-            for k in range(1, max_syls + 1):
-                headers.append(f"字{k}_时长(s)")
-                for i in range(1, num_points + 1): headers.append(f"字{k}_T{i}")
-            for col, header in enumerate(headers):
-                ws_data.write(0, col, header, style.header_fmt)
+                    ws_data = workbook.add_worksheet("整合数据(T值)")
+                    ws_res = workbook.add_worksheet("分析结果")
+                    headers = ["发音人", "组别", "编号", "词语", "总时长(s)"]
+                    for k in range(1, max_syls + 1):
+                        headers.append(f"字{k}_时长(s)")
+                        for i in range(1, num_points + 1): headers.append(f"字{k}_T{i}")
+                    for col, header in enumerate(headers):
+                        ws_data.write(0, col, header, style.header_fmt)
 
-            group_stats = {}
-            raw_pitch_rows = []
-            int_data_sample_rows = []
-            row_idx = 1
-            for speaker in all_speakers:
-                rows = speaker_rows.get(speaker.id, [])
-                s_min, s_max = speaker_stats.get(speaker.id, (0.0, 0.0))
-                has_valid_range = (s_min > 0 and s_max > s_min)
-                log_min = math.log10(s_min) if s_min > 0 else 0.0
-                log_max = math.log10(s_max) if s_max > 0 else 0.0
-                log_diff = log_max - log_min if log_max > log_min else 1.0
+                    group_stats = {}
+                    raw_pitch_rows = []
+                    int_data_sample_rows = []
+                    row_idx = 1
+                    for speaker in all_speakers:
+                        _check_export_cancelled(cancel_event)
+                        rows = speaker_rows.get(speaker.id, [])
+                        s_min, s_max = speaker_stats.get(speaker.id, (0.0, 0.0))
+                        has_valid_range = (s_min > 0 and s_max > s_min)
+                        log_min = math.log10(s_min) if s_min > 0 else 0.0
+                        log_max = math.log10(s_max) if s_max > 0 else 0.0
+                        log_diff = log_max - log_min if log_max > log_min else 1.0
 
-                current_group = None
-                group_item_idx = 0
-                global_idx = 0
-                for r in rows:
-                    if r['group'] != current_group:
-                        current_group = r['group']
-                        group_item_idx = 1
-                    else:
-                        group_item_idx += 1
-                    global_idx += 1
-                    display_idx = global_idx if is_continuous else group_item_idx
-
-                    raw_pitch_rows.append({
-                        'speaker': speaker.name,
-                        'group': r['group'],
-                        'index': display_idx,
-                        'item': r['raw_item']
-                    })
-                    ws_data.write_string(row_idx, 0, str(speaker.name), style.text_center)
-                    ws_data.write_string(row_idx, 1, str(r['group']), style.text_center)
-                    ws_data.write(row_idx, 2, display_idx, style.int_fmt)
-                    ws_data.write_string(row_idx, 3, str(r['label']), style.text_left)
-                    ws_data.write(row_idx, 4, round(r['total_dur'], 4), style.duration_fmt)
-                    col_idx = 5
-
-                    sample_r = [speaker.name, r['group'], display_idx, r['label'], round(r['total_dur'], 4)]
-
-                    grp_name = r['group']
-                    if grp_name not in group_stats:
-                        group_stats[grp_name] = {
-                            'syl_dur_sums': [0.0] * max_syls,
-                            'syl_counts': [0] * max_syls,
-                            't_sums': [[0.0] * num_points for _ in range(max_syls)],
-                            't_counts': [[0] * num_points for _ in range(max_syls)]
-                        }
-                    stats = group_stats[grp_name]
-
-                    for k, (s_dur, freqs) in enumerate(r['syl_data']):
-                        ws_data.write(row_idx, col_idx, round(s_dur, 4), style.duration_fmt)
-                        sample_r.append(round(s_dur, 4))
-                        col_idx += 1
-                        if k < max_syls:
-                            stats['syl_dur_sums'][k] += s_dur
-                            stats['syl_counts'][k] += 1
-                        for i, f in enumerate(freqs):
-                            if f > 0 and has_valid_range:
-                                t_val = round(float(hz_to_t_value(f, s_min, s_max, clip=True)), 2)
-                                ws_data.write(row_idx, col_idx, t_val, style.t_val_fmt)
-                                sample_r.append(t_val)
-                                if k < max_syls:
-                                    stats['t_sums'][k][i] += t_val
-                                    stats['t_counts'][k][i] += 1
+                        current_group = None
+                        group_item_idx = 0
+                        global_idx = 0
+                        for r in rows:
+                            _check_export_cancelled(cancel_event)
+                            if r['group'] != current_group:
+                                current_group = r['group']
+                                group_item_idx = 1
                             else:
+                                group_item_idx += 1
+                            global_idx += 1
+                            display_idx = global_idx if is_continuous else group_item_idx
+
+                            raw_pitch_rows.append({
+                                'speaker': speaker.name,
+                                'group': r['group'],
+                                'index': display_idx,
+                                'item': r['raw_item']
+                            })
+                            ws_data.write_string(row_idx, 0, str(speaker.name), style.text_center)
+                            ws_data.write_string(row_idx, 1, str(r['group']), style.text_center)
+                            ws_data.write(row_idx, 2, display_idx, style.int_fmt)
+                            ws_data.write_string(row_idx, 3, str(r['label']), style.text_left)
+                            ws_data.write(row_idx, 4, round(r['total_dur'], 4), style.duration_fmt)
+                            col_idx = 5
+
+                            sample_r = [speaker.name, r['group'], display_idx, r['label'], round(r['total_dur'], 4)]
+
+                            grp_name = r['group']
+                            if grp_name not in group_stats:
+                                group_stats[grp_name] = {
+                                    'syl_dur_sums': [0.0] * max_syls,
+                                    'syl_counts': [0] * max_syls,
+                                    't_sums': [[0.0] * num_points for _ in range(max_syls)],
+                                    't_counts': [[0] * num_points for _ in range(max_syls)]
+                                }
+                            stats = group_stats[grp_name]
+
+                            for k, (s_dur, freqs) in enumerate(r['syl_data']):
+                                ws_data.write(row_idx, col_idx, round(s_dur, 4), style.duration_fmt)
+                                sample_r.append(round(s_dur, 4))
+                                col_idx += 1
+                                if k < max_syls:
+                                    stats['syl_dur_sums'][k] += s_dur
+                                    stats['syl_counts'][k] += 1
+                                for i, f in enumerate(freqs):
+                                    if f > 0 and has_valid_range:
+                                        t_val = round(float(hz_to_t_value(f, s_min, s_max, clip=True)), 2)
+                                        ws_data.write(row_idx, col_idx, t_val, style.t_val_fmt)
+                                        sample_r.append(t_val)
+                                        if k < max_syls:
+                                            stats['t_sums'][k][i] += t_val
+                                            stats['t_counts'][k][i] += 1
+                                    else:
+                                        ws_data.write(row_idx, col_idx, "", style.text_center)
+                                        sample_r.append("")
+                                    col_idx += 1
+
+                            fill_count = max_syls - len(r['syl_data'])
+                            for _ in range(fill_count):
                                 ws_data.write(row_idx, col_idx, "", style.text_center)
                                 sample_r.append("")
-                            col_idx += 1
+                                col_idx += 1
+                                for _ in range(num_points):
+                                    ws_data.write(row_idx, col_idx, "", style.text_center)
+                                    sample_r.append("")
+                                    col_idx += 1
+                            if len(int_data_sample_rows) < 100:
+                                int_data_sample_rows.append(sample_r)
+                            global_idx += 1
+                            row_idx += 1
 
-                    fill_count = max_syls - len(r['syl_data'])
-                    for _ in range(fill_count):
-                        ws_data.write(row_idx, col_idx, "", style.text_center)
-                        sample_r.append("")
-                        col_idx += 1
-                        for _ in range(num_points):
-                            ws_data.write(row_idx, col_idx, "", style.text_center)
-                            sample_r.append("")
-                            col_idx += 1
-                    if len(int_data_sample_rows) < 100:
-                        int_data_sample_rows.append(sample_r)
-                    global_idx += 1
-                    row_idx += 1
+                    ws_data.freeze_panes(1, 0)
+                    ws_data.autofilter(0, 0, max(row_idx - 1, 1), len(headers) - 1)
+                    autofit_worksheet_columns(ws_data, headers, int_data_sample_rows)
 
-            ws_data.freeze_panes(1, 0)
-            ws_data.autofilter(0, 0, max(row_idx - 1, 1), len(headers) - 1)
-            autofit_worksheet_columns(ws_data, headers, int_data_sample_rows)
+                    res_headers = ["组别"]
+                    for k in range(1, max_syls + 1):
+                        res_headers.append(f"字{k}_平均时长(s)")
+                        for i in range(1, num_points + 1): res_headers.append(f"字{k}_T{i}")
+                    for col, header in enumerate(res_headers):
+                        ws_res.write(0, col, header, style.header_fmt)
 
-            res_headers = ["组别"]
-            for k in range(1, max_syls + 1):
-                res_headers.append(f"字{k}_平均时长(s)")
-                for i in range(1, num_points + 1): res_headers.append(f"字{k}_T{i}")
-            for col, header in enumerate(res_headers):
-                ws_res.write(0, col, header, style.header_fmt)
-
-            res_row = 1
-            int_res_sample_rows = []
-            for grp, st in group_stats.items():
-                ws_res.write(res_row, 0, grp, style.text_center)
-                col = 1
-                sample_res = [grp]
-                for k in range(max_syls):
-                    cnt = st['syl_counts'][k]
-                    if cnt > 0:
-                        avg_dur = st['syl_dur_sums'][k] / cnt
-                        ws_res.write(res_row, col, round(avg_dur, 4), style.duration_fmt)
-                        sample_res.append(round(avg_dur, 4))
-                    else:
-                        ws_res.write(res_row, col, "", style.text_center)
-                        sample_res.append("")
-                    col += 1
-                    for i in range(num_points):
-                        t_cnt = st['t_counts'][k][i]
-                        if t_cnt > 0:
-                            ws_res.write(res_row, col, round(st['t_sums'][k][i] / t_cnt, 2), style.t_val_fmt)
-                            sample_res.append(round(st['t_sums'][k][i] / t_cnt, 2))
-                        else:
-                            ws_res.write(res_row, col, "", style.text_center)
-                            sample_res.append("")
-                        col += 1
-                if len(int_res_sample_rows) < 100:
-                    int_res_sample_rows.append(sample_res)
-                res_row += 1
-
-            ws_res.freeze_panes(1, 0)
-            ws_res.autofilter(0, 0, max(res_row - 1, 1), len(res_headers) - 1)
-            autofit_worksheet_columns(ws_res, res_headers, int_res_sample_rows)
-
-            self._write_raw_pitch_sheet(workbook, raw_pitch_rows, include_speaker=True)
-
-            if include_chart and group_stats:
-                try:
-                    # 将 group_stats 的 t_sums/t_counts 转换为 avg_points_map 格式（Hz 平均值）
-                    # 注意：整合模式下 t_sums/t_counts 里存的已经是 T 值而非 Hz，
-                    # 但 build_five_point_chart 需要 Hz 形式的 avg_points_map 和 min_hz/max_hz。
-                    # 这里直接复用 speaker_stats 中各发音人的原始 Hz 汇总来构建。
-                    # 由于整合模式比较特殊（跨发音人归一化），
-                    # 此处使用独立的折线图保持兼容。
-                    ws_chart_data = workbook.add_worksheet("图表数据")
-                    ws_chart_data.hide()
-                    ws_chart_data.write(0, 0, "组别")
-                    for p in range(1, max_syls * num_points + 1):
-                        ws_chart_data.write(0, p, p)
-                    chart_row = 1
+                    res_row = 1
+                    int_res_sample_rows = []
                     for grp, st in group_stats.items():
-                        ws_chart_data.write(chart_row, 0, grp)
-                        col_idx = 1
+                        ws_res.write(res_row, 0, grp, style.text_center)
+                        col = 1
+                        sample_res = [grp]
                         for k in range(max_syls):
+                            cnt = st['syl_counts'][k]
+                            if cnt > 0:
+                                avg_dur = st['syl_dur_sums'][k] / cnt
+                                ws_res.write(res_row, col, round(avg_dur, 4), style.duration_fmt)
+                                sample_res.append(round(avg_dur, 4))
+                            else:
+                                ws_res.write(res_row, col, "", style.text_center)
+                                sample_res.append("")
+                            col += 1
                             for i in range(num_points):
                                 t_cnt = st['t_counts'][k][i]
                                 if t_cnt > 0:
-                                    ws_chart_data.write(chart_row, col_idx, round(st['t_sums'][k][i] / t_cnt, 2))
+                                    ws_res.write(res_row, col, round(st['t_sums'][k][i] / t_cnt, 2), style.t_val_fmt)
+                                    sample_res.append(round(st['t_sums'][k][i] / t_cnt, 2))
                                 else:
-                                    ws_chart_data.write(chart_row, col_idx, "")
-                                col_idx += 1
-                        chart_row += 1
-                    chart = workbook.add_chart({'type': 'scatter', 'subtype': 'straight_with_markers'})
-                    for r in range(1, len(group_stats) + 1):
-                        chart.add_series({
-                            'name':       ['图表数据', r, 0],
-                            'categories': ['图表数据', 0, 1, 0, max_syls * num_points],
-                            'values':     ['图表数据', r, 1, r, max_syls * num_points],
-                            'line':       {'width': 2.5},
-                            'marker':     {'type': 'circle', 'size': 6},
-                        })
-                    chart.set_title({
-                        'name': '多发音人整合声调格局图',
-                        'name_font': {'name': 'Microsoft YaHei', 'size': 14, 'bold': True}
-                    })
-                    chart.set_x_axis({
-                        'name': '测量点 (时序展开)',
-                        'name_font': {'name': 'Microsoft YaHei', 'size': 10},
-                        'num_font': {'name': 'Arial', 'size': 9}
-                    })
-                    chart.set_y_axis({
-                        'name': '赵元任五度标调法',
-                        'name_font': {'name': 'Microsoft YaHei', 'size': 10},
-                        'num_font': {'name': 'Arial', 'size': 1, 'color': 'white'},
-                        'min': 0, 'max': 5,
-                        'major_unit': 1,
-                        'major_gridlines': {'visible': True, 'line': {'color': '#D0D0D0', 'width': 0.5}},
-                        'major_tick_mark': 'none',
-                    })
-                    chart.set_legend({
-                        'position': 'right',
-                        'font': {'name': 'Microsoft YaHei', 'size': 9}
-                    })
-                    chart.set_size({'width': 650, 'height': 450})
-                    ws_res.insert_chart(f'A{res_row + 3}', chart)
-                except Exception as chart_err:
-                    logger.error(f"Error generating integrated Excel chart: {chart_err}", exc_info=True)
-            workbook.close()
+                                    ws_res.write(res_row, col, "", style.text_center)
+                                    sample_res.append("")
+                                col += 1
+                        if len(int_res_sample_rows) < 100:
+                            int_res_sample_rows.append(sample_res)
+                        res_row += 1
+
+                    ws_res.freeze_panes(1, 0)
+                    ws_res.autofilter(0, 0, max(res_row - 1, 1), len(res_headers) - 1)
+                    autofit_worksheet_columns(ws_res, res_headers, int_res_sample_rows)
+
+                    self._write_raw_pitch_sheet(workbook, raw_pitch_rows, include_speaker=True)
+
+                    if include_chart and group_stats:
+                        try:
+                            # 将 group_stats 的 t_sums/t_counts 转换为 avg_points_map 格式（Hz 平均值）
+                            # 注意：整合模式下 t_sums/t_counts 里存的已经是 T 值而非 Hz，
+                            # 但 build_five_point_chart 需要 Hz 形式的 avg_points_map 和 min_hz/max_hz。
+                            # 这里直接复用 speaker_stats 中各发音人的原始 Hz 汇总来构建。
+                            # 由于整合模式比较特殊（跨发音人归一化），
+                            # 此处使用独立的折线图保持兼容。
+                            ws_chart_data = workbook.add_worksheet("图表数据")
+                            ws_chart_data.hide()
+                            ws_chart_data.write(0, 0, "组别")
+                            for p in range(1, max_syls * num_points + 1):
+                                ws_chart_data.write(0, p, p)
+                            chart_row = 1
+                            for grp, st in group_stats.items():
+                                ws_chart_data.write(chart_row, 0, grp)
+                                col_idx = 1
+                                for k in range(max_syls):
+                                    for i in range(num_points):
+                                        t_cnt = st['t_counts'][k][i]
+                                        if t_cnt > 0:
+                                            ws_chart_data.write(chart_row, col_idx, round(st['t_sums'][k][i] / t_cnt, 2))
+                                        else:
+                                            ws_chart_data.write(chart_row, col_idx, "")
+                                        col_idx += 1
+                                chart_row += 1
+                            chart = workbook.add_chart({'type': 'scatter', 'subtype': 'straight_with_markers'})
+                            for r in range(1, len(group_stats) + 1):
+                                chart.add_series({
+                                    'name':       ['图表数据', r, 0],
+                                    'categories': ['图表数据', 0, 1, 0, max_syls * num_points],
+                                    'values':     ['图表数据', r, 1, r, max_syls * num_points],
+                                    'line':       {'width': 2.5},
+                                    'marker':     {'type': 'circle', 'size': 6},
+                                })
+                            chart.set_title({
+                                'name': '多发音人整合声调格局图',
+                                'name_font': {'name': 'Microsoft YaHei', 'size': 14, 'bold': True}
+                            })
+                            chart.set_x_axis({
+                                'name': '测量点 (时序展开)',
+                                'name_font': {'name': 'Microsoft YaHei', 'size': 10},
+                                'num_font': {'name': 'Arial', 'size': 9}
+                            })
+                            chart.set_y_axis({
+                                'name': '赵元任五度标调法',
+                                'name_font': {'name': 'Microsoft YaHei', 'size': 10},
+                                'num_font': {'name': 'Arial', 'size': 1, 'color': 'white'},
+                                'min': 0, 'max': 5,
+                                'major_unit': 1,
+                                'major_gridlines': {'visible': True, 'line': {'color': '#D0D0D0', 'width': 0.5}},
+                                'major_tick_mark': 'none',
+                            })
+                            chart.set_legend({
+                                'position': 'right',
+                                'font': {'name': 'Microsoft YaHei', 'size': 9}
+                            })
+                            chart.set_size({'width': 650, 'height': 450})
+                            ws_res.insert_chart(f'A{res_row + 3}', chart)
+                        except Exception as chart_err:
+                            logger.error(f"Error generating integrated Excel chart: {chart_err}", exc_info=True)
+                    _check_export_cancelled(cancel_event)
+                    workbook.close()
+                    closed = True
+                finally:
+                    if not closed:
+                        try:
+                            workbook.close()
+                        except Exception:
+                            pass
         elif format_mode == 'txt':
-            with open(out_file, 'w', encoding='utf-8-sig') as f_out:
-                headers = ["发音人", "组别", "编号", "词语", "总时长(s)"]
-                for k in range(1, max_syls + 1):
-                    headers.append(f"字{k}_时长(s)")
-                    for i in range(1, num_points + 1): headers.append(f"字{k}_T{i}")
-                f_out.write("\t".join(headers) + "\n")
-                for speaker in all_speakers:
-                    rows = speaker_rows.get(speaker.id, [])
-                    s_min, s_max = speaker_stats.get(speaker.id, (0.0, 0.0))
-                    has_valid_range = (s_min > 0 and s_max > s_min)
-                    log_min = math.log10(s_min) if s_min > 0 else 0.0
-                    log_max = math.log10(s_max) if s_max > 0 else 0.0
-                    log_diff = log_max - log_min if log_max > log_min else 1.0
+            with _atomic_output_path(out_file) as tmp_out_file:
+                with open(tmp_out_file, 'w', encoding='utf-8-sig') as f_out:
+                    headers = ["发音人", "组别", "编号", "词语", "总时长(s)"]
+                    for k in range(1, max_syls + 1):
+                        headers.append(f"字{k}_时长(s)")
+                        for i in range(1, num_points + 1): headers.append(f"字{k}_T{i}")
+                    f_out.write("\t".join(headers) + "\n")
+                    for speaker in all_speakers:
+                        _check_export_cancelled(cancel_event)
+                        rows = speaker_rows.get(speaker.id, [])
+                        s_min, s_max = speaker_stats.get(speaker.id, (0.0, 0.0))
+                        has_valid_range = (s_min > 0 and s_max > s_min)
+                        log_min = math.log10(s_min) if s_min > 0 else 0.0
+                        log_max = math.log10(s_max) if s_max > 0 else 0.0
+                        log_diff = log_max - log_min if log_max > log_min else 1.0
 
-                    current_group = None
-                    group_item_idx = 0
-                    global_idx = 0
-                    for r in rows:
-                        if r['group'] != current_group:
-                            current_group = r['group']
-                            group_item_idx = 1
-                        else:
-                            group_item_idx += 1
-                        global_idx += 1
-                        display_idx = global_idx if is_continuous else group_item_idx
-                        line_parts = [speaker.name, r['group'], str(display_idx), r['label'], f"{r['total_dur']:.4f}"]
-                        for s_dur, freqs in r['syl_data']:
-                            line_parts.append(f"{s_dur:.4f}")
-                            for f in freqs:
-                                if f > 0 and has_valid_range:
-                                    t_v = ((math.log10(f) - log_min) / log_diff) * 5.0
-                                    line_parts.append(f"{t_v:.2f}")
+                        current_group = None
+                        group_item_idx = 0
+                        global_idx = 0
+                        for r in rows:
+                            _check_export_cancelled(cancel_event)
+                            if r['group'] != current_group:
+                                current_group = r['group']
+                                group_item_idx = 1
+                            else:
+                                group_item_idx += 1
+                            global_idx += 1
+                            display_idx = global_idx if is_continuous else group_item_idx
+                            line_parts = [speaker.name, r['group'], str(display_idx), r['label'], f"{r['total_dur']:.4f}"]
+                            for s_dur, freqs in r['syl_data']:
+                                line_parts.append(f"{s_dur:.4f}")
+                                for f in freqs:
+                                    if f > 0 and has_valid_range:
+                                        t_v = ((math.log10(f) - log_min) / log_diff) * 5.0
+                                        line_parts.append(f"{t_v:.2f}")
+                                    else:
+                                        line_parts.append("")
+                            fill_count = max_syls - len(r['syl_data'])
+                            for _ in range(fill_count):
+                                line_parts.append("")
+                                for _ in range(num_points): line_parts.append("")
+                            f_out.write("\t".join(line_parts) + "\n")
+                            global_idx += 1
+
+    def _export_txt(self, out_file, tree_structure=None, items_dict=None, snapshot=None, cancel_event=None, progress_callback=None):
+        _check_export_cancelled(cancel_event)
+        items_map = items_dict if items_dict is not None else (snapshot.items_dict if snapshot is not None else self.items)
+        is_continuous = snapshot.is_continuous if snapshot is not None else (self.num_rule_var.get() == "continuous")
+        params = snapshot.app_state_params if snapshot is not None else getattr(self, 'app_state_params', {})
+        if tree_structure is None:
+            tree_structure = snapshot.tree_structure if snapshot is not None else self._get_all_items_by_group()
+
+        total_items = sum(len(children) for _, children in tree_structure)
+        processed_items = 0
+
+        with _atomic_output_path(out_file) as tmp_out_file:
+            with open(tmp_out_file, "w", encoding="utf-8-sig") as f:
+                global_idx = 1
+                for grp_name, children in tree_structure:
+                    _check_export_cancelled(cancel_event)
+                    if not is_continuous: global_idx = 1
+                    if grp_name and grp_name.strip() and grp_name not in ("未分组", "导入内容"):
+                        f.write(f"{grp_name}\n")
+                    for child in children:
+                        _check_export_cancelled(cancel_event)
+                        item = items_map[child]
+                        processed_items += 1
+                        if progress_callback is not None and total_items > 0:
+                            progress_callback(processed_items / total_items, f"正在导出文本 ({processed_items}/{total_items})...")
+                        if item['start'] is not None:
+                            item_mode = item.get('analysis_mode', params.get('analysis_mode', 'f0')) if snapshot is not None else self._get_item_analysis_mode(item)
+                            if item_mode == 'formant':
+                                from modules.data_utils import get_formant_export_text_for_item
+                                txt_data = get_formant_export_text_for_item(item, global_idx, params['pts'])
+                            else:
+                                if snapshot is not None:
+                                    f0_params = {
+                                        'pitch_floor': item.get('pitch_floor', params.get('pitch_floor', 75.0)),
+                                        'pitch_ceiling': item.get('pitch_ceiling', params.get('pitch_ceiling', 600.0)),
+                                        'voicing_threshold': item.get('voicing_threshold', params.get('voicing_threshold', 0.25)),
+                                    }
                                 else:
-                                    line_parts.append("")
-                        fill_count = max_syls - len(r['syl_data'])
-                        for _ in range(fill_count):
-                            line_parts.append("")
-                            for _ in range(num_points): line_parts.append("")
-                        f_out.write("\t".join(line_parts) + "\n")
-                        global_idx += 1
+                                    f0_params = self._get_item_f0_export_params(item)
+                                txt_data = get_export_text_for_item(item, global_idx, params['pts'], **f0_params)
+                            f.write(txt_data)
+                            global_idx += 1
 
-    def _export_txt(self, out_file, tree_structure=None):
-        is_continuous = (self.num_rule_var.get() == "continuous")
-        if tree_structure is None: tree_structure = self._get_all_items_by_group()
+    def _collect_group_avg_data(self, tree_structure=None, items_dict=None, snapshot=None, cancel_event=None, progress_callback=None):
+        _check_export_cancelled(cancel_event)
+        items_map = items_dict if items_dict is not None else (snapshot.items_dict if snapshot is not None else self.items)
+        params = snapshot.app_state_params if snapshot is not None else self.app_state_params
+        num_points = params['pts']
+        if tree_structure is None:
+            tree_structure = snapshot.tree_structure if snapshot is not None else self._get_all_items_by_group()
 
-        mode = getattr(self, 'app_state_params', {}).get('analysis_mode', 'f0')
-
-        with open(out_file, "w", encoding="utf-8-sig") as f:
-            global_idx = 1
-            for grp_name, children in tree_structure:
-                if not is_continuous: global_idx = 1
-                if grp_name and grp_name.strip() and grp_name not in ("未分组", "导入内容"):
-                    f.write(f"{grp_name}\n")
-                for child in children:
-                    item = self.items[child]
-                    if item['start'] is not None:
-                        item_mode = self._get_item_analysis_mode(item)
-                        if item_mode == 'formant':
-                            from modules.data_utils import get_formant_export_text_for_item
-                            txt_data = get_formant_export_text_for_item(item, global_idx, self.app_state_params['pts'])
-                        else:
-                            f0_params = self._get_item_f0_export_params(item)
-                            txt_data = get_export_text_for_item(item, global_idx, self.app_state_params['pts'], **f0_params)
-                        f.write(txt_data)
-                        global_idx += 1
-
-    def _collect_group_avg_data(self, tree_structure=None):
-        num_points = self.app_state_params['pts']
-        if tree_structure is None: tree_structure = self._get_all_items_by_group()
-
+        total_items = sum(len(children) for _, children in tree_structure)
+        processed_items = 0
         max_syls = 1
         dict_data = {}
         for grp_name, children in tree_structure:
+            _check_export_cancelled(cancel_event)
             for child in children:
-                lbl = self.items[child].get('label', '')
+                _check_export_cancelled(cancel_event)
+                item = items_map[child]
+                lbl = item.get('label', '')
                 if len(lbl) > max_syls: max_syls = len(lbl)
-                item = self.items[child]
                 self._ensure_item_loaded(item)
+                processed_items += 1
+                if progress_callback is not None and total_items > 0:
+                    progress_callback(0.8 * (processed_items / total_items), f"正在汇总绘图数据 ({processed_items}/{total_items})...")
                 if not item.get('snd') or (not item.get('pitch') and not item.get('pitch_data')):
                     continue
                 total_dur, syl_data = self._extract_syl_data(item, num_points)
@@ -1073,23 +1831,38 @@ class TreeExportMixin:
 
         return result, max_syls
 
-    def _export_line_chart(self, out_file, tree_structure=None):
-        data, max_syls = self._collect_group_avg_data(tree_structure=tree_structure)
-        if not data: return messagebox.showwarning("提示", "没有有效数据可供绘图。")
-        self._draw_line_chart(data, max_syls, out_file)
+    def _export_line_chart(self, out_file, tree_structure=None, items_dict=None, snapshot=None, cancel_event=None, progress_callback=None):
+        data, max_syls = self._collect_group_avg_data(
+            tree_structure=tree_structure,
+            items_dict=items_dict,
+            snapshot=snapshot,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
+        )
+        if not data:
+            if snapshot is not None:
+                raise ProjectExportWarning("没有有效数据可供绘图。")
+            return messagebox.showwarning("提示", "没有有效数据可供绘图。")
+        num_points = snapshot.app_state_params['pts'] if snapshot is not None else self.app_state_params['pts']
+        if progress_callback is not None:
+            progress_callback(0.9, "正在绘制折线图...")
+        self._draw_line_chart(data, max_syls, out_file, num_points=num_points, cancel_event=cancel_event)
 
-    def _draw_line_chart(self, data, max_syls, out_file):
-        num_points = self.app_state_params['pts']
-        plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei', 'Arial Unicode MS']
-        plt.rcParams['axes.unicode_minus'] = False
+    def _draw_line_chart(self, data, max_syls, out_file, num_points=None, cancel_event=None):
+        _check_export_cancelled(cancel_event)
+        if num_points is None:
+            num_points = self.app_state_params['pts']
 
-        fig, ax = plt.subplots(figsize=(6 + 4 * max_syls, 6))
+        fig = Figure(figsize=(6 + 4 * max_syls, 6))
+        FigureCanvasAgg(fig)
+        ax = fig.add_subplot(111)
         total_points = max_syls * num_points
         x_vals = list(range(1, total_points + 1))
 
         colors = ['#2563EB', '#DC2626', '#16A34A', '#9333EA', '#EA580C', '#0891B2', '#CA8A04', '#6366F1']
 
         for i, (name, t_vals) in enumerate(data.items()):
+            _check_export_cancelled(cancel_event)
             color = colors[i % len(colors)]
             label_added = False
             for k in range(max_syls):
@@ -1125,28 +1898,55 @@ class TreeExportMixin:
         ax.legend(loc='best', fontsize=10)
         ax.grid(True, alpha=0.3)
 
+        _check_export_cancelled(cancel_event)
         fig.tight_layout()
-        fig.savefig(out_file, dpi=300, bbox_inches='tight')
-        plt.close(fig)
+        with _atomic_output_path(out_file) as tmp_out_file:
+            fig.savefig(tmp_out_file, dpi=300, bbox_inches='tight')
+        fig.clear()
 
-    def _export_line_chart_integrated(self, out_file, all_speakers):
-        num_points = self.app_state_params['pts']
+    def _export_line_chart_integrated(self, out_file, all_speakers, snapshot=None, cancel_event=None, progress_callback=None):
+        _check_export_cancelled(cancel_event)
+        params = snapshot.app_state_params if snapshot is not None else self.app_state_params
+        num_points = params['pts']
         max_syls = 1
         aggregated_t_sums = {}
         aggregated_t_counts = {}
 
+        speaker_structs = []
+        total_items = 0
         for speaker in all_speakers:
-            s_struct = self._get_items_by_group_for_dict(speaker.items)
-            orig_items = self.items
-            self.items = speaker.items
+            s_struct = getattr(speaker, 'tree_structure', None)
+            if s_struct is None:
+                s_struct = self._get_items_by_group_for_dict(speaker.items)
+            speaker_structs.append((speaker, s_struct))
+            for _, children in s_struct:
+                total_items += len(children)
+
+        processed_items = 0
+        for speaker, s_struct in speaker_structs:
+            _check_export_cancelled(cancel_event)
+            s_items = speaker.items
+            if snapshot is not None:
+                s_long_snd = speaker.pending_long_snd if getattr(speaker, 'pending_long_snd', None) is not None else snapshot.app_long_sound
+                self._set_project_export_runtime(
+                    app_state_params=params,
+                    long_snd=s_long_snd,
+                    cancel_event=cancel_event,
+                    progress_callback=progress_callback,
+                )
 
             dict_data = {}
             for grp_name, children in s_struct:
+                _check_export_cancelled(cancel_event)
                 for child in children:
-                    item = self.items[child]
+                    _check_export_cancelled(cancel_event)
+                    item = s_items[child]
                     lbl = item.get('label', '')
                     if len(lbl) > max_syls: max_syls = len(lbl)
                     self._ensure_item_loaded(item)
+                    processed_items += 1
+                    if progress_callback is not None and total_items > 0:
+                        progress_callback(0.8 * (processed_items / total_items), f"正在处理 {speaker.name} ({processed_items}/{total_items})...")
                     if not item.get('snd') or (not item.get('pitch') and not item.get('pitch_data')):
                         continue
                     total_dur, syl_data = self._extract_syl_data(item, num_points)
@@ -1186,8 +1986,6 @@ class TreeExportMixin:
                                 aggregated_t_sums[grp][k][i] += t_val
                                 aggregated_t_counts[grp][k][i] += 1
 
-            self.items = orig_items
-
         data = {}
         for grp in aggregated_t_sums:
             flat_t_vals = []
@@ -1200,8 +1998,13 @@ class TreeExportMixin:
                         flat_t_vals.append(None)
             data[grp] = flat_t_vals
 
-        if not data: return messagebox.showwarning("提示", "没有有效数据可供绘图。")
-        self._draw_line_chart(data, max_syls, out_file)
+        if not data:
+            if snapshot is not None:
+                raise ProjectExportWarning("没有有效数据可供绘图。")
+            return messagebox.showwarning("提示", "没有有效数据可供绘图。")
+        if progress_callback is not None:
+            progress_callback(0.9, "正在绘制整合折线图...")
+        self._draw_line_chart(data, max_syls, out_file, num_points=num_points, cancel_event=cancel_event)
 
     def _show_kde_params_dialog(self, mode='single', tree_structure=None, all_speakers=None):
         param_dlg = ctk.CTkToplevel(self.parent)
@@ -1324,34 +2127,31 @@ class TreeExportMixin:
                 'manual_max': m_max
             }
 
-            try:
-                if mode == 'single':
-                    success = self._export_kde_heatmap(out, tree_structure=tree_structure, params=params)
-                elif mode == 'separate':
-                    success = True
-                    used_names = set()
-                    for s in all_speakers:
-                        s_struct = self._get_items_by_group_for_dict(s.items)
-                        orig_items = self.items
-                        self.items = s.items
-                        try:
-                            if os.path.isdir(out):
-                                s_out = build_confined_export_path(out, s.name, suffix=".png", used_names=used_names)
-                            else:
-                                s_out = build_confined_prefixed_export_path(out, s.name, used_names=used_names)
+            snapshot = self._capture_project_export_snapshot(
+                tree_structure=tree_structure,
+                mode=mode,
+                all_speakers=all_speakers,
+            )
 
-                            ret = self._export_kde_heatmap(s_out, tree_structure=s_struct, params=params)
-                        finally:
-                            self.items = orig_items
-                        if not ret: success = False
-                else:
-                    success = self._export_kde_heatmap_integrated(out, all_speakers, params=params)
+            def task(cancel_event, report_progress):
+                return self._run_project_export_job(
+                    snapshot=snapshot,
+                    format_mode='kde',
+                    mode=mode,
+                    out_path=out,
+                    kde_params=params,
+                    cancel_event=cancel_event,
+                    progress_callback=report_progress,
+                )
 
-                if success:
-                    messagebox.showinfo("成功", f"热力图已导出至:\n{out}")
-            except Exception as e:
-                err_parent = param_dlg if (param_dlg and param_dlg.winfo_exists()) else self.parent
-                show_error_dialog("导出热力图", e, parent=err_parent, logger_name=__name__)
+            dlg_title = "正在导出整合热力图" if mode == 'integrated' else "正在导出热力图"
+            self._start_async_project_export(
+                task,
+                title=dlg_title,
+                success_message=f"热力图已导出至:\n{out}",
+                initial_message="正在处理数据，请稍候...",
+                error_prefix="导出热力图失败: ",
+            )
 
         btn_frame = ctk.CTkFrame(param_dlg, fg_color="transparent")
         btn_frame.pack(side=tk.BOTTOM, pady=(15, 25))
@@ -1359,30 +2159,27 @@ class TreeExportMixin:
         ctk.CTkButton(btn_frame, text="取消", width=90, corner_radius=14, fg_color=("#E5E7EB", "#374151"), text_color=("#374151", "#D1D5DB"), hover_color=("#D1D5DB", "#4B5563"), command=param_dlg.destroy).pack(side=tk.LEFT, padx=10)
         ctk.CTkButton(btn_frame, text="确定并选择路径", width=120, corner_radius=14, command=on_confirm).pack(side=tk.LEFT, padx=10)
 
-    def _draw_kde_heatmap(self, group_norm_points, max_syls, out_file, prog_dlg, pbar, lbl_status, bw_method=0.15, cancel_event=None):
+    def _draw_kde_heatmap(self, group_norm_points, max_syls, out_file, prog_dlg=None, pbar=None, lbl_status=None, bw_method=0.15, cancel_event=None, progress_callback=None):
         import math
         from scipy.stats import gaussian_kde
-        plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei', 'Arial Unicode MS']
-        plt.rcParams['axes.unicode_minus'] = False
 
+        _check_export_cancelled(cancel_event)
         groups_with_data = [g for g in group_norm_points.keys() if len(group_norm_points[g][0]) > 0]
         n_groups = len(groups_with_data)
         if n_groups == 0:
-            prog_dlg.destroy()
-            return messagebox.showwarning("提示", "没有有效数据可供绘制热力图。")
+            raise ProjectExportWarning("没有有效数据可供绘制热力图。")
 
         n_cols = min(2, n_groups)
         n_rows = math.ceil(n_groups / n_cols)
-        fig, axes = plt.subplots(n_rows, n_cols, figsize=(5 * max_syls * n_cols, 5 * n_rows), squeeze=False, sharex=True, sharey=True)
+        fig = Figure(figsize=(5 * max_syls * n_cols, 5 * n_rows))
+        FigureCanvasAgg(fig)
+        axes = fig.subplots(n_rows, n_cols, squeeze=False, sharex=True, sharey=True)
         axes_flat = axes.flatten()
 
         for idx, grp_name in enumerate(groups_with_data):
-            if cancel_event is not None and cancel_event.is_set():
-                prog_dlg.destroy()
-                return False
-            lbl_status.configure(text=f"正在绘制 {grp_name} ({idx+1}/{n_groups})...")
-            pbar.set(0.8 + 0.2 * (idx / n_groups))
-            prog_dlg.update()
+            _check_export_cancelled(cancel_event)
+            if progress_callback is not None:
+                progress_callback(0.8 + 0.2 * (idx / n_groups), f"正在绘制 {grp_name} ({idx+1}/{n_groups})...")
 
             ax = axes_flat[idx]
             X_all, Y_all = group_norm_points[grp_name]
@@ -1411,8 +2208,7 @@ class TreeExportMixin:
                     levels = np.linspace(vmax * 0.05, vmax, 30)
                     ax.contourf(xi, yi, zi, levels=levels, cmap="YlOrRd", extend='neither')
             except Exception as e:
-                import logging
-                logging.getLogger(__name__).error(f"KDE drawing failed for {grp_name}: {e}")
+                logger.error(f"KDE drawing failed for {grp_name}: {e}")
 
             for k in range(1, max_syls):
                 ax.axvline(k * 100, color='gray', linestyle='--', alpha=0.8)
@@ -1433,60 +2229,43 @@ class TreeExportMixin:
 
         for idx in range(n_groups, len(axes_flat)): axes_flat[idx].set_visible(False)
 
+        _check_export_cancelled(cancel_event)
         fig.suptitle('词语时序密度热力图 (连读变调)', fontsize=20, fontweight='bold', y=1.05)
         fig.tight_layout()
-        fig.savefig(out_file, dpi=300, bbox_inches='tight')
-        plt.close(fig)
-        prog_dlg.destroy()
+        with _atomic_output_path(out_file) as tmp_out_file:
+            fig.savefig(tmp_out_file, dpi=300, bbox_inches='tight')
+        fig.clear()
         return True
 
-    def _export_kde_heatmap(self, out_file, tree_structure=None, params=None):
-        import os
-
+    def _export_kde_heatmap(self, out_file, tree_structure=None, params=None, items_dict=None, snapshot=None, cancel_event=None, progress_callback=None):
+        _check_export_cancelled(cancel_event)
+        items_map = items_dict if items_dict is not None else (snapshot.items_dict if snapshot is not None else self.items)
         if tree_structure is None:
-            tree_structure = self._get_all_items_by_group()
+            tree_structure = snapshot.tree_structure if snapshot is not None else self._get_all_items_by_group()
 
         N_DENSE = 100
         max_syls = 1
         aggregated_syl_contours = {}
 
-        prog_dlg = ctk.CTkToplevel(self.parent)
-        prog_dlg.title("正在导出热力图")
-        prog_dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        prog_dlg.geometry("300x130")
-        prog_dlg.attributes('-topmost', True)
-        prog_dlg.resizable(False, False)
-        prog_dlg.update_idletasks()
-        main_win = self.parent.winfo_toplevel()
-        prog_dlg.geometry(f"+{main_win.winfo_rootx() + (main_win.winfo_width() - 300) // 2}+{main_win.winfo_rooty() + (main_win.winfo_height() - 130) // 2}")
-
-        lbl_status = ctk.CTkLabel(prog_dlg, text="正在处理数据，请稍候...", font=self.font_main, text_color=("#374151", "#E5E7EB"))
-        lbl_status.pack(pady=(20, 5))
-        pbar = ctk.CTkProgressBar(prog_dlg, width=250)
-        pbar.pack()
-        pbar.set(0)
-        cancel_event = threading.Event()
-        ctk.CTkButton(prog_dlg, text="取消", width=80, corner_radius=14, fg_color=("#E5E7EB", "#374151"), text_color=("#374151", "#D1D5DB"), hover_color=("#D1D5DB", "#4B5563"), command=cancel_event.set).pack(pady=(8, 25))
-        prog_dlg.update()
-
-        pbar.set(0.2)
-        prog_dlg.update()
+        total_items = sum(len(children) for _, children in tree_structure)
+        processed_items = 0
+        if progress_callback is not None:
+            progress_callback(0.05, "正在处理数据，请稍候...")
 
         speaker_contours = {}
         for grp_name, children in tree_structure:
-            if cancel_event.is_set():
-                prog_dlg.destroy()
-                return False
+            _check_export_cancelled(cancel_event)
             speaker_contours[grp_name] = {}
             for child in children:
-                if cancel_event.is_set():
-                    prog_dlg.destroy()
-                    return False
-                item = self.items[child]
+                _check_export_cancelled(cancel_event)
+                item = items_map[child]
                 syls, bounds = self._get_syllables_and_bounds(item)
                 if syls:
                     max_syls = max(max_syls, len(syls))
                 self._ensure_item_loaded(item)
+                processed_items += 1
+                if progress_callback is not None and total_items > 0:
+                    progress_callback(0.05 + 0.60 * (processed_items / total_items), f"正在处理数据 ({processed_items}/{total_items})...")
                 if item.get('start') is None or not item.get('snd') or (not item.get('pitch') and not item.get('pitch_data')):
                     continue
 
@@ -1505,6 +2284,7 @@ class TreeExportMixin:
                     if k not in speaker_contours[grp_name]: speaker_contours[grp_name][k] = []
                     speaker_contours[grp_name][k].append(y_dense)
 
+        _check_export_cancelled(cancel_event)
         all_mean_vals = []
         for name, syls_dict in speaker_contours.items():
             for k, y_arrays in syls_dict.items():
@@ -1540,6 +2320,7 @@ class TreeExportMixin:
                 return 5 * (np.log(hz_val) - np.log(min_f0)) / (np.log(max_f0) - np.log(min_f0))
 
             for name, syls_dict in speaker_contours.items():
+                _check_export_cancelled(cancel_event)
                 if name not in aggregated_syl_contours: aggregated_syl_contours[name] = {}
                 for k, y_arrays in syls_dict.items():
                     if k not in aggregated_syl_contours[name]: aggregated_syl_contours[name][k] = []
@@ -1547,15 +2328,12 @@ class TreeExportMixin:
                         t_arr = [hz_to_5_scale_s(h) for h in y_arr]
                         aggregated_syl_contours[name][k].append(t_arr)
 
-        pbar.set(0.7)
-        lbl_status.configure(text="正在汇总数据...")
-        prog_dlg.update()
+        if progress_callback is not None:
+            progress_callback(0.7, "正在汇总数据...")
 
         group_norm_points = {}
         for name, syls_dict in aggregated_syl_contours.items():
-            if cancel_event.is_set():
-                prog_dlg.destroy()
-                return False
+            _check_export_cancelled(cancel_event)
             X_all, Y_all = [], []
             for k, y_arrays in syls_dict.items():
                 x_dense = np.linspace(k * 100, (k + 1) * 100, N_DENSE)
@@ -1566,62 +2344,53 @@ class TreeExportMixin:
                     Y_all.extend(y_arr[valid].tolist())
             group_norm_points[name] = (np.array(X_all), np.array(Y_all))
 
-        pbar.set(0.8)
-        prog_dlg.update()
+        if progress_callback is not None:
+            progress_callback(0.8, "正在绘制热力图...")
 
         bw_method = params.get('bw_method', 0.15) if params else 0.15
-        return self._draw_kde_heatmap(group_norm_points, max_syls, out_file, prog_dlg, pbar, lbl_status, bw_method=bw_method, cancel_event=cancel_event)
+        return self._draw_kde_heatmap(
+            group_norm_points,
+            max_syls,
+            out_file,
+            bw_method=bw_method,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
+        )
 
-    def _export_kde_heatmap_integrated(self, out_file, all_speakers, params=None):
+    def _export_kde_heatmap_integrated(self, out_file, all_speakers, params=None, snapshot=None, cancel_event=None, progress_callback=None):
+        _check_export_cancelled(cancel_event)
         N_DENSE = 100
         max_syls = 1
         aggregated_syl_contours = {}
 
-        prog_dlg = ctk.CTkToplevel(self.parent)
-        prog_dlg.title("正在导出整合热力图")
-        prog_dlg.configure(fg_color=("#FFFFFF", "#1A1D24"))
-        prog_dlg.geometry("300x130")
-        prog_dlg.attributes('-topmost', True)
-        prog_dlg.resizable(False, False)
-        prog_dlg.update_idletasks()
-        main_win = self.parent.winfo_toplevel()
-        prog_dlg.geometry(f"+{main_win.winfo_rootx() + (main_win.winfo_width() - 300) // 2}+{main_win.winfo_rooty() + (main_win.winfo_height() - 130) // 2}")
+        total_speakers = max(len(all_speakers), 1)
+        app_params = snapshot.app_state_params if snapshot is not None else self.app_state_params
 
-        lbl_status = ctk.CTkLabel(prog_dlg, text="正在处理数据，请稍候...", font=self.font_main, text_color=("#374151", "#E5E7EB"))
-        lbl_status.pack(pady=(20, 5))
-        pbar = ctk.CTkProgressBar(prog_dlg, width=250)
-        pbar.pack()
-        pbar.set(0)
-        cancel_event = threading.Event()
-        ctk.CTkButton(prog_dlg, text="取消", width=80, corner_radius=14, fg_color=("#E5E7EB", "#374151"), text_color=("#374151", "#D1D5DB"), hover_color=("#D1D5DB", "#4B5563"), command=cancel_event.set).pack(pady=(8, 25))
-        prog_dlg.update()
-
-        total_speakers = len(all_speakers)
         for s_idx, speaker in enumerate(all_speakers):
-            if cancel_event.is_set():
-                prog_dlg.destroy()
-                return False
-            lbl_status.configure(text=f"正在处理 {speaker.name} ({s_idx+1}/{total_speakers})...")
-            pbar.set(0.6 * (s_idx / total_speakers))
-            prog_dlg.update()
+            _check_export_cancelled(cancel_event)
+            if progress_callback is not None:
+                progress_callback(0.6 * (s_idx / total_speakers), f"正在处理 {speaker.name} ({s_idx+1}/{total_speakers})...")
 
-            s_struct = self._get_items_by_group_for_dict(speaker.items)
-            orig_items = self.items
-            self.items = speaker.items
+            s_struct = getattr(speaker, 'tree_structure', None)
+            if s_struct is None:
+                s_struct = self._get_items_by_group_for_dict(speaker.items)
+            s_items = speaker.items
+            if snapshot is not None:
+                s_long_snd = speaker.pending_long_snd if getattr(speaker, 'pending_long_snd', None) is not None else snapshot.app_long_sound
+                self._set_project_export_runtime(
+                    app_state_params=app_params,
+                    long_snd=s_long_snd,
+                    cancel_event=cancel_event,
+                    progress_callback=progress_callback,
+                )
 
             speaker_contours = {}
             for grp_name, children in s_struct:
-                if cancel_event.is_set():
-                    self.items = orig_items
-                    prog_dlg.destroy()
-                    return False
+                _check_export_cancelled(cancel_event)
                 speaker_contours[grp_name] = {}
                 for child in children:
-                    if cancel_event.is_set():
-                        self.items = orig_items
-                        prog_dlg.destroy()
-                        return False
-                    item = self.items[child]
+                    _check_export_cancelled(cancel_event)
+                    item = s_items[child]
                     syls, bounds = self._get_syllables_and_bounds(item)
                     if syls:
                         max_syls = max(max_syls, len(syls))
@@ -1649,11 +2418,10 @@ class TreeExportMixin:
                 for k, y_arrays in syls_dict.items():
                     if k not in aggregated_syl_contours[name]: aggregated_syl_contours[name][k] = []
                     aggregated_syl_contours[name][k].extend(y_arrays)
-            self.items = orig_items
 
-        pbar.set(0.7)
-        lbl_status.configure(text="正在汇总数据...")
-        prog_dlg.update()
+        _check_export_cancelled(cancel_event)
+        if progress_callback is not None:
+            progress_callback(0.7, "正在汇总数据...")
 
         all_hz_vals = []
         for syls_dict in aggregated_syl_contours.values():
@@ -1684,6 +2452,7 @@ class TreeExportMixin:
                 max_f0 = max(all_hz_vals)
 
             for name, syls_dict in aggregated_syl_contours.items():
+                _check_export_cancelled(cancel_event)
                 for k, y_arrays in syls_dict.items():
                     normalized_arrays = []
                     for y_arr in y_arrays:
@@ -1700,9 +2469,7 @@ class TreeExportMixin:
 
         group_norm_points = {}
         for name, syls_dict in aggregated_syl_contours.items():
-            if cancel_event.is_set():
-                prog_dlg.destroy()
-                return False
+            _check_export_cancelled(cancel_event)
             X_all, Y_all = [], []
             for k, y_arrays in syls_dict.items():
                 x_dense = np.linspace(k * 100, (k + 1) * 100, N_DENSE)
@@ -1713,27 +2480,39 @@ class TreeExportMixin:
                     Y_all.extend(y_arr[valid].tolist())
             group_norm_points[name] = (np.array(X_all), np.array(Y_all))
 
-        pbar.set(0.8)
-        prog_dlg.update()
+        if progress_callback is not None:
+            progress_callback(0.8, "正在绘制热力图...")
 
         bw_method = params.get('bw_method', 0.15) if params else 0.15
-        return self._draw_kde_heatmap(group_norm_points, max_syls, out_file, prog_dlg, pbar, lbl_status, bw_method=bw_method, cancel_event=cancel_event)
+        return self._draw_kde_heatmap(
+            group_norm_points,
+            max_syls,
+            out_file,
+            bw_method=bw_method,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
+        )
 
 
-    def _export_textgrid_long(self, out_file, tree_structure=None):
+    def _export_textgrid_long(self, out_file, tree_structure=None, items_dict=None, snapshot=None, cancel_event=None, progress_callback=None):
         import textgrid
-        if tree_structure is None: tree_structure = self._get_all_items_by_group()
+        _check_export_cancelled(cancel_event)
+        items_map = items_dict if items_dict is not None else (snapshot.items_dict if snapshot is not None else self.items)
+        if tree_structure is None:
+            tree_structure = snapshot.tree_structure if snapshot is not None else self._get_all_items_by_group()
 
         max_time = 0
-        if self.app and getattr(self.app, 'pending_long_snd', None):
+        pending_long_snd = snapshot.app_pending_long_snd if snapshot is not None else (getattr(self.app, 'pending_long_snd', None) if self.app else None)
+        if pending_long_snd:
             try:
-                max_time = self.app.pending_long_snd.get_total_duration()
+                max_time = pending_long_snd.get_total_duration()
             except Exception:
                 pass
 
         for grp_name, children in tree_structure:
+            _check_export_cancelled(cancel_event)
             for child in children:
-                item = self.items[child]
+                item = items_map[child]
                 if item.get('end') is not None and item['end'] > max_time:
                     max_time = item['end']
 
@@ -1754,15 +2533,20 @@ class TreeExportMixin:
         flat_items = []
         item_to_group = {}
         for grp_name, children in tree_structure:
+            _check_export_cancelled(cancel_event)
             for child in children:
-                item = self.items[child]
+                item = items_map[child]
                 if item.get('start') is not None and item.get('end') is not None:
                     flat_items.append(item)
                     item_to_group[id(item)] = grp_name
 
         flat_items.sort(key=lambda x: x['start'])
 
-        for item in flat_items:
+        total_items = len(flat_items)
+        for idx, item in enumerate(flat_items):
+            _check_export_cancelled(cancel_event)
+            if progress_callback is not None and total_items > 0:
+                progress_callback((idx + 1) / total_items, f"正在生成 TextGrid ({idx + 1}/{total_items})...")
             t_s, t_e = item['start'], item['end']
             t_s = min(t_s, max_time)
             t_e = min(t_e, max_time)
@@ -1838,19 +2622,25 @@ class TreeExportMixin:
         if has_chars:
             tg.append(char_tier)
 
-        tg.write(out_file)
+        _check_export_cancelled(cancel_event)
+        with _atomic_output_path(out_file) as tmp_out_file:
+            tg.write(tmp_out_file)
 
-    def _export_textgrid_batch(self, out_dir, tree_structure=None):
+    def _export_textgrid_batch(self, out_dir, tree_structure=None, items_dict=None, snapshot=None, cancel_event=None, progress_callback=None):
         import textgrid
         import os
-        if tree_structure is None: tree_structure = self._get_all_items_by_group()
+        _check_export_cancelled(cancel_event)
+        items_map = items_dict if items_dict is not None else (snapshot.items_dict if snapshot is not None else self.items)
+        if tree_structure is None:
+            tree_structure = snapshot.tree_structure if snapshot is not None else self._get_all_items_by_group()
 
         # Group items by source file path
         path_to_items = {}
         item_to_group = {}
         for grp_name, children in tree_structure:
+            _check_export_cancelled(cancel_event)
             for child in children:
-                item = self.items[child]
+                item = items_map[child]
                 item_to_group[id(item)] = grp_name
                 if item.get('path'):
                     path = item['path']
@@ -1862,7 +2652,11 @@ class TreeExportMixin:
         os.makedirs(out_subdir, exist_ok=True)
 
         used_stems = {}
-        for path, items in path_to_items.items():
+        total_files = len(path_to_items)
+        for file_idx, (path, items) in enumerate(path_to_items.items()):
+            _check_export_cancelled(cancel_event)
+            if progress_callback is not None and total_files > 0:
+                progress_callback((file_idx + 1) / total_files, f"正在导出 TextGrid ({file_idx + 1}/{total_files})...")
             base_name = make_textgrid_export_stem(path, items[0].get('label', '') if items else '')
             stem_count = used_stems.get(base_name, 0) + 1
             used_stems[base_name] = stem_count
@@ -1896,6 +2690,7 @@ class TreeExportMixin:
             has_chars = False
 
             for item in items:
+                _check_export_cancelled(cancel_event)
                 if item.get('start') is None or item.get('end') is None: continue
                 t_s, t_e = item['start'], item['end']
                 t_s = min(t_s, max_time)
@@ -1972,16 +2767,22 @@ class TreeExportMixin:
             if has_chars:
                 tg.append(char_tier)
 
-            tg.write(tg_path)
+            _check_export_cancelled(cancel_event)
+            with _atomic_output_path(tg_path) as tmp_tg_path:
+                tg.write(tmp_tg_path)
 
-    def _export_praat_collection(self, out_file, tree_structure=None, speaker=None):
+    def _export_praat_collection(self, out_file, tree_structure=None, speaker=None, items_dict=None, snapshot=None, cancel_event=None, progress_callback=None):
         from modules.export_service import export_speaker_to_praat_collection
+        _check_export_cancelled(cancel_event)
+        items_map = items_dict if items_dict is not None else (snapshot.items_dict if snapshot is not None else self.items)
         if tree_structure is None:
-            tree_structure = self._get_all_items_by_group()
+            tree_structure = snapshot.tree_structure if snapshot is not None else self._get_all_items_by_group()
 
         is_batch = False
         if speaker is not None and getattr(speaker, 'tab_mode', None):
             is_batch = (speaker.tab_mode == "多条独立音频")
+        elif snapshot is not None:
+            is_batch = snapshot.is_batch_mode
         elif self.app and hasattr(self.app, 'tabview'):
             is_batch = (self.app.tabview.get() == "多条独立音频")
         elif hasattr(self.parent, 'tabview'):
@@ -1990,50 +2791,102 @@ class TreeExportMixin:
         long_snd = None
         if speaker is not None and getattr(speaker, 'pending_long_snd', None) is not None:
             long_snd = speaker.pending_long_snd
+        elif snapshot is not None:
+            long_snd = snapshot.app_long_sound
         elif self.app:
             long_snd = getattr(self.app, 'long_sound', None) or getattr(self.app, 'pending_long_snd', None)
 
-        default_ceiling = float(self.app_state_params.get('pitch_ceiling', 600.0))
+        params = snapshot.app_state_params if snapshot is not None else self.app_state_params
+        default_ceiling = float(params.get('pitch_ceiling', 600.0))
         spk_name = getattr(speaker, 'name', '') if speaker is not None else ''
-        export_speaker_to_praat_collection(
-            out_path=out_file,
-            items_dict=self.items,
-            tree_structure=tree_structure,
-            is_batch_mode=is_batch,
-            long_snd=long_snd,
-            speaker_name=spk_name,
-            ensure_loaded_fn=self._ensure_item_loaded,
-            default_ceiling=default_ceiling,
-            binary=True,
-        )
 
-    def _export_praat_collection_integrated(self, out_file, all_speakers):
-        from modules.export_service import build_speaker_collection_objects, write_praat_collection
-        all_objects = []
-        default_ceiling = float(self.app_state_params.get('pitch_ceiling', 600.0))
-        orig_items = self.items
+        total_items = sum(len(children) for _, children in tree_structure)
+        loaded_count = [0]
+
+        def _ensure_loaded_with_cancel(item):
+            _check_export_cancelled(cancel_event)
+            self._ensure_item_loaded(item)
+            loaded_count[0] += 1
+            if progress_callback is not None and total_items > 0:
+                progress_callback(0.8 * (loaded_count[0] / total_items), f"正在构建 Praat 集合 ({loaded_count[0]}/{total_items})...")
+
         try:
-            for s in all_speakers:
-                self.items = s.items
+            with _atomic_output_path(out_file) as tmp_out_file:
+                export_speaker_to_praat_collection(
+                    out_path=tmp_out_file,
+                    items_dict=items_map,
+                    tree_structure=tree_structure,
+                    is_batch_mode=is_batch,
+                    long_snd=long_snd,
+                    speaker_name=spk_name,
+                    ensure_loaded_fn=_ensure_loaded_with_cancel,
+                    default_ceiling=default_ceiling,
+                    binary=True,
+                    cancel_event=cancel_event,
+                )
+        except PraatExportCancelled:
+            raise ProjectExportCancelled("导出已取消")
+
+    def _export_praat_collection_integrated(self, out_file, all_speakers, snapshot=None, cancel_event=None, progress_callback=None):
+        from modules.export_service import build_speaker_collection_objects, write_praat_collection
+        _check_export_cancelled(cancel_event)
+        all_objects = []
+        params = snapshot.app_state_params if snapshot is not None else self.app_state_params
+        default_ceiling = float(params.get('pitch_ceiling', 600.0))
+
+        speaker_structs = []
+        total_items = 0
+        for s in all_speakers:
+            s_struct = getattr(s, 'tree_structure', None)
+            if s_struct is None:
                 s_struct = self._get_items_by_group_for_dict(s.items)
+            speaker_structs.append((s, s_struct))
+            for _, children in s_struct:
+                total_items += len(children)
+
+        loaded_count = [0]
+        try:
+            for s, s_struct in speaker_structs:
+                _check_export_cancelled(cancel_event)
                 is_batch = (getattr(s, 'tab_mode', None) == "多条独立音频")
                 long_snd = getattr(s, 'pending_long_snd', None)
-                if long_snd is None and self.app:
-                    long_snd = getattr(self.app, 'long_sound', None) or getattr(self.app, 'pending_long_snd', None)
+                if long_snd is None:
+                    if snapshot is not None:
+                        long_snd = snapshot.app_long_sound
+                    elif self.app:
+                        long_snd = getattr(self.app, 'long_sound', None) or getattr(self.app, 'pending_long_snd', None)
+                if snapshot is not None:
+                    self._set_project_export_runtime(
+                        app_state_params=params,
+                        long_snd=long_snd,
+                        cancel_event=cancel_event,
+                        progress_callback=progress_callback,
+                    )
+
+                def _ensure_loaded_with_cancel(item, _spk_name=s.name):
+                    _check_export_cancelled(cancel_event)
+                    self._ensure_item_loaded(item)
+                    loaded_count[0] += 1
+                    if progress_callback is not None and total_items > 0:
+                        progress_callback(0.8 * (loaded_count[0] / total_items), f"正在处理 {_spk_name} ({loaded_count[0]}/{total_items})...")
+
                 objs = build_speaker_collection_objects(
                     items_dict=s.items,
                     tree_structure=s_struct,
                     is_batch_mode=is_batch,
                     long_snd=long_snd,
                     speaker_name=s.name,
-                    ensure_loaded_fn=self._ensure_item_loaded,
+                    ensure_loaded_fn=_ensure_loaded_with_cancel,
                     default_ceiling=default_ceiling,
+                    cancel_event=cancel_event,
                 )
                 all_objects.extend(objs)
-        finally:
-            self.items = orig_items
+        except PraatExportCancelled:
+            raise ProjectExportCancelled("导出已取消")
 
-        write_praat_collection(out_file, all_objects, binary=True)
+        _check_export_cancelled(cancel_event)
+        with _atomic_output_path(out_file) as tmp_out_file:
+            write_praat_collection(tmp_out_file, all_objects, binary=True)
 
     def _export_single_item_collection(self, real_iid):
         from modules.export_service import (
@@ -2041,13 +2894,16 @@ class TreeExportMixin:
             clean_praat_object_name,
             write_praat_collection,
         )
+        if self._is_project_export_running():
+            return messagebox.showwarning("提示", "已有导出任务正在进行，请稍候或先取消。")
         if self.app and hasattr(self.app, 'flush_eraser_changes'):
             self.app.flush_eraser_changes()
         item = self.items.get(real_iid)
         if not item:
             return
-        self._ensure_item_loaded(item)
-        default_name = f"{clean_praat_object_name(item.get('label', 'item'))}.Collection"
+        item = dict(item)
+        label = item.get('label', '')
+        default_name = f"{clean_praat_object_name(label or 'item')}.Collection"
         out_path = filedialog.asksaveasfilename(
             title="导出此项为 Praat 集合 (.Collection)",
             defaultextension=".Collection",
@@ -2056,17 +2912,40 @@ class TreeExportMixin:
         )
         if not out_path:
             return
-        try:
-            long_snd = getattr(self.app, 'long_sound', None) or getattr(self.app, 'pending_long_snd', None) if self.app else None
-            default_ceiling = float(item.get('pitch_ceiling', self.app_state_params.get('pitch_ceiling', 600.0)))
-            objs = build_single_item_collection_objects(item, long_snd=long_snd, default_ceiling=default_ceiling)
-            write_praat_collection(out_path, objs, binary=True)
-            messagebox.showinfo(
-                "成功",
-                f"词条【{item.get('label', '')}】已导出为 Praat 集合：\n{out_path}\n\n在 Praat 中打开即可查看其音频、三层标注与修补后的基频/共振峰。",
+
+        long_snd = getattr(self.app, 'long_sound', None) or getattr(self.app, 'pending_long_snd', None) if self.app else None
+        params_copy = dict(getattr(self, 'app_state_params', {}) or {})
+        default_ceiling = float(item.get('pitch_ceiling', params_copy.get('pitch_ceiling', 600.0)))
+
+        def task(cancel_event, report_progress):
+            self._set_project_export_runtime(
+                app_state_params=params_copy,
+                long_snd=long_snd,
+                cancel_event=cancel_event,
+                progress_callback=report_progress,
             )
-        except Exception as e:
-            show_error_dialog("导出 Praat 集合", e, parent=self.parent, logger_name=__name__)
+            try:
+                _check_export_cancelled(cancel_event)
+                report_progress(0.2, f"正在加载 {label}...")
+                self._ensure_item_loaded(item)
+                _check_export_cancelled(cancel_event)
+                report_progress(0.6, "正在构建 Praat 集合...")
+                objs = build_single_item_collection_objects(item, long_snd=long_snd, default_ceiling=default_ceiling)
+                _check_export_cancelled(cancel_event)
+                with _atomic_output_path(out_path) as tmp_out_path:
+                    write_praat_collection(tmp_out_path, objs, binary=True)
+                report_progress(1.0, "导出完成")
+                return True
+            finally:
+                self._clear_project_export_runtime()
+
+        self._start_async_project_export(
+            task,
+            title="正在导出 Praat 集合",
+            success_message=f"词条【{label}】已导出为 Praat 集合:\n{out_path}\n\n在 Praat 中打开即可查看其音频、三层标注与修补后的基频/共振峰。",
+            initial_message=f"正在导出 {label}...",
+            error_prefix="导出 Praat 集合失败:\n",
+        )
 
     def _show_formant_export_menu(self, mode='single', all_speakers=None):
         dlg = ctk.CTkToplevel(self.parent)
@@ -2127,13 +3006,44 @@ class TreeExportMixin:
         btn_cancel.pack(fill=tk.X, padx=30, pady=(15, 30))
 
     def _export_formant_table_dialog(self, all_speakers):
+        if self._is_project_export_running():
+            return messagebox.showwarning("提示", "已有导出任务正在进行，请稍候或先取消。")
         path = filedialog.asksaveasfilename(
             defaultextension=".xlsx",
             filetypes=list(FILETYPES_EXCEL),
             title="保存共振峰数据表"
         )
         if path:
-            self._export_formant_table(path, all_speakers)
+            snapshot = self._capture_project_export_snapshot(mode='integrated', all_speakers=all_speakers)
+
+            def task(cancel_event, report_progress):
+                self._set_project_export_runtime(
+                    app_state_params=snapshot.app_state_params,
+                    long_snd=snapshot.app_long_sound,
+                    cancel_event=cancel_event,
+                    progress_callback=report_progress,
+                )
+                try:
+                    self._export_formant_table(
+                        path,
+                        snapshot.speakers,
+                        include_chart=False,
+                        show_popup=False,
+                        snapshot=snapshot,
+                        cancel_event=cancel_event,
+                        progress_callback=report_progress,
+                    )
+                    report_progress(1.0, "导出完成")
+                    return True
+                finally:
+                    self._clear_project_export_runtime()
+
+            self._start_async_project_export(
+                task,
+                title="正在导出共振峰数据表",
+                success_message=f"数据已成功导出至：\n{path}",
+                initial_message="正在导出共振峰数据，请稍候...",
+            )
 
     def _open_formant_visualization_dialog(self, mode, all_speakers):
         existing_dialog = getattr(self.app, 'active_chart_dialog', None)
@@ -2151,309 +3061,375 @@ class TreeExportMixin:
         from modules.acoustic_exporter import AcousticChartExportDialog
         AcousticChartExportDialog(self.parent, app=self.app, project_tree=self, mode=mode, all_speakers=all_speakers)
 
-    def _export_formant_table(self, out_file, all_speakers=None, include_chart=False, show_popup=True):
+    def _export_formant_table(self, out_file, all_speakers=None, include_chart=False, show_popup=True, snapshot=None, cancel_event=None, progress_callback=None):
         try:
             import xlsxwriter
         except ImportError:
+            if snapshot is not None:
+                raise RuntimeError("缺少 xlsxwriter 库，请先安装：pip install xlsxwriter")
             messagebox.showerror("错误", "缺少 xlsxwriter 库，请先安装：pip install xlsxwriter")
             return
 
+        _check_export_cancelled(cancel_event)
         if all_speakers is None:
-            all_speakers = [self.app.speaker_manager.get_active_speaker()]
+            if snapshot is not None:
+                all_speakers = snapshot.speakers
+            else:
+                all_speakers = [self.app.speaker_manager.get_active_speaker()]
 
-        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, create_safe_workbook
-        workbook = create_safe_workbook(out_file)
-        style = ExcelStyleManager(workbook)
+        show_f3 = snapshot.show_f3 if snapshot is not None else bool(self.app.last_params.get("show_f3", False))
+        is_continuous = snapshot.is_continuous if snapshot is not None else (self.num_rule_var.get() == "continuous")
+        params = snapshot.app_state_params if snapshot is not None else self.app_state_params
+        pts = int(params.get('pts', 11))
+        strategy = params.get('formant_sample_strategy', '整段11点')
 
-        ws_data = workbook.add_worksheet("提取数据")
-        ws_analysis = workbook.add_worksheet("分析图表")
-        ws_raw = workbook.add_worksheet("原始数据")
+        total_items = sum(
+            1 for spk in all_speakers for _, item in spk.items.items() if not item.get('is_excluded', False)
+        )
+        processed_items = 0
 
-        # ══════════ Sheet 1: 提取数据 ══════════
-        show_f3 = bool(self.app.last_params.get("show_f3", False))
-        data_headers = ["发音人", "组别", "编号", "词语", "音节序号", "音节", "时间点序号", "时间(s)", "F1(Hz)", "F2(Hz)"]
-        if show_f3:
-            data_headers.append("F3(Hz)")
-        for col, h in enumerate(data_headers):
-            ws_data.write(0, col, h, style.header_fmt)
+        with _atomic_output_path(out_file) as tmp_out_file:
+            from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, create_safe_workbook
+            workbook = create_safe_workbook(tmp_out_file)
+            closed = False
+            try:
+                style = ExcelStyleManager(workbook)
 
-        data_row = 1
-        formant_sample_rows = []
-        group_char_pairs = []  # 有序的 (组别, 音节) 唯一列表 —— 用于分析图表页
-        seen_pairs = set()
-        raw_formant_entries = []  # 收集原始帧数据入口信息
+                ws_data = workbook.add_worksheet("提取数据")
+                ws_analysis = workbook.add_worksheet("分析图表")
+                ws_raw = workbook.add_worksheet("原始数据")
 
-        for spk in all_speakers:
-            is_continuous = (self.num_rule_var.get() == "continuous")
-            pts = int(self.app_state_params.get('pts', 11))
-            strategy = self.app_state_params.get('formant_sample_strategy', '整段11点')
+                # ══════════ Sheet 1: 提取数据 ══════════
+                data_headers = ["发音人", "组别", "编号", "词语", "音节序号", "音节", "时间点序号", "时间(s)", "F1(Hz)", "F2(Hz)"]
+                if show_f3:
+                    data_headers.append("F3(Hz)")
+                for col, h in enumerate(data_headers):
+                    ws_data.write(0, col, h, style.header_fmt)
 
-            groups = {}
-            for item_id, item in spk.items.items():
-                if item.get('is_excluded', False):
-                    continue
-                g = item.get('group', '导入内容')
-                if g not in groups:
-                    groups[g] = []
-                groups[g].append(item)
+                data_row = 1
+                formant_sample_rows = []
+                group_char_pairs = []  # 有序的 (组别, 音节) 唯一列表 —— 用于分析图表页
+                seen_pairs = set()
+                raw_formant_entries = []  # 收集原始帧数据入口信息
 
-            from modules.data_utils import clean_str, get_item_syllable_bounds, sample_formant_points_by_bounds, split_into_syllables
-            sorted_groups = sorted(groups.keys(), key=clean_str)
+                for spk in all_speakers:
+                    _check_export_cancelled(cancel_event)
+                    if snapshot is not None:
+                        s_long_snd = spk.pending_long_snd if getattr(spk, 'pending_long_snd', None) is not None else snapshot.app_long_sound
+                        self._set_project_export_runtime(
+                            app_state_params=params,
+                            long_snd=s_long_snd,
+                            cancel_event=cancel_event,
+                            progress_callback=progress_callback,
+                        )
 
-            global_idx = 1
-            for grp_name in sorted_groups:
-                if not is_continuous:
+                    groups = {}
+                    for item_id, item in spk.items.items():
+                        if item.get('is_excluded', False):
+                            continue
+                        g = item.get('group', '导入内容')
+                        if g not in groups:
+                            groups[g] = []
+                        groups[g].append(item)
+
+                    from modules.data_utils import clean_str, get_item_syllable_bounds, sample_formant_points_by_bounds, split_into_syllables
+                    sorted_groups = sorted(groups.keys(), key=clean_str)
+
                     global_idx = 1
-                items_in_grp = groups[grp_name]
-                items_in_grp = sorted(items_in_grp, key=lambda x: clean_str(x.get('label', '')))
+                    for grp_name in sorted_groups:
+                        _check_export_cancelled(cancel_event)
+                        if not is_continuous:
+                            global_idx = 1
+                        items_in_grp = groups[grp_name]
+                        items_in_grp = sorted(items_in_grp, key=lambda x: clean_str(x.get('label', '')))
 
-                for item in items_in_grp:
-                    self._ensure_item_loaded(item)
-                    if not item.get('snd') or not item.get('formant_data'):
+                        for item in items_in_grp:
+                            _check_export_cancelled(cancel_event)
+                            self._ensure_item_loaded(item)
+                            processed_items += 1
+                            if progress_callback is not None and total_items > 0:
+                                progress_callback(0.8 * (processed_items / total_items), f"正在导出共振峰 ({processed_items}/{total_items})...")
+                            if not item.get('snd') or not item.get('formant_data'):
+                                continue
+
+                            bounds = get_item_syllable_bounds(item)
+                            syls = split_into_syllables(item.get('label', ''))
+                            from modules.data_utils import sample_formant_points_by_bounds_extended
+                            res_samp = sample_formant_points_by_bounds_extended(item, bounds, pts, strategy, include_f3=show_f3)
+                            preview_times = res_samp["times"]
+                            f1_vals = res_samp["f1"]
+                            f2_vals = res_samp["f2"]
+                            f3_vals = res_samp["f3"]
+
+                            # 记录原始帧数据入口
+                            raw_formant_entries.append({
+                                'speaker': spk.name,
+                                'group': grp_name,
+                                'index': global_idx,
+                                'item': item,
+                            })
+
+                            for idx_syl, (c_s, c_e) in enumerate(bounds):
+                                char = syls[idx_syl] if idx_syl < len(syls) else f"字{idx_syl+1}"
+                                flat_start = idx_syl * pts
+
+                                # 收集唯一的 (组别, 音节) 对
+                                pair_key = (grp_name, char)
+                                if pair_key not in seen_pairs:
+                                    seen_pairs.add(pair_key)
+                                    group_char_pairs.append(pair_key)
+
+                                for idx_pt in range(pts):
+                                    ws_data.write_string(data_row, 0, str(spk.name), style.text_center)
+                                    ws_data.write_string(data_row, 1, str(grp_name), style.text_center)
+                                    ws_data.write(data_row, 2, global_idx, style.int_fmt)
+                                    ws_data.write_string(data_row, 3, str(item.get('label', '')), style.text_left)
+                                    ws_data.write(data_row, 4, idx_syl + 1, style.int_fmt)
+                                    ws_data.write_string(data_row, 5, str(char), style.text_center)
+                                    ws_data.write(data_row, 6, idx_pt + 1, style.int_fmt)
+                                    ws_data.write(data_row, 7, round(preview_times[flat_start + idx_pt], 6), style.duration_fmt)
+
+                                    f1_v = f1_vals[flat_start + idx_pt]
+                                    f2_v = f2_vals[flat_start + idx_pt]
+
+                                    # 使用空单元格代替 "--"，以便分析图表页的公式能正确引用
+                                    if np.isnan(f1_v):
+                                        ws_data.write(data_row, 8, "", style.text_center)
+                                    else:
+                                        ws_data.write(data_row, 8, round(f1_v, 1), style.hz_fmt)
+
+                                    if np.isnan(f2_v):
+                                        ws_data.write(data_row, 9, "", style.text_center)
+                                    else:
+                                        ws_data.write(data_row, 9, round(f2_v, 1), style.hz_fmt)
+
+                                    sample_r = [
+                                        spk.name, grp_name, global_idx, item.get('label', ''),
+                                        idx_syl + 1, char, idx_pt + 1, round(preview_times[flat_start + idx_pt], 6),
+                                        round(f1_v, 1) if not np.isnan(f1_v) else "",
+                                        round(f2_v, 1) if not np.isnan(f2_v) else ""
+                                    ]
+
+                                    if show_f3:
+                                        f3_v = f3_vals[flat_start + idx_pt]
+                                        if np.isnan(f3_v):
+                                            ws_data.write(data_row, 10, "", style.text_center)
+                                            sample_r.append("")
+                                        else:
+                                            ws_data.write(data_row, 10, round(f3_v, 1), style.hz_fmt)
+                                            sample_r.append(round(f3_v, 1))
+
+                                    if len(formant_sample_rows) < 100:
+                                        formant_sample_rows.append(sample_r)
+
+                                    data_row += 1
+
+                            global_idx += 1
+
+                _check_export_cancelled(cancel_event)
+                ws_data.freeze_panes(1, 0)
+                ws_data.autofilter(0, 0, max(data_row - 1, 1), len(data_headers) - 1)
+                autofit_worksheet_columns(ws_data, data_headers, formant_sample_rows)
+
+                # ══════════ Sheet 2: 分析图表（全部通过 Excel 公式引用提取数据表） ══════════
+                last_data_row = data_row - 1  # 0-indexed
+                write_formant_analysis_sheet_with_formulas(
+                    workbook, ws_analysis, group_char_pairs, last_data_row,
+                    data_sheet_name='提取数据',
+                )
+
+                # ══════════ Sheet 3: 原始数据（逐帧共振峰帧数据） ══════════
+                raw_headers = [
+                    "发音人", "组别", "编号", "词语", "音节序号", "音节",
+                    "绝对时间(s)", "字内相对时间(s)", "F1(Hz)", "F2(Hz)"
+                ]
+                if show_f3:
+                    raw_headers.append("F3(Hz)")
+                raw_headers.append("状态")
+                for col, h in enumerate(raw_headers):
+                    ws_raw.write(0, col, h, style.header_fmt)
+
+                raw_row = 1
+                raw_sample_rows = []
+                for entry in raw_formant_entries:
+                    _check_export_cancelled(cancel_event)
+                    item = entry['item']
+                    f_data = item.get('formant_data')
+                    if not f_data or 'xs' not in f_data:
                         continue
+
+                    xs = f_data['xs']
+                    f1_arr = f_data.get('f1', np.array([]))
+                    f2_arr = f_data.get('f2', np.array([]))
 
                     bounds = get_item_syllable_bounds(item)
                     syls = split_into_syllables(item.get('label', ''))
-                    from modules.data_utils import sample_formant_points_by_bounds_extended
-                    res_samp = sample_formant_points_by_bounds_extended(item, bounds, pts, strategy, include_f3=show_f3)
-                    preview_times = res_samp["times"]
-                    f1_vals = res_samp["f1"]
-                    f2_vals = res_samp["f2"]
-                    f3_vals = res_samp["f3"]
 
-                    # 记录原始帧数据入口
-                    raw_formant_entries.append({
-                        'speaker': spk.name,
-                        'group': grp_name,
-                        'index': global_idx,
-                        'item': item,
-                    })
+                    f3_arr = f_data.get('f3') if show_f3 else None
+                    for syl_idx, (c_s, c_e) in enumerate(bounds):
+                        char = syls[syl_idx] if syl_idx < len(syls) else f"字{syl_idx+1}"
+                        mask = (xs >= c_s) & (xs <= c_e)
+                        indices = np.where(mask)[0]
 
-                    for idx_syl, (c_s, c_e) in enumerate(bounds):
-                        char = syls[idx_syl] if idx_syl < len(syls) else f"字{idx_syl+1}"
-                        flat_start = idx_syl * pts
-
-                        # 收集唯一的 (组别, 音节) 对
-                        pair_key = (grp_name, char)
-                        if pair_key not in seen_pairs:
-                            seen_pairs.add(pair_key)
-                            group_char_pairs.append(pair_key)
-
-                        for idx_pt in range(pts):
-                            ws_data.write_string(data_row, 0, str(spk.name), style.text_center)
-                            ws_data.write_string(data_row, 1, str(grp_name), style.text_center)
-                            ws_data.write(data_row, 2, global_idx, style.int_fmt)
-                            ws_data.write_string(data_row, 3, str(item.get('label', '')), style.text_left)
-                            ws_data.write(data_row, 4, idx_syl + 1, style.int_fmt)
-                            ws_data.write_string(data_row, 5, str(char), style.text_center)
-                            ws_data.write(data_row, 6, idx_pt + 1, style.int_fmt)
-                            ws_data.write(data_row, 7, round(preview_times[flat_start + idx_pt], 6), style.duration_fmt)
-
-                            f1_v = f1_vals[flat_start + idx_pt]
-                            f2_v = f2_vals[flat_start + idx_pt]
-
-                            # 使用空单元格代替 "--"，以便分析图表页的公式能正确引用
-                            if np.isnan(f1_v):
-                                ws_data.write(data_row, 8, "", style.text_center)
-                            else:
-                                ws_data.write(data_row, 8, round(f1_v, 1), style.hz_fmt)
-
-                            if np.isnan(f2_v):
-                                ws_data.write(data_row, 9, "", style.text_center)
-                            else:
-                                ws_data.write(data_row, 9, round(f2_v, 1), style.hz_fmt)
-
-                            sample_r = [
-                                spk.name, grp_name, global_idx, item.get('label', ''),
-                                idx_syl + 1, char, idx_pt + 1, round(preview_times[flat_start + idx_pt], 6),
-                                round(f1_v, 1) if not np.isnan(f1_v) else "",
-                                round(f2_v, 1) if not np.isnan(f2_v) else ""
-                            ]
-
+                        for frame_idx in indices:
+                            t = float(xs[frame_idx])
+                            f1 = float(f1_arr[frame_idx]) if frame_idx < len(f1_arr) and np.isfinite(f1_arr[frame_idx]) else 0.0
+                            f2 = float(f2_arr[frame_idx]) if frame_idx < len(f2_arr) and np.isfinite(f2_arr[frame_idx]) else 0.0
                             if show_f3:
-                                f3_v = f3_vals[flat_start + idx_pt]
-                                if np.isnan(f3_v):
-                                    ws_data.write(data_row, 10, "", style.text_center)
-                                    sample_r.append("")
-                                else:
-                                    ws_data.write(data_row, 10, round(f3_v, 1), style.hz_fmt)
-                                    sample_r.append(round(f3_v, 1))
+                                f3 = float(f3_arr[frame_idx]) if f3_arr is not None and frame_idx < len(f3_arr) and np.isfinite(f3_arr[frame_idx]) else 0.0
 
-                            if len(formant_sample_rows) < 100:
-                                formant_sample_rows.append(sample_r)
+                            status = "有效" if (f1 > 0 and f2 > 0 and f2 > f1) else "无效"
 
-                            data_row += 1
+                            ws_raw.write_string(raw_row, 0, str(entry['speaker']), style.text_center)
+                            ws_raw.write_string(raw_row, 1, str(entry['group']), style.text_center)
+                            ws_raw.write(raw_row, 2, entry['index'], style.int_fmt)
+                            ws_raw.write_string(raw_row, 3, str(item.get('label', '')), style.text_left)
+                            ws_raw.write(raw_row, 4, syl_idx + 1, style.int_fmt)
+                            ws_raw.write_string(raw_row, 5, str(char), style.text_center)
+                            ws_raw.write(raw_row, 6, round(t, 6), style.decimal6_fmt)
+                            ws_raw.write(raw_row, 7, round(t - c_s, 6), style.decimal6_fmt)
+                            ws_raw.write(raw_row, 8, round(f1, 1) if f1 > 0 else 0.0, style.hz_fmt)
+                            ws_raw.write(raw_row, 9, round(f2, 1) if f2 > 0 else 0.0, style.hz_fmt)
+                            if show_f3:
+                                ws_raw.write(raw_row, 10, round(f3, 1) if f3 > 0 else 0.0, style.hz_fmt)
+                                ws_raw.write(raw_row, 11, status, style.text_center)
+                            else:
+                                ws_raw.write(raw_row, 10, status, style.text_center)
 
-                    global_idx += 1
+                            if len(raw_sample_rows) < 100:
+                                raw_sample_rows.append([
+                                    entry['speaker'], entry['group'], entry['index'], item.get('label', ''),
+                                    syl_idx + 1, char, round(t, 6), round(t - c_s, 6),
+                                    round(f1, 1) if f1 > 0 else 0.0, round(f2, 1) if f2 > 0 else 0.0,
+                                    *( [round(f3, 1) if f3 > 0 else 0.0] if show_f3 else [] ),
+                                    status
+                                ])
+                            raw_row += 1
 
-        ws_data.freeze_panes(1, 0)
-        ws_data.autofilter(0, 0, max(data_row - 1, 1), len(data_headers) - 1)
-        autofit_worksheet_columns(ws_data, data_headers, formant_sample_rows)
+                ws_raw.freeze_panes(1, 0)
+                ws_raw.autofilter(0, 0, max(raw_row - 1, 1), len(raw_headers) - 1)
+                autofit_worksheet_columns(ws_raw, raw_headers, raw_sample_rows)
 
-        # ══════════ Sheet 2: 分析图表（全部通过 Excel 公式引用提取数据表） ══════════
-        last_data_row = data_row - 1  # 0-indexed
-        write_formant_analysis_sheet_with_formulas(
-            workbook, ws_analysis, group_char_pairs, last_data_row,
-            data_sheet_name='提取数据',
-        )
+                _check_export_cancelled(cancel_event)
+                workbook.close()
+                closed = True
+            finally:
+                if not closed:
+                    try:
+                        workbook.close()
+                    except Exception:
+                        pass
 
-        # ══════════ Sheet 3: 原始数据（逐帧共振峰帧数据） ══════════
-        raw_headers = [
-            "发音人", "组别", "编号", "词语", "音节序号", "音节",
-            "绝对时间(s)", "字内相对时间(s)", "F1(Hz)", "F2(Hz)"
-        ]
-        if show_f3:
-            raw_headers.append("F3(Hz)")
-        raw_headers.append("状态")
-        for col, h in enumerate(raw_headers):
-            ws_raw.write(0, col, h, style.header_fmt)
-
-        raw_row = 1
-        raw_sample_rows = []
-        for entry in raw_formant_entries:
-            item = entry['item']
-            f_data = item.get('formant_data')
-            if not f_data or 'xs' not in f_data:
-                continue
-
-            xs = f_data['xs']
-            f1_arr = f_data.get('f1', np.array([]))
-            f2_arr = f_data.get('f2', np.array([]))
-
-            bounds = get_item_syllable_bounds(item)
-            syls = split_into_syllables(item.get('label', ''))
-
-            f3_arr = f_data.get('f3') if show_f3 else None
-            for syl_idx, (c_s, c_e) in enumerate(bounds):
-                char = syls[syl_idx] if syl_idx < len(syls) else f"字{syl_idx+1}"
-                mask = (xs >= c_s) & (xs <= c_e)
-                indices = np.where(mask)[0]
-
-                for frame_idx in indices:
-                    t = float(xs[frame_idx])
-                    f1 = float(f1_arr[frame_idx]) if frame_idx < len(f1_arr) and np.isfinite(f1_arr[frame_idx]) else 0.0
-                    f2 = float(f2_arr[frame_idx]) if frame_idx < len(f2_arr) and np.isfinite(f2_arr[frame_idx]) else 0.0
-                    if show_f3:
-                        f3 = float(f3_arr[frame_idx]) if f3_arr is not None and frame_idx < len(f3_arr) and np.isfinite(f3_arr[frame_idx]) else 0.0
-
-                    status = "有效" if (f1 > 0 and f2 > 0 and f2 > f1) else "无效"
-
-                    ws_raw.write_string(raw_row, 0, str(entry['speaker']), style.text_center)
-                    ws_raw.write_string(raw_row, 1, str(entry['group']), style.text_center)
-                    ws_raw.write(raw_row, 2, entry['index'], style.int_fmt)
-                    ws_raw.write_string(raw_row, 3, str(item.get('label', '')), style.text_left)
-                    ws_raw.write(raw_row, 4, syl_idx + 1, style.int_fmt)
-                    ws_raw.write_string(raw_row, 5, str(char), style.text_center)
-                    ws_raw.write(raw_row, 6, round(t, 6), style.decimal6_fmt)
-                    ws_raw.write(raw_row, 7, round(t - c_s, 6), style.decimal6_fmt)
-                    ws_raw.write(raw_row, 8, round(f1, 1) if f1 > 0 else 0.0, style.hz_fmt)
-                    ws_raw.write(raw_row, 9, round(f2, 1) if f2 > 0 else 0.0, style.hz_fmt)
-                    if show_f3:
-                        ws_raw.write(raw_row, 10, round(f3, 1) if f3 > 0 else 0.0, style.hz_fmt)
-                        ws_raw.write(raw_row, 11, status, style.text_center)
-                    else:
-                        ws_raw.write(raw_row, 10, status, style.text_center)
-
-                    if len(raw_sample_rows) < 100:
-                        raw_sample_rows.append([
-                            entry['speaker'], entry['group'], entry['index'], item.get('label', ''),
-                            syl_idx + 1, char, round(t, 6), round(t - c_s, 6),
-                            round(f1, 1) if f1 > 0 else 0.0, round(f2, 1) if f2 > 0 else 0.0,
-                            *( [round(f3, 1) if f3 > 0 else 0.0] if show_f3 else [] ),
-                            status
-                        ])
-                    raw_row += 1
-
-        ws_raw.freeze_panes(1, 0)
-        ws_raw.autofilter(0, 0, max(raw_row - 1, 1), len(raw_headers) - 1)
-        autofit_worksheet_columns(ws_raw, raw_headers, raw_sample_rows)
-
-        workbook.close()
-
-        if show_popup:
+        if show_popup and snapshot is None:
             messagebox.showinfo("成功", f"数据已成功导出至：\n{out_file}")
 
-    def _export_formant_table_txt(self, out_file, all_speakers=None):
+    def _export_formant_table_txt(self, out_file, all_speakers=None, snapshot=None, cancel_event=None, progress_callback=None):
+        _check_export_cancelled(cancel_event)
         if all_speakers is None:
-            all_speakers = [self.app.speaker_manager.get_active_speaker()]
+            if snapshot is not None:
+                all_speakers = snapshot.speakers
+            else:
+                all_speakers = [self.app.speaker_manager.get_active_speaker()]
 
-        show_f3 = bool(self.app.last_params.get("show_f3", False))
-        with open(out_file, "w", encoding="utf-8-sig") as f:
-            raw_headers = ["发音人", "组别", "编号", "词语", "音节序号", "音节", "时间点序号", "时间(s)", "F1(Hz)", "F2(Hz)"]
-            if show_f3:
-                raw_headers.append("F3(Hz)")
-            f.write("\t".join(raw_headers) + "\n")
+        show_f3 = snapshot.show_f3 if snapshot is not None else bool(self.app.last_params.get("show_f3", False))
+        is_continuous = snapshot.is_continuous if snapshot is not None else (self.num_rule_var.get() == "continuous")
+        params = snapshot.app_state_params if snapshot is not None else self.app_state_params
+        pts = int(params.get('pts', 11))
+        strategy = params.get('formant_sample_strategy', '整段11点')
 
-            for spk in all_speakers:
-                is_continuous = (self.num_rule_var.get() == "continuous")
-                pts = int(self.app_state_params.get('pts', 11))
-                strategy = self.app_state_params.get('formant_sample_strategy', '整段11点')
+        total_items = sum(
+            1 for spk in all_speakers for _, item in spk.items.items() if not item.get('is_excluded', False)
+        )
+        processed_items = 0
 
-                groups = {}
-                for item_id, item in spk.items.items():
-                    if item.get('is_excluded', False):
-                        continue
-                    g = item.get('group', '导入内容')
-                    if g not in groups:
-                        groups[g] = []
-                    groups[g].append(item)
+        with _atomic_output_path(out_file) as tmp_out_file:
+            with open(tmp_out_file, "w", encoding="utf-8-sig") as f:
+                raw_headers = ["发音人", "组别", "编号", "词语", "音节序号", "音节", "时间点序号", "时间(s)", "F1(Hz)", "F2(Hz)"]
+                if show_f3:
+                    raw_headers.append("F3(Hz)")
+                f.write("\t".join(raw_headers) + "\n")
 
-                from modules.data_utils import clean_str, get_item_syllable_bounds, sample_formant_points_by_bounds, split_into_syllables
-                sorted_groups = sorted(groups.keys(), key=clean_str)
+                for spk in all_speakers:
+                    _check_export_cancelled(cancel_event)
+                    if snapshot is not None:
+                        s_long_snd = spk.pending_long_snd if getattr(spk, 'pending_long_snd', None) is not None else snapshot.app_long_sound
+                        self._set_project_export_runtime(
+                            app_state_params=params,
+                            long_snd=s_long_snd,
+                            cancel_event=cancel_event,
+                            progress_callback=progress_callback,
+                        )
 
-                global_idx = 1
-                for grp_name in sorted_groups:
-                    if not is_continuous:
-                        global_idx = 1
-                    items_in_grp = groups[grp_name]
-                    items_in_grp = sorted(items_in_grp, key=lambda x: clean_str(x.get('label', '')))
-
-                    for item in items_in_grp:
-                        self._ensure_item_loaded(item)
-                        if not item.get('snd') or not item.get('formant_data'):
+                    groups = {}
+                    for item_id, item in spk.items.items():
+                        if item.get('is_excluded', False):
                             continue
+                        g = item.get('group', '导入内容')
+                        if g not in groups:
+                            groups[g] = []
+                        groups[g].append(item)
 
-                        bounds = get_item_syllable_bounds(item)
-                        syls = split_into_syllables(item.get('label', ''))
-                        from modules.data_utils import sample_formant_points_by_bounds_extended
-                        res_samp = sample_formant_points_by_bounds_extended(item, bounds, pts, strategy, include_f3=show_f3)
-                        preview_times = res_samp["times"]
-                        f1_vals = res_samp["f1"]
-                        f2_vals = res_samp["f2"]
-                        f3_vals = res_samp["f3"]
+                    from modules.data_utils import clean_str, get_item_syllable_bounds, sample_formant_points_by_bounds, split_into_syllables
+                    sorted_groups = sorted(groups.keys(), key=clean_str)
 
-                        for idx_syl, (c_s, c_e) in enumerate(bounds):
-                            char = syls[idx_syl] if idx_syl < len(syls) else f"字{idx_syl+1}"
-                            flat_start = idx_syl * pts
-                            flat_end = flat_start + pts
+                    global_idx = 1
+                    for grp_name in sorted_groups:
+                        _check_export_cancelled(cancel_event)
+                        if not is_continuous:
+                            global_idx = 1
+                        items_in_grp = groups[grp_name]
+                        items_in_grp = sorted(items_in_grp, key=lambda x: clean_str(x.get('label', '')))
 
-                            f1_slice = f1_vals[flat_start:flat_end]
-                            f2_slice = f2_vals[flat_start:flat_end]
-                            f3_slice = f3_vals[flat_start:flat_end] if show_f3 else []
+                        for item in items_in_grp:
+                            _check_export_cancelled(cancel_event)
+                            self._ensure_item_loaded(item)
+                            processed_items += 1
+                            if progress_callback is not None and total_items > 0:
+                                progress_callback(processed_items / total_items, f"正在导出共振峰文本 ({processed_items}/{total_items})...")
+                            if not item.get('snd') or not item.get('formant_data'):
+                                continue
 
-                            for idx_pt in range(pts):
-                                f1_v = f1_slice[idx_pt]
-                                f2_v = f2_slice[idx_pt]
+                            bounds = get_item_syllable_bounds(item)
+                            syls = split_into_syllables(item.get('label', ''))
+                            from modules.data_utils import sample_formant_points_by_bounds_extended
+                            res_samp = sample_formant_points_by_bounds_extended(item, bounds, pts, strategy, include_f3=show_f3)
+                            preview_times = res_samp["times"]
+                            f1_vals = res_samp["f1"]
+                            f2_vals = res_samp["f2"]
+                            f3_vals = res_samp["f3"]
 
-                                f1_str = "" if np.isnan(f1_v) else f"{f1_v:.1f}"
-                                f2_str = "" if np.isnan(f2_v) else f"{f2_v:.1f}"
+                            for idx_syl, (c_s, c_e) in enumerate(bounds):
+                                char = syls[idx_syl] if idx_syl < len(syls) else f"字{idx_syl+1}"
+                                flat_start = idx_syl * pts
+                                flat_end = flat_start + pts
 
-                                line_parts = [
-                                    spk.name,
-                                    grp_name,
-                                    str(global_idx),
-                                    item.get('label', ''),
-                                    str(idx_syl + 1),
-                                    char,
-                                    str(idx_pt + 1),
-                                    f"{preview_times[flat_start + idx_pt]:.6f}",
-                                    f1_str,
-                                    f2_str
-                                ]
-                                if show_f3:
-                                    f3_v = f3_slice[idx_pt]
-                                    f3_str = "" if np.isnan(f3_v) else f"{f3_v:.1f}"
-                                    line_parts.append(f3_str)
-                                f.write("\t".join(line_parts) + "\n")
-                        global_idx += 1
+                                f1_slice = f1_vals[flat_start:flat_end]
+                                f2_slice = f2_vals[flat_start:flat_end]
+                                f3_slice = f3_vals[flat_start:flat_end] if show_f3 else []
+
+                                for idx_pt in range(pts):
+                                    f1_v = f1_slice[idx_pt]
+                                    f2_v = f2_slice[idx_pt]
+
+                                    f1_str = "" if np.isnan(f1_v) else f"{f1_v:.1f}"
+                                    f2_str = "" if np.isnan(f2_v) else f"{f2_v:.1f}"
+
+                                    line_parts = [
+                                        spk.name,
+                                        grp_name,
+                                        str(global_idx),
+                                        item.get('label', ''),
+                                        str(idx_syl + 1),
+                                        char,
+                                        str(idx_pt + 1),
+                                        f"{preview_times[flat_start + idx_pt]:.6f}",
+                                        f1_str,
+                                        f2_str
+                                    ]
+                                    if show_f3:
+                                        f3_v = f3_slice[idx_pt]
+                                        f3_str = "" if np.isnan(f3_v) else f"{f3_v:.1f}"
+                                        line_parts.append(f3_str)
+                                    f.write("\t".join(line_parts) + "\n")
+                            global_idx += 1
 
