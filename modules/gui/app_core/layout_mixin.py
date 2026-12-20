@@ -775,7 +775,12 @@ class AppLayoutMixin:
     def setup_entry_behavior(self, entry, param_key):
         def on_enter(e): entry.configure(border_color="#2563EB", border_width=2)
         def on_leave(e):
-            if self.root.focus_get() != entry:
+            try:
+                focused = self.root.focus_get()
+            except Exception:
+                focused = None
+            inner = getattr(entry, "_entry", None)
+            if focused is None or focused not in (entry, inner):
                 entry.configure(border_color=["#979DA2", "#565B5E"], border_width=1)
         def on_focus_in(e):
             entry.configure(border_color="#2563EB", border_width=2)

@@ -711,15 +711,18 @@ class ScriptWorkbenchMixin:
         log_header_frame = ctk.CTkFrame(log_box, fg_color="transparent")
         log_header_frame.grid(row=0, column=0, sticky="ew", padx=8, pady=(6, 2))
 
+        log_header_top = ctk.CTkFrame(log_header_frame, fg_color="transparent")
+        log_header_top.pack(fill=tk.X)
+
         log_title_lbl = ctk.CTkLabel(
-            log_header_frame, text="运行日志:",
+            log_header_top, text="运行日志:",
             font=ctk.CTkFont(family=self.font_family, size=11, weight="bold"),
             text_color=self.colors["muted"]
         )
         log_title_lbl.pack(side=tk.LEFT, anchor="w")
 
         self.btn_copy_log = ctk.CTkButton(
-            log_header_frame,
+            log_header_top,
             text="复制",
             width=48,
             height=22,
@@ -735,7 +738,7 @@ class ScriptWorkbenchMixin:
         self.btn_goto_error_line = ctk.CTkButton(
             log_header_frame,
             text="跳转到报错行",
-            width=96,
+            width=156,
             height=22,
             font=ctk.CTkFont(family=self.font_family, size=11, weight="bold"),
             corner_radius=11,
@@ -744,7 +747,7 @@ class ScriptWorkbenchMixin:
             hover_color="#FECACA",
             command=lambda: self.jump_to_script_error_line(self.last_error_line_no),
         )
-        self.btn_goto_error_line.pack(side=tk.RIGHT, padx=(4, 0))
+        self.btn_goto_error_line.pack(side=tk.TOP, anchor="w", pady=(4, 0))
         self.btn_goto_error_line.pack_forget()
 
         self.txt_script_log = ctk.CTkTextbox(log_box, font=ctk.CTkFont(family="Consolas", size=11), fg_color="transparent")
@@ -908,8 +911,29 @@ class ScriptWorkbenchMixin:
             text="脚本参数:",
             font=ctk.CTkFont(family=self.font_family, size=11, weight="bold"),
             text_color=self.colors["muted"],
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        ).pack(side=tk.LEFT, anchor="n", padx=(0, 8), pady=3)
 
+        self.btn_reset_script_params = ctk.CTkButton(
+            inner,
+            text="重置默认",
+            width=68,
+            height=24,
+            corner_radius=8,
+            font=ctk.CTkFont(family=self.font_family, size=11),
+            fg_color="#FFFFFF",
+            border_width=1,
+            border_color=self.colors.get("border_strong", "#CBD5E1"),
+            text_color=self.colors.get("text_soft", "#334155"),
+            hover_color="#F1F5F9",
+            command=self.reset_script_params_to_default,
+        )
+        self.btn_reset_script_params.pack(side=tk.RIGHT, anchor="n", padx=(8, 0), pady=2)
+
+        flow_container = ctk.CTkFrame(inner, fg_color="transparent", height=30)
+        flow_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        flow_container.pack_propagate(False)
+
+        param_cells = []
         for item in schema:
             key = item["key"]
             label = item.get("label") or key
@@ -917,8 +941,7 @@ class ScriptWorkbenchMixin:
             default_v = item.get("default")
             choices = item.get("choices") or []
 
-            cell = ctk.CTkFrame(inner, fg_color="transparent")
-            cell.pack(side=tk.LEFT, padx=(0, 10))
+            cell = ctk.CTkFrame(flow_container, fg_color="transparent", width=0, height=28)
 
             if p_type == "bool":
                 var = tk.BooleanVar(value=bool(default_v))
@@ -995,22 +1018,59 @@ class ScriptWorkbenchMixin:
                     "var": var,
                     "widget": widget,
                 }
+            param_cells.append(cell)
 
-        self.btn_reset_script_params = ctk.CTkButton(
-            inner,
-            text="重置默认",
-            width=68,
-            height=24,
-            corner_radius=8,
-            font=ctk.CTkFont(family=self.font_family, size=11),
-            fg_color="#FFFFFF",
-            border_width=1,
-            border_color=self.colors.get("border_strong", "#CBD5E1"),
-            text_color=self.colors.get("text_soft", "#334155"),
-            hover_color="#F1F5F9",
-            command=self.reset_script_params_to_default,
-        )
-        self.btn_reset_script_params.pack(side=tk.RIGHT, padx=(6, 0))
+        last_layout_width = [None]
+
+        def _relayout_script_params(event=None, force=False):
+            if not flow_container.winfo_exists():
+                return
+            if event is not None and getattr(event, "width", 0) > 1:
+                avail_w = int(event.width)
+            else:
+                avail_w = int(flow_container.winfo_width() or 0)
+            if avail_w <= 60:
+                parent_w = int(frame.winfo_width() or 0)
+                avail_w = max(parent_w - 170, 420) if parent_w > 100 else 560
+            if not force and last_layout_width[0] is not None and abs(avail_w - last_layout_width[0]) < 6:
+                return
+            last_layout_width[0] = avail_w
+
+            x = 0
+            y = 0
+            row_h = 0
+            gap_x = 10
+            gap_y = 6
+            try:
+                flow_container.update_idletasks()
+            except Exception:
+                pass
+            for cell in param_cells:
+                if not cell.winfo_exists():
+                    continue
+                cw = max(int(cell.winfo_reqwidth() or 0), 60)
+                ch = max(int(cell.winfo_reqheight() or 0), 26)
+                if x > 0 and x + cw > avail_w:
+                    x = 0
+                    y += row_h + gap_y
+                    row_h = 0
+                cell.place(x=x, y=y)
+                x += cw + gap_x
+                row_h = max(row_h, ch)
+
+            total_h = max(y + row_h, 28)
+            try:
+                scaling = float(flow_container._get_widget_scaling())
+            except Exception:
+                scaling = 1.0
+            scaled_h = max(int(round(total_h / max(scaling, 0.5))), 28)
+            flow_container.configure(height=scaled_h)
+
+        self._script_params_flow_container = flow_container
+        self._script_params_cells = param_cells
+        self._relayout_script_params = _relayout_script_params
+        flow_container.bind("<Configure>", _relayout_script_params)
+        _relayout_script_params(force=True)
         return schema
 
 
@@ -1502,8 +1562,11 @@ class ScriptWorkbenchMixin:
             btn_err = getattr(self, "btn_goto_error_line", None)
             if btn_err is not None:
                 try:
-                    btn_err.configure(text=f"跳转到报错行 (Line {line_no})")
-                    btn_err.pack(side=tk.RIGHT, padx=(4, 0))
+                    err_text = f"跳转到报错行 (Line {line_no})"
+                    btn_font = btn_err.cget("font")
+                    measured_w = btn_font.measure(err_text) + 24 if hasattr(btn_font, "measure") else len(err_text) * 9 + 24
+                    btn_err.configure(text=err_text, width=max(156, int(measured_w)))
+                    btn_err.pack(side=tk.TOP, anchor="w", pady=(4, 0))
                 except Exception:
                     pass
 

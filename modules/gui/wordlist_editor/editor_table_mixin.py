@@ -4,7 +4,7 @@ Table editing, group list management, tag entries, and cell edits mixin for Visu
 import os
 import copy
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, ttk
 from typing import Any, Dict, Optional
 import customtkinter as ctk
 from modules.wordlist_v2 import (
@@ -105,6 +105,8 @@ class EditorTableMixin:
 
     def _bind_fast_tree_scroll(self, widget):
         def on_wheel(event):
+            if widget is getattr(self, "item_tree", None):
+                self._commit_active_cell_edit()
             step = -1 if getattr(event, "delta", 0) > 0 else 1
             widget.yview_scroll(step * 5, "units")
             return "break"
@@ -350,10 +352,11 @@ class EditorTableMixin:
         self._tag_entry(right, TERM_GROUP_TAG, self.group_tags_var, ["主测试", "填充材料", "单字", "双字组", "三字组", "阴平", "阳平", "上声", "去声", "变调", "对照组"])
 
         ctk.CTkFrame(right, height=1, fg_color=self.colors["border"]).pack(fill=tk.X, padx=12, pady=10)
-        self._property_entry(right, TERM_ITEM, self.item_label_var)
-        self._property_entry(right, TERM_ITEM_NOTE, self.item_note_var)
-        self._tag_entry(right, TERM_ITEM_TAG, self.item_tags_var, ["目标词", "填充词", "单字", "双字组", "三字组", "阴平", "阳平", "上声", "去声", "变调", "需复核"])
-        self._property_entry(right, "别名", self.item_aliases_var)
+        self.item_label_entry = self._property_entry(right, TERM_ITEM, self.item_label_var)
+        self.item_note_entry = self._property_entry(right, TERM_ITEM_NOTE, self.item_note_var)
+        self.item_tags_entry = self._tag_entry(right, TERM_ITEM_TAG, self.item_tags_var, ["目标词", "填充词", "单字", "双字组", "三字组", "阴平", "阳平", "上声", "去声", "变调", "需复核"])
+        self.item_tags_preset_btn = getattr(self.item_tags_entry, "_tag_preset_button", None)
+        self.item_aliases_entry = self._property_entry(right, "别名", self.item_aliases_var)
         ctk.CTkLabel(right, text="自动补全状态", font=self.font_small, text_color=self.colors["muted"]).pack(anchor="w", padx=12)
         self.source_menu = ctk.CTkOptionMenu(
             right,
@@ -385,7 +388,18 @@ class EditorTableMixin:
         )
         self.custom_text.pack(fill=tk.X, padx=12, pady=(4, 8))
         self.custom_text.bind("<FocusOut>", lambda _e: self._sync_from_fields())
-        self._button(right, "添加自定义字段", self.add_custom_field, "secondary").pack(fill=tk.X, padx=12, pady=(0, 12))
+        self.btn_add_custom_field = self._button(right, "添加自定义字段", self.add_custom_field, "secondary")
+        self.btn_add_custom_field.pack(fill=tk.X, padx=12, pady=(0, 12))
+        self._item_field_widgets = [
+            self.item_label_entry,
+            self.item_note_entry,
+            self.item_tags_entry,
+            self.item_tags_preset_btn,
+            self.item_aliases_entry,
+            self.source_menu,
+            self.custom_text,
+            self.btn_add_custom_field,
+        ]
         self._bind_scroll_descendants(right, right)
 
         footer = ctk.CTkFrame(self, fg_color=self.colors["surface"], corner_radius=12, border_width=1, border_color=self.colors["border"])
@@ -467,13 +481,15 @@ class EditorTableMixin:
         row.pack(fill=tk.X, padx=12)
         label_widget = ctk.CTkLabel(row, text=label, font=self.font_small, text_color=self.colors["muted"])
         label_widget.pack(side=tk.LEFT)
-        self._button(row, "常用", lambda v=variable, p=presets: self._show_tag_menu(row, v, p), "secondary", width=58, height=26).pack(side=tk.RIGHT)
+        preset_btn = self._button(row, "常用", lambda v=variable, p=presets: self._show_tag_menu(row, v, p), "secondary", width=58, height=26)
+        preset_btn.pack(side=tk.RIGHT)
         self._bind_child_to_scroll_frame(row, parent)
         placeholder = "用分号分隔，例如 目标词；单字；阴平"
         entry = self._entry(parent, variable, placeholder=placeholder)
         entry.pack(fill=tk.X, padx=12, pady=(4, 8))
         entry.bind("<FocusOut>", lambda _e: self._sync_from_fields())
         entry.bind("<Return>", lambda _e: self._sync_from_fields())
+        entry._tag_preset_button = preset_btn
         self._bind_child_to_scroll_frame(entry, parent)
         return entry
 
@@ -592,24 +608,40 @@ class EditorTableMixin:
         self.group_note_var.set(group.get("note", ""))
         self.group_tags_var.set(_join_tokens(group.get("tags", [])))
 
+    def _set_item_fields_enabled(self, enabled: bool):
+        state = "normal" if enabled else "disabled"
+        for widget in getattr(self, "_item_field_widgets", ()):
+            if widget is None:
+                continue
+            try:
+                widget.configure(state=state)
+            except Exception:
+                pass
+
     def _load_item_fields(self):
         item = self._current_item()
         if item is None:
             for var in (self.item_label_var, self.item_note_var, self.item_tags_var, self.item_aliases_var):
                 var.set("")
             self.item_source_var.set(DEFAULT_REVIEW_STATUS)
-            self.custom_text.delete("1.0", tk.END)
+            if hasattr(self, "custom_text") and self.custom_text is not None:
+                self.custom_text.configure(state="normal")
+                self.custom_text.delete("1.0", tk.END)
+            self._set_item_fields_enabled(False)
             return
+        self._set_item_fields_enabled(True)
         meta = item.get("meta", {})
         self.item_label_var.set(item.get("label", ""))
         self.item_note_var.set(item.get("note", ""))
         self.item_tags_var.set(_join_tokens(item.get("tags", [])))
         self.item_aliases_var.set(_join_tokens(item.get("aliases", [])))
         self.item_source_var.set(item.get("metadata_source", DEFAULT_REVIEW_STATUS) or DEFAULT_REVIEW_STATUS)
-        self.custom_text.delete("1.0", tk.END)
-        custom_lines = [f"{key} = {value}" for key, value in meta.items() if key not in CORE_META_FIELDS]
-        if custom_lines:
-            self.custom_text.insert("1.0", "\n".join(custom_lines))
+        if hasattr(self, "custom_text") and self.custom_text is not None:
+            self.custom_text.configure(state="normal")
+            self.custom_text.delete("1.0", tk.END)
+            custom_lines = [f"{key} = {value}" for key, value in meta.items() if key not in CORE_META_FIELDS]
+            if custom_lines:
+                self.custom_text.insert("1.0", "\n".join(custom_lines))
 
     def _refresh_groups(self, keep_selection=False):
         if not keep_selection:
@@ -703,7 +735,13 @@ class EditorTableMixin:
             return list(self.item_tree.tk.splitlist(display_columns))
         return list(display_columns)
 
+    def _commit_active_cell_edit(self):
+        commit_fn = getattr(self, "_active_cell_commit", None)
+        if callable(commit_fn):
+            commit_fn()
+
     def _start_cell_edit(self, event):
+        self._commit_active_cell_edit()
         iid = self.item_tree.identify_row(event.y)
         column_id = self.item_tree.identify_column(event.x)
         if not iid or not column_id:
@@ -728,21 +766,27 @@ class EditorTableMixin:
         if not bbox:
             return "break"
         value = self.item_tree.set(iid, column_key)
-        editor = tk.Entry(
+        editor_width = max(int(bbox[2]), 40)
+        editor_height = max(int(bbox[3]), 24)
+        editor = ctk.CTkEntry(
             self.item_tree,
-            font=(self.font_family, 11, "bold"),
-            bg="#FFFFFF",
-            fg="#17202A",
-            relief="solid",
-            bd=1,
-            highlightthickness=1,
-            highlightbackground="#2563EB",
-            highlightcolor="#2563EB",
+            width=editor_width,
+            height=editor_height,
+            corner_radius=6,
+            border_width=2,
+            border_color=self.colors.get("primary", "#2563EB"),
+            fg_color=self.colors.get("surface", "#FFFFFF"),
+            text_color=self.colors.get("text", "#17202A"),
+            font=ctk.CTkFont(family=self.font_family, size=11, weight="bold"),
         )
         editor.insert(0, value)
         editor.select_range(0, tk.END)
-        editor.place(x=bbox[0], y=bbox[1], width=bbox[2], height=bbox[3])
-        editor.focus_set()
+        editor.place(x=bbox[0], y=bbox[1])
+        inner_entry = getattr(editor, "_entry", editor)
+        try:
+            inner_entry.focus_set()
+        except Exception:
+            editor.focus_set()
 
         committed = {"done": False}
 
@@ -750,17 +794,34 @@ class EditorTableMixin:
             if committed["done"]:
                 return "break"
             committed["done"] = True
-            new_value = editor.get()
-            editor.destroy()
+            self._active_cell_editor = None
+            self._active_cell_commit = None
+            try:
+                new_value = editor.get()
+            except Exception:
+                new_value = value
+            try:
+                if editor.winfo_exists():
+                    editor.destroy()
+            except Exception:
+                pass
             self._set_item_field(int(iid), column_key, new_value)
             return "break"
 
         def cancel(_event=None):
             if not committed["done"]:
                 committed["done"] = True
-                editor.destroy()
+                self._active_cell_editor = None
+                self._active_cell_commit = None
+                try:
+                    if editor.winfo_exists():
+                        editor.destroy()
+                except Exception:
+                    pass
             return "break"
 
+        self._active_cell_editor = editor
+        self._active_cell_commit = commit
         editor.bind("<Return>", commit)
         editor.bind("<FocusOut>", commit)
         editor.bind("<Escape>", cancel)
@@ -846,6 +907,7 @@ class EditorTableMixin:
     def _on_group_select(self, _event=None):
         if self._refreshing:
             return
+        self._commit_active_cell_edit()
         selection = self.group_list.curselection()
         if not selection:
             return
@@ -865,6 +927,7 @@ class EditorTableMixin:
     def _on_item_select(self, _event=None):
         if self._refreshing:
             return
+        self._commit_active_cell_edit()
         selection = self.item_tree.selection()
         if not selection:
             return
@@ -960,21 +1023,159 @@ class EditorTableMixin:
         self._refresh_summary()
         self._emit_change()
 
+    def _apply_custom_field(self, name: str, value: str):
+        clean_name = (name or "").strip()
+        clean_value = (value or "").strip()
+        if not clean_name or clean_name in CORE_META_FIELDS:
+            return False
+        self._sync_from_fields()
+        item = self._current_item()
+        if item is None:
+            return False
+        item.setdefault("meta", {})[clean_name] = clean_value
+        self._load_item_fields()
+        self._refresh_items(keep_selection=True)
+        self._emit_change()
+        return True
+
+    def _open_custom_field_dialog(self, modal: bool = True):
+        top = self.winfo_toplevel()
+        dialog = ctk.CTkToplevel(top)
+        dialog.title("添加自定义字段")
+        dialog.resizable(False, False)
+        dialog.configure(fg_color=self.colors.get("surface", "#FFFFFF"))
+        try:
+            dialog.transient(top)
+        except Exception:
+            pass
+
+        result = {"accepted": False, "name": "", "value": ""}
+
+        container = ctk.CTkFrame(dialog, fg_color="transparent")
+        container.pack(fill=tk.BOTH, expand=True, padx=20, pady=16)
+
+        ctk.CTkLabel(
+            container,
+            text="字段名称",
+            font=self.font_small,
+            text_color=self.colors.get("muted", "#64748B"),
+        ).pack(anchor="w")
+        name_var = tk.StringVar()
+        name_entry = self._entry(container, name_var, placeholder="例如：发音人备注 / 调类")
+        name_entry.pack(fill=tk.X, pady=(4, 10))
+
+        ctk.CTkLabel(
+            container,
+            text="字段内容",
+            font=self.font_small,
+            text_color=self.colors.get("muted", "#64748B"),
+        ).pack(anchor="w")
+        value_var = tk.StringVar()
+        value_entry = self._entry(container, value_var, placeholder="请输入字段内容")
+        value_entry.pack(fill=tk.X, pady=(4, 8))
+
+        error_label = ctk.CTkLabel(
+            container,
+            text="",
+            font=self.font_small,
+            text_color=self.colors.get("danger", "#EF4444"),
+            anchor="w",
+        )
+        error_label.pack(fill=tk.X, pady=(0, 8))
+
+        def on_cancel(_event=None):
+            result["accepted"] = False
+            try:
+                if dialog.winfo_exists():
+                    dialog.destroy()
+            except Exception:
+                pass
+            return "break"
+
+        def on_confirm(_event=None):
+            clean_name = name_var.get().strip()
+            clean_value = value_var.get().strip()
+            if not clean_name:
+                error_label.configure(text="字段名称不能为空。")
+                try:
+                    getattr(name_entry, "_entry", name_entry).focus_set()
+                except Exception:
+                    pass
+                return "break"
+            if clean_name in CORE_META_FIELDS:
+                error_label.configure(text=f"“{clean_name}”为内置核心字段，请使用其他名称。")
+                try:
+                    getattr(name_entry, "_entry", name_entry).focus_set()
+                except Exception:
+                    pass
+                return "break"
+            result["accepted"] = True
+            result["name"] = clean_name
+            result["value"] = clean_value
+            try:
+                if dialog.winfo_exists():
+                    dialog.destroy()
+            except Exception:
+                pass
+            if not modal:
+                self._apply_custom_field(clean_name, clean_value)
+            return "break"
+
+        btn_row = ctk.CTkFrame(container, fg_color="transparent")
+        btn_row.pack(fill=tk.X, pady=(4, 0))
+        cancel_btn = self._button(btn_row, "取消", on_cancel, "secondary", width=84, height=32)
+        cancel_btn.pack(side=tk.RIGHT, padx=(8, 0))
+        confirm_btn = self._button(btn_row, "确定", on_confirm, "primary", width=84, height=32)
+        confirm_btn.pack(side=tk.RIGHT)
+
+        name_entry.bind("<Return>", lambda _e: getattr(value_entry, "_entry", value_entry).focus_set())
+        value_entry.bind("<Return>", on_confirm)
+        dialog.bind("<Escape>", on_cancel)
+        dialog.protocol("WM_DELETE_WINDOW", on_cancel)
+
+        dialog.name_var = name_var
+        dialog.value_var = value_var
+        dialog.name_entry = name_entry
+        dialog.value_entry = value_entry
+        dialog.error_label = error_label
+        dialog.confirm_btn = confirm_btn
+        dialog.cancel_btn = cancel_btn
+        dialog._on_confirm = on_confirm
+        dialog._on_cancel = on_cancel
+        dialog._result = result
+
+        dialog.update_idletasks()
+        dlg_w = 340
+        dlg_h = max(dialog.winfo_reqheight(), 230)
+        try:
+            px = top.winfo_rootx() + max((top.winfo_width() - dlg_w) // 2, 0)
+            py = top.winfo_rooty() + max((top.winfo_height() - dlg_h) // 2, 0)
+            dialog.geometry(f"{dlg_w}x{dlg_h}+{px}+{py}")
+        except Exception:
+            dialog.geometry(f"{dlg_w}x{dlg_h}")
+
+        try:
+            getattr(name_entry, "_entry", name_entry).focus_set()
+        except Exception:
+            pass
+
+        if modal:
+            try:
+                dialog.grab_set()
+            except Exception:
+                pass
+            dialog.wait_window()
+            if result["accepted"]:
+                self._apply_custom_field(result["name"], result["value"])
+            return result
+        return dialog
+
     def add_custom_field(self):
         item = self._current_item()
         if item is None:
             messagebox.showwarning("提示", f"请先选择一个{TERM_ITEM}。")
             return
-        name = simpledialog.askstring("添加自定义字段", "字段名称：", parent=self.winfo_toplevel())
-        if not name:
-            return
-        value = simpledialog.askstring("添加自定义字段", "字段内容：", parent=self.winfo_toplevel()) or ""
-        self._sync_from_fields()
-        item = self._current_item()
-        item.setdefault("meta", {})[name.strip()] = value.strip()
-        self._load_item_fields()
-        self._refresh_items(keep_selection=True)
-        self._emit_change()
+        return self._open_custom_field_dialog(modal=True)
 
     def mark_ai_reviewed(self):
         self.set_document(mark_ai_fields_reviewed(self.get_document()), path=self.current_path)
