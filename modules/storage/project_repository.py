@@ -32,8 +32,10 @@ from .schema_migrator import (
     read_project_metadata_from_archive,
     prune_unreferenced_resources,
     validate_project_resources,
+    validate_and_load_project_resources,
     normalize_independent_item_boundaries,
     _iter_state_resource_refs,
+    _resource_cache_key,
 )
 from .speaker_state import SpeakerState
 from .workspace_lock import WorkspaceLockMixin, is_pid_alive, _is_pid_alive
@@ -790,13 +792,27 @@ class ProjectManager(WorkspaceLockMixin):
             return normalized
         raise ValueError(f"工程文件损坏：{field_name} 不是工程内资源路径")
 
-    def _validate_project_resources(self, state, workspace_dir):
-        validate_project_resources(state, workspace_dir)
+    def _validate_project_resources(self, state, workspace_dir, decode_media=True, target_paths=None):
+        return validate_and_load_project_resources(
+            state,
+            workspace_dir,
+            decode_media=decode_media,
+            target_paths=target_paths,
+        )
 
-    def _copy_overlay_resources(self, state, import_workspace, merged_workspace):
+    def _copy_overlay_resources(
+        self,
+        state,
+        import_workspace,
+        merged_workspace,
+        decoded_resources=None,
+        remapped_decoded=None,
+    ):
         remapped_state = copy.deepcopy(state)
         ref_mapping = {}
         namespace = f"import_{uuid.uuid4().hex[:12]}"
+        src_audio = decoded_resources.get("audio", {}) if isinstance(decoded_resources, dict) else {}
+        src_caches = decoded_resources.get("caches", {}) if isinstance(decoded_resources, dict) else {}
 
         for owner, key, index, rel_path in _iter_state_resource_refs(remapped_state):
             mapped_path = ref_mapping.get(rel_path)
@@ -808,6 +824,13 @@ class ProjectManager(WorkspaceLockMixin):
                 os.makedirs(os.path.dirname(target_path), exist_ok=True)
                 shutil.copy2(source_path, target_path)
                 ref_mapping[rel_path] = mapped_path
+                if isinstance(remapped_decoded, dict):
+                    src_key = _resource_cache_key(source_path)
+                    dst_key = _resource_cache_key(target_path)
+                    if src_key in src_audio:
+                        remapped_decoded.setdefault("audio", {})[dst_key] = src_audio[src_key]
+                    if src_key in src_caches:
+                        remapped_decoded.setdefault("caches", {})[dst_key] = src_caches[src_key]
 
             if index is None:
                 owner[key] = mapped_path
@@ -881,8 +904,8 @@ class ProjectManager(WorkspaceLockMixin):
             with zipfile.ZipFile(zip_path, 'r') as zf:
                 safe_extract_zip(zf, temp_workspace)
 
-            # 校验工程归档内部引用的音频与缓存资源完整性。
-            validate_project_resources(state, temp_workspace)
+            # 校验工程归档内部引用的音频与缓存资源完整性，并复用已解码对象。
+            decoded_resources = validate_and_load_project_resources(state, temp_workspace)
 
             with self._save_lock:
                 old_speakers = dict(self.app.speaker_manager.speakers)
@@ -894,7 +917,8 @@ class ProjectManager(WorkspaceLockMixin):
                     restored, active_id = self._build_restored_state(
                         state,
                         overlay=False,
-                        workspace_dir=temp_workspace
+                        workspace_dir=temp_workspace,
+                        decoded_resources=decoded_resources,
                     )
                     staged_workspace = temp_workspace
                     temp_workspace = None
@@ -909,11 +933,19 @@ class ProjectManager(WorkspaceLockMixin):
                     staged_workspace = self._make_import_workspace(prefix="workspace_overlay")
                     if os.path.exists(self.workspace_dir):
                         shutil.copytree(self.workspace_dir, staged_workspace, dirs_exist_ok=True)
-                    remapped_state = self._copy_overlay_resources(state, temp_workspace, staged_workspace)
+                    remapped_decoded = {"audio": {}, "caches": {}}
+                    remapped_state = self._copy_overlay_resources(
+                        state,
+                        temp_workspace,
+                        staged_workspace,
+                        decoded_resources=decoded_resources,
+                        remapped_decoded=remapped_decoded,
+                    )
                     restored, active_id = self._build_restored_state(
                         remapped_state,
                         overlay=True,
-                        workspace_dir=staged_workspace
+                        workspace_dir=staged_workspace,
+                        decoded_resources=remapped_decoded,
                     )
                     old_staged_workspace = staged_workspace
                     backup_workspace = self._swap_workspace(staged_workspace)
@@ -953,8 +985,8 @@ class ProjectManager(WorkspaceLockMixin):
                 state = json.load(f)
 
             with self._save_lock:
-                validate_project_resources(state, self.workspace_dir)
-                self._restore_state(state, overlay=False)
+                decoded_resources = validate_and_load_project_resources(state, self.workspace_dir)
+                self._restore_state(state, overlay=False, decoded_resources=decoded_resources)
                 self._restore_app_state(state)
                 # Restore the project path if autosave_meta.json exists
                 meta_path = os.path.join(self.workspace_dir, "autosave_meta.json")
@@ -985,15 +1017,18 @@ class ProjectManager(WorkspaceLockMixin):
             return os.path.join(workspace_dir or self.workspace_dir, *norm.split("/"))
         return path
 
-    def _restore_state(self, state, overlay=False, workspace_dir=None):
+    def _restore_state(self, state, overlay=False, workspace_dir=None, decoded_resources=None):
         restored, active_id = self._build_restored_state(
             state,
             overlay=overlay,
-            workspace_dir=workspace_dir or self.workspace_dir
+            workspace_dir=workspace_dir or self.workspace_dir,
+            decoded_resources=decoded_resources,
         )
         self._apply_restored_state(restored, active_id, overlay=overlay)
 
-    def _build_restored_state(self, state, overlay=False, workspace_dir=None):
+    def _build_restored_state(self, state, overlay=False, workspace_dir=None, decoded_resources=None):
+        decoded_audio = decoded_resources.get("audio", {}) if isinstance(decoded_resources, dict) else {}
+        decoded_caches = decoded_resources.get("caches", {}) if isinstance(decoded_resources, dict) else {}
         preserved_keys = [k for k in state.keys() if k not in ("speakers", "active_speaker_id", "save_time")]
         if not overlay or not getattr(self, "_preserved_top_level", None):
             self._preserved_top_level = {k: copy.deepcopy(state[k]) for k in preserved_keys}
@@ -1058,7 +1093,10 @@ class ProjectManager(WorkspaceLockMixin):
             long_audio_rel = spk_data.get("long_audio_path")
             if long_audio_rel:
                 spk.long_audio_path = self._resolve_project_path(long_audio_rel, workspace_dir=workspace_dir)
-                if os.path.exists(spk.long_audio_path):
+                cached_long_snd = decoded_audio.get(_resource_cache_key(spk.long_audio_path))
+                if cached_long_snd is not None:
+                    spk.pending_long_snd = cached_long_snd
+                elif os.path.exists(spk.long_audio_path):
                     spk.pending_long_snd = load_compatible_sound(spk.long_audio_path)
 
             if spk.pending_long_snd:
@@ -1081,7 +1119,13 @@ class ProjectManager(WorkspaceLockMixin):
             if long_pitch_file:
                 spk.long_pitch_data_file = long_pitch_file
                 long_pitch_path = self._resolve_project_path(long_pitch_file, workspace_dir=workspace_dir)
-                if os.path.exists(long_pitch_path):
+                cached_long_pitch = decoded_caches.get(_resource_cache_key(long_pitch_path))
+                if cached_long_pitch is not None and "xs" in cached_long_pitch and "freqs" in cached_long_pitch:
+                    long_pitch_data = {
+                        'xs': cached_long_pitch['xs'].copy(),
+                        'freqs': cached_long_pitch['freqs'].copy(),
+                    }
+                elif os.path.exists(long_pitch_path):
                     try:
                         with np.load(long_pitch_path) as loaded:
                             long_pitch_data = {'xs': loaded['xs'].copy(), 'freqs': loaded['freqs'].copy()}
@@ -1104,19 +1148,36 @@ class ProjectManager(WorkspaceLockMixin):
                     item['path'] = self._resolve_project_path(item['path'], workspace_dir=workspace_dir)
 
                 item_path = item.get('path')
-                if item_path and os.path.exists(item_path):
-                    item['snd'] = load_compatible_sound(item_path)
-                    normalize_independent_item_boundaries(
-                        item,
-                        item['snd'].duration,
-                        label=item.get('label') or item.get('word', ''),
-                    )
+                if item_path:
+                    cached_item_snd = decoded_audio.get(_resource_cache_key(item_path))
+                    if cached_item_snd is not None:
+                        item['snd'] = cached_item_snd
+                        normalize_independent_item_boundaries(
+                            item,
+                            item['snd'].duration,
+                            label=item.get('label') or item.get('word', ''),
+                        )
+                    elif os.path.exists(item_path):
+                        item['snd'] = load_compatible_sound(item_path)
+                        normalize_independent_item_boundaries(
+                            item,
+                            item['snd'].duration,
+                            label=item.get('label') or item.get('word', ''),
+                        )
+                    elif spk.pending_long_snd:
+                        item['snd'] = spk.pending_long_snd
                 elif spk.pending_long_snd:
                     item['snd'] = spk.pending_long_snd
 
                 if 'pitch_data_file' in item:
                     npz_path = self._resolve_project_path(item['pitch_data_file'], workspace_dir=workspace_dir)
-                    if os.path.exists(npz_path):
+                    cached_pitch = decoded_caches.get(_resource_cache_key(npz_path)) if npz_path else None
+                    if cached_pitch is not None and "xs" in cached_pitch and "freqs" in cached_pitch:
+                        item['pitch_data'] = {
+                            'xs': cached_pitch['xs'].copy(),
+                            'freqs': cached_pitch['freqs'].copy(),
+                        }
+                    elif npz_path and os.path.exists(npz_path):
                         try:
                             with np.load(npz_path) as loaded:
                                 item['pitch_data'] = {'xs': loaded['xs'].copy(), 'freqs': loaded['freqs'].copy()}
@@ -1150,7 +1211,22 @@ class ProjectManager(WorkspaceLockMixin):
 
                 if 'formant_data_file' in item:
                     npz_path = self._resolve_project_path(item['formant_data_file'], workspace_dir=workspace_dir)
-                    if os.path.exists(npz_path):
+                    cached_formant = decoded_caches.get(_resource_cache_key(npz_path)) if npz_path else None
+                    if (
+                        cached_formant is not None
+                        and "xs" in cached_formant
+                        and "f1" in cached_formant
+                        and "f2" in cached_formant
+                    ):
+                        formant_dict = {
+                            'xs': cached_formant['xs'].copy(),
+                            'f1': cached_formant['f1'].copy(),
+                            'f2': cached_formant['f2'].copy(),
+                        }
+                        if 'f3' in cached_formant:
+                            formant_dict['f3'] = cached_formant['f3'].copy()
+                        item['formant_data'] = formant_dict
+                    elif npz_path and os.path.exists(npz_path):
                         try:
                             with np.load(npz_path) as loaded:
                                 formant_dict = {

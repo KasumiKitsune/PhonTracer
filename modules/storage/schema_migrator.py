@@ -206,7 +206,11 @@ def _iter_state_resource_refs(state):
                     yield item, key, None, path
 
 
-def validate_project_resources(state, workspace_dir):
+def _resource_cache_key(path):
+    return os.path.normcase(os.path.abspath(path))
+
+
+def validate_project_structure(state, workspace_dir):
     speakers = state.get("speakers")
     if not isinstance(speakers, dict) or not speakers:
         raise ValueError("工程文件损坏：未找到发音人数据")
@@ -249,18 +253,55 @@ def validate_project_resources(state, workspace_dir):
         if normalized.startswith("audio/"):
             audio_paths.add(file_path)
         elif key in ("pitch_data_file", "long_pitch_data_file"):
-            cache_paths[file_path] = ("xs", "freqs")
+            existing = cache_paths.get(file_path, ())
+            cache_paths[file_path] = tuple(dict.fromkeys((*existing, "xs", "freqs")))
         elif key == "formant_data_file":
-            cache_paths[file_path] = ("xs", "f1", "f2")
+            existing = cache_paths.get(file_path, ())
+            cache_paths[file_path] = tuple(dict.fromkeys((*existing, "xs", "f1", "f2")))
+
+    return audio_paths, cache_paths
+
+
+def validate_and_load_project_resources(state, workspace_dir, *, decode_media=True, target_paths=None):
+    audio_paths, cache_paths = validate_project_structure(state, workspace_dir)
+    decoded = {"audio": {}, "caches": {}}
+    if not decode_media:
+        return decoded
+
+    target_keys = None
+    if target_paths is not None:
+        target_keys = set()
+        for target_path in target_paths:
+            if not target_path:
+                continue
+            normalized = str(target_path).replace("\\", "/")
+            if not os.path.isabs(target_path) and normalized.startswith(("audio/", "data/")):
+                resolved = resolve_workspace_path(normalized, workspace_dir=workspace_dir)
+            else:
+                resolved = target_path
+            target_keys.add(_resource_cache_key(resolved))
 
     for audio_path in sorted(audio_paths):
-        load_compatible_sound(audio_path)
+        cache_key = _resource_cache_key(audio_path)
+        if target_keys is not None and cache_key not in target_keys:
+            continue
+        decoded["audio"][cache_key] = load_compatible_sound(audio_path)
 
     for cache_path, required_keys in cache_paths.items():
+        cache_key = _resource_cache_key(cache_path)
+        if target_keys is not None and cache_key not in target_keys:
+            continue
         with np.load(cache_path) as loaded:
             missing = [key for key in required_keys if key not in loaded]
             if missing:
                 raise ValueError(f"工程缓存损坏：{os.path.basename(cache_path)} 缺少 {', '.join(missing)}")
+            decoded["caches"][cache_key] = {k: loaded[k].copy() for k in loaded.files}
+
+    return decoded
+
+
+def validate_project_resources(state, workspace_dir):
+    validate_and_load_project_resources(state, workspace_dir, decode_media=True)
 
 
 def adapt_project_state(state: dict, workspace_dir: str):
@@ -889,6 +930,8 @@ class ProjectSchemaAdaptor:
     validate_project_version = staticmethod(validate_project_version)
     read_project_metadata_from_archive = staticmethod(read_project_metadata_from_archive)
     normalize_independent_item_boundaries = staticmethod(normalize_independent_item_boundaries)
+    validate_project_structure = staticmethod(validate_project_structure)
+    validate_and_load_project_resources = staticmethod(validate_and_load_project_resources)
     validate_project_resources = staticmethod(validate_project_resources)
     adapt_project_state = staticmethod(adapt_project_state)
     prune_unreferenced_resources = staticmethod(prune_unreferenced_resources)
@@ -906,6 +949,9 @@ __all__ = [
     "read_project_metadata_from_archive",
     "normalize_independent_item_boundaries",
     "_iter_state_resource_refs",
+    "_resource_cache_key",
+    "validate_project_structure",
+    "validate_and_load_project_resources",
     "validate_project_resources",
     "adapt_project_state",
     "prune_unreferenced_resources",
