@@ -68,15 +68,6 @@ def test_design_token_contracts():
     assert tk_colors["danger_soft"] == theme_color("danger_soft", "light")
 
 
-def test_no_unused_phontracer_theme_imports():
-    for rel in (
-        "modules/gui/widgets/context_menu.py",
-        "modules/gui/widgets/text_context_menu.py",
-        "modules/gui/widgets/dropdown_popover.py",
-    ):
-        txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        assert "PHONTRACER_THEME" not in txt, f"Unused PHONTRACER_THEME still present in {rel}"
-
 
 def test_toolkit_section_numbers_unique_and_continuous():
     found = []

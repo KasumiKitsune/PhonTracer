@@ -7,7 +7,13 @@ import tkinter as tk
 import tkinter.font as tkfont
 import customtkinter as ctk
 
-from .dropdown_popover import _get_physical_screen_bounds
+from .ctk_patches import PHONTRACER_THEME
+from .dropdown_popover import (
+    _get_physical_screen_bounds,
+    _focus_popup_window,
+    _restore_focus_to_widget,
+    _scroll_widget_into_view,
+)
 
 
 def _close_active_dropdown_popover(mark_closed_owner=False):
@@ -18,15 +24,18 @@ def _close_active_dropdown_popover(mark_closed_owner=False):
 _ACTIVE_CONTEXT_MENU = {
     "menus": [],
     "cleanup": None,
+    "prev_focus": None,
 }
 
 
 
-def _close_active_context_menu():
+def _close_active_context_menu(restore_focus=False):
     cleanup = _ACTIVE_CONTEXT_MENU.get("cleanup")
     menus = list(_ACTIVE_CONTEXT_MENU.get("menus") or [])
+    prev_focus = _ACTIVE_CONTEXT_MENU.get("prev_focus")
     _ACTIVE_CONTEXT_MENU["cleanup"] = None
     _ACTIVE_CONTEXT_MENU["menus"] = []
+    _ACTIVE_CONTEXT_MENU["prev_focus"] = None
     if callable(cleanup):
         try:
             cleanup()
@@ -37,6 +46,8 @@ def _close_active_context_menu():
             m._destroy_popup_only()
         except Exception:
             pass
+    if restore_focus and prev_focus is not None:
+        _restore_focus_to_widget(prev_focus)
 
 
 
@@ -63,6 +74,10 @@ class ModernContextMenu:
         self._submenu_close_job = None
         self._pop_bounds = (0, 0, 0, 0)
         self._opened_monotonic = 0.0
+        self._item_entries = []
+        self._active_index = None
+        self._use_scroll = False
+        self._container = None
 
     def add_command(self, label="", command=None, state="normal", **kwargs):
         self._items.append(
@@ -100,6 +115,8 @@ class ModernContextMenu:
         )
 
     def add_cascade(self, label="", menu=None, state="normal", **kwargs):
+        if isinstance(menu, ModernContextMenu):
+            menu.parent_menu = self
         self._items.append(
             {
                 "type": "cascade",
@@ -283,14 +300,113 @@ class ModernContextMenu:
                 pass
         self._close_submenu()
 
-    def _open_at(self, x, y, is_submenu=False, parent_rect=None):
+    def _focus_popup(self):
+        _focus_popup_window(self._popup_win)
+
+    def _enabled_indices(self):
+        return [i for i, entry in enumerate(self._item_entries) if entry.get("enabled")]
+
+    def _set_active_index(self, idx, scroll_into_view=True):
+        if idx is None or not (0 <= idx < len(self._item_entries)):
+            return
+        if not self._item_entries[idx].get("enabled"):
+            return
+        prev_idx = self._active_index
+        self._active_index = idx
+        to_update = set(range(len(self._item_entries))) if prev_idx is None else {prev_idx, idx}
+        for i in to_update:
+            if not (0 <= i < len(self._item_entries)):
+                continue
+            entry = self._item_entries[i]
+            btn = entry["btn"]
+            try:
+                if i == idx:
+                    btn.configure(
+                        fg_color=entry["hover_fg"],
+                        border_width=2,
+                        border_color=PHONTRACER_THEME["primary"],
+                    )
+                else:
+                    btn.configure(
+                        fg_color=entry["default_fg"],
+                        border_width=0,
+                    )
+            except Exception:
+                pass
+        if scroll_into_view and self._use_scroll and self._container is not None:
+            _scroll_widget_into_view(
+                self._container,
+                self._item_entries[idx]["btn"],
+                idx=idx,
+                total_count=len(self._item_entries),
+            )
+
+    def _move_active(self, delta):
+        enabled = self._enabled_indices()
+        if not enabled:
+            return
+        if self._active_index not in enabled:
+            self._set_active_index(enabled[0] if delta >= 0 else enabled[-1], scroll_into_view=True)
+            return
+        pos = enabled.index(self._active_index)
+        next_idx = enabled[(pos + delta) % len(enabled)]
+        self._set_active_index(next_idx, scroll_into_view=True)
+
+    def _select_edge(self, first=True):
+        enabled = self._enabled_indices()
+        if not enabled:
+            return
+        self._set_active_index(enabled[0] if first else enabled[-1], scroll_into_view=True)
+
+    def _activate_current(self):
+        if self._active_index is None or not (0 <= self._active_index < len(self._item_entries)):
+            return
+        entry = self._item_entries[self._active_index]
+        if not entry.get("enabled"):
+            return
+        handler = entry.get("activate")
+        if callable(handler):
+            handler()
+
+    def _open_active_cascade(self):
+        if self._active_index is None or not (0 <= self._active_index < len(self._item_entries)):
+            return
+        entry = self._item_entries[self._active_index]
+        if not entry.get("enabled") or entry["item"].get("type") != "cascade":
+            return
+        opener = entry.get("open_cascade")
+        if callable(opener):
+            opener(focus_submenu=True)
+
+    def _close_self_to_parent(self):
+        if self.parent_menu is not None and isinstance(self.parent_menu, ModernContextMenu):
+            parent = self.parent_menu
+            parent._close_submenu()
+            parent._focus_popup()
+
+    def _open_at(self, x, y, is_submenu=False, parent_rect=None, focus_on_open=True):
+        master_widget = self.parent
+        while isinstance(master_widget, ModernContextMenu):
+            master_widget = master_widget.parent
+        if master_widget is None or not hasattr(master_widget, "tk"):
+            master_widget = getattr(tk, "_default_root", None)
+
         if not is_submenu:
+            prev_focus = _ACTIVE_CONTEXT_MENU.get("prev_focus")
+            if prev_focus is None and master_widget is not None:
+                try:
+                    prev_focus = master_widget.focus_get()
+                except Exception:
+                    prev_focus = None
             _close_active_dropdown_popover(mark_closed_owner=False)
-            _close_active_context_menu()
+            _close_active_context_menu(restore_focus=False)
+            _ACTIVE_CONTEXT_MENU["prev_focus"] = prev_focus
         else:
             self._destroy_popup_only()
 
         if not self._items:
+            if not is_submenu:
+                _ACTIVE_CONTEXT_MENU["prev_focus"] = None
             return
 
         is_dark = str(ctk.get_appearance_mode()).lower() == "dark"
@@ -300,12 +416,6 @@ class ModernContextMenu:
 
         scale = self._get_dpi_scale()
         font_obj = ctk.CTkFont(family="Microsoft YaHei", size=self.UNIFIED_FONT_SIZE)
-
-        master_widget = self.parent
-        while isinstance(master_widget, ModernContextMenu):
-            master_widget = master_widget.parent
-        if master_widget is None or not hasattr(master_widget, "tk"):
-            master_widget = getattr(tk, "_default_root", None)
 
         pop = tk.Toplevel(master_widget)
         pop.withdraw()
@@ -344,6 +454,11 @@ class ModernContextMenu:
             container = tk.Frame(outer, bg=bg_hex, bd=0, highlightthickness=0)
             container.pack(fill=tk.BOTH, expand=True, padx=pad_px, pady=pad_px)
 
+        self._use_scroll = use_scroll
+        self._container = container
+        self._item_entries = []
+        self._active_index = None
+
         row_h = 28
         row_pad_y = max(1, int(round(1 * scale)))
         sep_pad_y = max(3, int(round(4 * scale)))
@@ -354,7 +469,7 @@ class ModernContextMenu:
         def _invoke_command(item_dict):
             if item_dict.get("state", "normal") == "disabled":
                 return
-            _close_active_context_menu()
+            _close_active_context_menu(restore_focus=True)
             cmd = item_dict.get("command")
             if callable(cmd):
                 cmd()
@@ -371,19 +486,22 @@ class ModernContextMenu:
                     var.set(off_val if curr == on_val else on_val)
                 except Exception:
                     pass
-            _close_active_context_menu()
+            _close_active_context_menu(restore_focus=True)
             cmd = item_dict.get("command")
             if callable(cmd):
                 cmd()
 
-        def _open_cascade(item_dict, btn_widget):
+        def _open_cascade(item_dict, btn_widget, focus_submenu=False):
             self._cancel_submenu_close_job()
             if item_dict.get("state", "normal") == "disabled":
                 return
             sub = item_dict.get("menu")
             if not isinstance(sub, ModernContextMenu):
                 return
+            sub.parent_menu = self
             if self._active_submenu is sub and sub.winfo_exists():
+                if focus_submenu:
+                    sub._focus_popup()
                 return
             self._close_submenu()
             self._active_submenu = sub
@@ -394,7 +512,7 @@ class ModernContextMenu:
                 sub_y = (by - pad_px) if by > 0 else py0
             except Exception:
                 sub_y = py0
-            sub._open_at(sub_x, sub_y, is_submenu=True, parent_rect=(px0, py0, pw, ph))
+            sub._open_at(sub_x, sub_y, is_submenu=True, parent_rect=(px0, py0, pw, ph), focus_on_open=focus_submenu)
 
         for item in self._items:
             itype = item.get("type", "command")
@@ -460,6 +578,7 @@ class ModernContextMenu:
                 hover_color=hover_c,
                 text_color=txt_c,
                 text_color_disabled=("#94A3B8", "#64748B"),
+                border_width=0,
                 hover=(not is_disabled),
                 state=("disabled" if is_disabled else "normal"),
             )
@@ -470,15 +589,38 @@ class ModernContextMenu:
             except Exception:
                 pass
 
+            entry_idx = len(self._item_entries)
+            activate_fn = None
+            open_cascade_fn = None
+
             if itype == "command":
-                btn.configure(command=lambda it=item: _invoke_command(it))
-                btn.bind("<Enter>", lambda _e: self._schedule_close_submenu(), add="+")
+                activate_fn = lambda it=item: _invoke_command(it)
+                btn.configure(command=activate_fn)
+                if not is_disabled:
+                    btn.bind("<Enter>", lambda _e, idx=entry_idx: (self._set_active_index(idx, scroll_into_view=False), self._schedule_close_submenu()), add="+")
             elif itype == "checkbutton":
-                btn.configure(command=lambda it=item: _invoke_checkbutton(it))
-                btn.bind("<Enter>", lambda _e: self._schedule_close_submenu(), add="+")
+                activate_fn = lambda it=item: _invoke_checkbutton(it)
+                btn.configure(command=activate_fn)
+                if not is_disabled:
+                    btn.bind("<Enter>", lambda _e, idx=entry_idx: (self._set_active_index(idx, scroll_into_view=False), self._schedule_close_submenu()), add="+")
             elif itype == "cascade":
-                btn.configure(command=lambda it=item, b=btn: _open_cascade(it, b))
-                btn.bind("<Enter>", lambda _e, it=item, b=btn: _open_cascade(it, b), add="+")
+                open_cascade_fn = lambda focus_submenu=False, it=item, b=btn: _open_cascade(it, b, focus_submenu=focus_submenu)
+                activate_fn = lambda it=item, b=btn: _open_cascade(it, b, focus_submenu=True)
+                btn.configure(command=lambda it=item, b=btn: _open_cascade(it, b, focus_submenu=True))
+                if not is_disabled:
+                    btn.bind("<Enter>", lambda _e, idx=entry_idx, it=item, b=btn: (self._set_active_index(idx, scroll_into_view=False), _open_cascade(it, b, focus_submenu=False)), add="+")
+
+            self._item_entries.append(
+                {
+                    "item": item,
+                    "btn": btn,
+                    "enabled": not is_disabled,
+                    "default_fg": fg_c,
+                    "hover_fg": hover_c,
+                    "activate": activate_fn,
+                    "open_cascade": open_cascade_fn,
+                }
+            )
 
             btn.pack(fill=tk.X, padx=2, pady=row_pad_y)
             btns.append(btn)
@@ -534,6 +676,61 @@ class ModernContextMenu:
         except Exception:
             pass
 
+        def _on_key_up(_event=None):
+            self._move_active(-1)
+            return "break"
+
+        def _on_key_down(_event=None):
+            self._move_active(1)
+            return "break"
+
+        def _on_key_home(_event=None):
+            self._select_edge(first=True)
+            return "break"
+
+        def _on_key_end(_event=None):
+            self._select_edge(first=False)
+            return "break"
+
+        def _on_key_right(_event=None):
+            self._open_active_cascade()
+            return "break"
+
+        def _on_key_left(_event=None):
+            self._close_self_to_parent()
+            return "break"
+
+        def _on_key_activate(_event=None):
+            self._activate_current()
+            return "break"
+
+        def _on_key_escape(_event=None):
+            _close_active_context_menu(restore_focus=True)
+            return "break"
+
+        for seq, fn in (
+            ("<Up>", _on_key_up),
+            ("<Down>", _on_key_down),
+            ("<Home>", _on_key_home),
+            ("<End>", _on_key_end),
+            ("<Right>", _on_key_right),
+            ("<Left>", _on_key_left),
+            ("<Return>", _on_key_activate),
+            ("<space>", _on_key_activate),
+            ("<Escape>", _on_key_escape),
+        ):
+            try:
+                pop.bind(seq, fn)
+            except Exception:
+                pass
+
+        enabled = self._enabled_indices()
+        if enabled:
+            self._set_active_index(enabled[0], scroll_into_view=True)
+
+        if not is_submenu or focus_on_open:
+            self._focus_popup()
+
         if not is_submenu:
             top = None
             bound_ids = []
@@ -568,10 +765,21 @@ class ModernContextMenu:
                         return
                 except Exception:
                     pass
-                _close_active_context_menu()
+                _close_active_context_menu(restore_focus=False)
 
             def _on_escape(_event=None):
-                _close_active_context_menu()
+                _close_active_context_menu(restore_focus=True)
+                return "break"
+
+            def _dispatch_deepest(method_name, *args):
+                menus = _ACTIVE_CONTEXT_MENU.get("menus") or []
+                if not menus:
+                    return
+                target = menus[-1]
+                fn = getattr(target, method_name, None)
+                if callable(fn):
+                    fn(*args)
+                return "break"
 
             def _on_configure(event=None):
                 if event is not None and getattr(event, "widget", None) is not top:
@@ -595,13 +803,21 @@ class ModernContextMenu:
                             return
                     except Exception:
                         return
-                _close_active_context_menu()
+                _close_active_context_menu(restore_focus=False)
 
             if top is not None:
                 for seq, fn in (
                     ("<ButtonPress-1>", _on_global_press),
                     ("<ButtonPress-3>", _on_global_press),
                     ("<Escape>", _on_escape),
+                    ("<Up>", lambda _e: _dispatch_deepest("_move_active", -1)),
+                    ("<Down>", lambda _e: _dispatch_deepest("_move_active", 1)),
+                    ("<Home>", lambda _e: _dispatch_deepest("_select_edge", True)),
+                    ("<End>", lambda _e: _dispatch_deepest("_select_edge", False)),
+                    ("<Right>", lambda _e: _dispatch_deepest("_open_active_cascade")),
+                    ("<Left>", lambda _e: _dispatch_deepest("_close_self_to_parent")),
+                    ("<Return>", lambda _e: _dispatch_deepest("_activate_current")),
+                    ("<space>", lambda _e: _dispatch_deepest("_activate_current")),
                     ("<Configure>", _on_configure),
                 ):
                     try:
@@ -631,7 +847,7 @@ class ModernContextMenu:
                     elif poll_state["seen_release"] and (time.monotonic() - self._opened_monotonic) >= 0.15:
                         px, py = pop.winfo_pointerxy()
                         if not _point_in_any_menu(px, py):
-                            _close_active_context_menu()
+                            _close_active_context_menu(restore_focus=False)
                             return
                     poll_state["job"] = pop.after(40, _poll_mouse_outside)
                 except Exception:
