@@ -15,6 +15,26 @@ import pytest
 
 from modules.gui.chart_dialogs.export_dialog import AcousticChartExportDialog
 
+_SHARED_ROOT = None
+
+
+def _get_shared_root():
+    global _SHARED_ROOT
+    if _SHARED_ROOT is None:
+        _SHARED_ROOT = ctk.CTk()
+        _SHARED_ROOT.withdraw()
+    return _SHARED_ROOT
+
+
+def teardown_module(_module):
+    global _SHARED_ROOT
+    if _SHARED_ROOT is not None:
+        try:
+            _SHARED_ROOT.destroy()
+        except Exception:
+            pass
+        _SHARED_ROOT = None
+
 
 def _make_mock_speaker_and_tree(analysis_mode="f0", empty=False):
     items = {}
@@ -71,8 +91,7 @@ def _has_progress_or_cancel_children(dlg):
 
 
 def test_preview_loading_controls_cleared_on_empty_cancel_and_error():
-    root = ctk.CTk()
-    root.withdraw()
+    root = _get_shared_root()
     try:
         # 1) Empty data early return
         dlg = _create_dialog(root, analysis_mode="f0", empty=True, suppress_initial_preview=True)
@@ -93,7 +112,8 @@ def test_preview_loading_controls_cleared_on_empty_cancel_and_error():
             assert dlg.preview_progress is None
             assert dlg.btn_cancel_preview is None
             assert not _has_progress_or_cancel_children(dlg)
-            assert "sync boom" in dlg.preview_lbl.cget("text")
+            assert "图表渲染失败" in dlg.preview_lbl.cget("text")
+            assert "sync boom" not in dlg.preview_lbl.cget("text")
 
             # 3) Async cancelled branch in _poll_preview_render
             dlg._get_current_data_entries = lambda: []
@@ -127,12 +147,11 @@ def test_preview_loading_controls_cleared_on_empty_cancel_and_error():
         finally:
             dlg.destroy()
     finally:
-        root.destroy()
+        pass
 
 
 def test_copy_figure_to_clipboard_handles_failure_and_success():
-    root = ctk.CTk()
-    root.withdraw()
+    root = _get_shared_root()
     try:
         dlg = _create_dialog(root, analysis_mode="f0", empty=False, suppress_initial_preview=True)
         fig = plt.figure(figsize=(2, 2))
@@ -162,12 +181,11 @@ def test_copy_figure_to_clipboard_handles_failure_and_success():
             plt.close(fig)
             dlg.destroy()
     finally:
-        root.destroy()
+        pass
 
 
 def test_mounted_dpi_and_no_zombie_controls_and_drawer_copy_and_dark_tuples():
-    root = ctk.CTk()
-    root.withdraw()
+    root = _get_shared_root()
     try:
         dlg = _create_dialog(root, analysis_mode="f0", empty=False, suppress_initial_preview=True)
         try:
@@ -214,12 +232,11 @@ def test_mounted_dpi_and_no_zombie_controls_and_drawer_copy_and_dark_tuples():
         finally:
             dlg.destroy()
     finally:
-        root.destroy()
+        pass
 
 
 def test_unified_scale_and_facet_controls_across_f0_and_formant():
-    root = ctk.CTk()
-    root.withdraw()
+    root = _get_shared_root()
     try:
         # 1) F0 mode: switching to density dynamically exposes "按词语分面" in Step 2 combo_facet_by
         dlg_f0 = _create_dialog(root, analysis_mode="f0", empty=False, suppress_initial_preview=True)
@@ -277,4 +294,4 @@ def test_unified_scale_and_facet_controls_across_f0_and_formant():
         finally:
             dlg_fmt.destroy()
     finally:
-        root.destroy()
+        pass

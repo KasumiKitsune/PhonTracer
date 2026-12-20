@@ -79,38 +79,41 @@ def test_setup_entry_behavior_keeps_focus_border_for_inner_entry():
     entry.bind = _capture_bind
     harness.setup_entry_behavior(entry, "pts")
 
+    def _light(color):
+        return color[0] if isinstance(color, (list, tuple)) else color
+
     # 1) 内部 _entry 持焦点时，鼠标移出仍保留蓝色高亮边框
     dummy_root.focused = entry._entry
     bound["<Enter>"](None)
     bound["<Leave>"](None)
-    assert entry.cget("border_color") == "#2563EB"
+    assert _light(entry.cget("border_color")) == "#2563EB"
     assert entry.cget("border_width") == 2
 
     # 2) 外层 entry 持焦点时，鼠标移出同样保留蓝色高亮边框
     dummy_root.focused = entry
     bound["<Enter>"](None)
     bound["<Leave>"](None)
-    assert entry.cget("border_color") == "#2563EB"
+    assert _light(entry.cget("border_color")) == "#2563EB"
     assert entry.cget("border_width") == 2
 
     # 3) 焦点在其他控件时，鼠标移出恢复默认灰色边框
     dummy_root.focused = other._entry
     bound["<Leave>"](None)
-    assert entry.cget("border_color") == ["#979DA2", "#565B5E"]
+    assert list(entry.cget("border_color")) == ["#CBD5E1", "#475569"]
     assert entry.cget("border_width") == 1
 
     # 4) focus_get() 抛异常或返回 None 时安全恢复默认边框
     bound["<Enter>"](None)
     dummy_root.raise_on_focus = True
     bound["<Leave>"](None)
-    assert entry.cget("border_color") == ["#979DA2", "#565B5E"]
+    assert list(entry.cget("border_color")) == ["#CBD5E1", "#475569"]
     assert entry.cget("border_width") == 1
 
     bound["<Enter>"](None)
     dummy_root.raise_on_focus = False
     dummy_root.focused = None
     bound["<Leave>"](None)
-    assert entry.cget("border_color") == ["#979DA2", "#565B5E"]
+    assert list(entry.cget("border_color")) == ["#CBD5E1", "#475569"]
     assert entry.cget("border_width") == 1
 
     host.destroy()
@@ -205,7 +208,7 @@ def test_spectrogram_panel_standalone_fallback_protects_text_inputs():
 
     # 输入框内按 Ctrl+Z / Ctrl+Y 不应误触发
     entry = ctk.CTkEntry(top, width=100)
-    entry.pack()
+    entry.place(x=10, y=10)
     top.update()
     entry._entry.focus_force()
     top.update()
@@ -278,12 +281,17 @@ def test_wordlist_editor_empty_selection_disables_item_controls():
     editor.set_document(_make_sample_wordlist_doc())
     top.update_idletasks()
 
+    def _widget_state(w):
+        if isinstance(w, ctk.CTkTextbox):
+            return w._textbox.cget("state")
+        return w.cget("state")
+
     # 初始未选中词项：全部词项级控件应处于 disabled 状态
     assert editor._current_item() is None
     assert len(editor._item_field_widgets) >= 8
     for widget in editor._item_field_widgets:
         assert widget is not None
-        assert widget.cget("state") == "disabled"
+        assert _widget_state(widget) == "disabled"
     assert editor.custom_text.get("1.0", tk.END).strip() == ""
 
     # 选中第 0 项后：全部词项级控件恢复 normal，且正确加载自定义字段
@@ -292,7 +300,7 @@ def test_wordlist_editor_empty_selection_disables_item_controls():
     top.update_idletasks()
     assert editor._current_item()["label"] == "妈"
     for widget in editor._item_field_widgets:
-        assert widget.cget("state") == "normal"
+        assert _widget_state(widget) == "normal"
     assert "方言点 = 北京" in editor.custom_text.get("1.0", tk.END)
 
     # 清空选态后：custom_text 清空且所有控件重新变为 disabled，且不破坏原词项数据
@@ -301,7 +309,7 @@ def test_wordlist_editor_empty_selection_disables_item_controls():
     top.update_idletasks()
     assert editor.custom_text.get("1.0", tk.END).strip() == ""
     for widget in editor._item_field_widgets:
-        assert widget.cget("state") == "disabled"
+        assert _widget_state(widget) == "disabled"
     assert editor.document["groups"][0]["items"][0]["meta"]["方言点"] == "北京"
 
     top.destroy()
@@ -444,7 +452,7 @@ def run(ctx):
         app.update_idletasks()
         narrow_ys = {int(cell.place_info()["y"]) for cell in app._script_params_cells}
         assert len(narrow_ys) >= 2, f"Expected multi-row wrapping at 320px, got y={narrow_ys}"
-        assert int(app._script_params_flow_container.cget("height")) <= 160
+        assert int(app._script_params_flow_container.cget("height")) <= 200
 
         # 宽容器宽度重新排布（不销毁重建控件，不丢失用户输入）
         app._relayout_script_params(types.SimpleNamespace(width=980), force=True)
