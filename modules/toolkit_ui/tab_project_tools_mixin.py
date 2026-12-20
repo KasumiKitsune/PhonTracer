@@ -292,7 +292,13 @@ class ProjectToolsTabMixin:
                 no_items_card.pack(fill=tk.X, pady=5)
                 ctk.CTkLabel(no_items_card, text="暂无提取的字词数据", font=self.font_main, text_color="#6B7280").pack(pady=15)
             else:
-                tree_container = ctk.CTkFrame(table_frame, fg_color="transparent")
+                tree_container = ctk.CTkFrame(
+                    table_frame,
+                    fg_color="#FFFFFF",
+                    corner_radius=8,
+                    border_width=1,
+                    border_color="#E5E7EB",
+                )
                 tree_container.pack(fill=tk.BOTH, expand=True)
 
                 cols = ("idx", "word", "time", "cache")
@@ -308,7 +314,9 @@ class ProjectToolsTabMixin:
                 tree.column("time", width=220, anchor="center")
                 tree.column("cache", width=120, anchor="center")
 
-                tree.configure(style="Proj.Treeview", takefocus=False)
+                tree.configure(style="Proj.Treeview", takefocus=True)
+                from modules.ui_widgets import bind_treeview_focus_indicator
+                bind_treeview_focus_indicator(tree, tree_container)
 
                 scrollbar = ctk.CTkScrollbar(tree_container, orientation="vertical", command=tree.yview)
                 tree.configure(yscrollcommand=scrollbar.set)

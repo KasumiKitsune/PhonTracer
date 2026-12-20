@@ -3,6 +3,7 @@ PhonTracer GUI widgets subpackage.
 """
 from .ctk_patches import (
     PHONTRACER_THEME,
+    bind_treeview_focus_indicator,
     install_dynamic_checkbox_patch,
     CTkReleaseButton,
     ToolTip,
@@ -30,6 +31,7 @@ from .text_context_menu import (
 
 __all__ = [
     "PHONTRACER_THEME",
+    "bind_treeview_focus_indicator",
     "install_dynamic_checkbox_patch",
     "CTkReleaseButton",
     "ToolTip",

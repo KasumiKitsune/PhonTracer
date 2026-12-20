@@ -6,7 +6,7 @@ from tkinter import ttk, messagebox
 import customtkinter as ctk
 import math
 from PIL import Image, ImageDraw, ImageTk
-from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
+from modules.ui_widgets import PHONTRACER_THEME, CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
 
 EXCLUSION_REASON_DETAIL_PLACEHOLDER = "可选：选择具体原因（默认使用大类）"
 EXCLUSION_REASON_CATEGORY_PLACEHOLDER = "请先选择上方原因分类"
@@ -156,7 +156,7 @@ def apply_custom_dropdown_arrow(dropdown):
 
 class CanvasButton(tk.Canvas):
     def __init__(self, parent, size=36, image=None, bg_color="white", active_bg="#3B82F6", hover_bg="#F3F4F6", active_hover="#2563EB", border_color="#E5E7EB", is_active=False, command=None):
-        super().__init__(parent, width=size, height=size, bg=bg_color, highlightthickness=0, borderwidth=0, cursor="hand2")
+        super().__init__(parent, width=size, height=size, bg=bg_color, highlightthickness=0, borderwidth=0, cursor="hand2", takefocus=1)
         self.size = size
         self.image = image
         self.bg_color = bg_color
@@ -168,6 +168,7 @@ class CanvasButton(tk.Canvas):
         self.command = command
 
         self.hovered = False
+        self.focused = False
         self._bg_images = {}  # Cache pre-rendered anti-aliased backgrounds
 
         # Pre-cache backgrounds for states to avoid rendering on the fly
@@ -179,6 +180,10 @@ class CanvasButton(tk.Canvas):
         self.bind("<Leave>", self.on_leave)
         self.bind("<ButtonPress-1>", self.on_press)
         self.bind("<ButtonRelease-1>", self.on_release)
+        self.bind("<FocusIn>", self.on_focus_in)
+        self.bind("<FocusOut>", self.on_focus_out)
+        self.bind("<Return>", self.on_key_activate)
+        self.bind("<space>", self.on_key_activate)
 
     def precache_backgrounds(self):
         # We render circular backgrounds using PIL draw supersampling for perfect anti-aliasing
@@ -230,6 +235,32 @@ class CanvasButton(tk.Canvas):
             else:
                 self.itemconfig(self._icon_item_id, image=self.image)
 
+        # Render or clear keyboard focus ring without shifting layout geometry
+        self.delete("focus_ring")
+        if getattr(self, "focused", False):
+            is_dark = str(ctk.get_appearance_mode()).lower() == "dark"
+            primary = PHONTRACER_THEME["primary"]
+            ring_color = primary[1] if is_dark else primary[0]
+            self.create_oval(
+                1, 1, self.size - 2, self.size - 2,
+                outline=ring_color,
+                width=2,
+                tags=("focus_ring",),
+            )
+            if self.is_active:
+                inner_color = "#0F172A" if is_dark else "#FFFFFF"
+                self.create_oval(
+                    3, 3, self.size - 4, self.size - 4,
+                    outline=inner_color,
+                    width=1,
+                    tags=("focus_ring",),
+                )
+            if getattr(self, "_icon_item_id", None) is not None:
+                try:
+                    self.tag_raise(self._icon_item_id)
+                except Exception:
+                    pass
+
     def configure_button(self, image=None, is_active=None):
         if image is not None:
             self.image = image
@@ -261,6 +292,23 @@ class CanvasButton(tk.Canvas):
     def on_release(self, event):
         if self.hovered and self.command:
             self.command()
+
+    def on_focus_in(self, event=None):
+        if self.focused:
+            return
+        self.focused = True
+        self.draw()
+
+    def on_focus_out(self, event=None):
+        if not self.focused:
+            return
+        self.focused = False
+        self.draw()
+
+    def on_key_activate(self, event=None):
+        if callable(self.command):
+            self.command()
+        return "break"
 
 
 class AnomalyWarningDialog(ctk.CTkToplevel):

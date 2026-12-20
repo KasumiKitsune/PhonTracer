@@ -94,7 +94,9 @@ class AudioBatchTabMixin:
         self.tree_merge.heading("DisplayPath", text="文件路径")
         self.tree_merge.column("FullPath", width=0, stretch=tk.NO)
         self.tree_merge.column("DisplayPath", width=520, anchor="w")
-        self.tree_merge.configure(displaycolumns=("DisplayPath",), style="Treeview", takefocus=False)
+        self.tree_merge.configure(displaycolumns=("DisplayPath",), style="Treeview", takefocus=True)
+        from modules.ui_widgets import bind_treeview_focus_indicator
+        bind_treeview_focus_indicator(self.tree_merge, tree_container)
 
         self.merge_scroll = ctk.CTkScrollbar(tree_container, orientation="vertical", command=self.tree_merge.yview, width=12)
         self.tree_merge.configure(yscrollcommand=self.merge_scroll.set)

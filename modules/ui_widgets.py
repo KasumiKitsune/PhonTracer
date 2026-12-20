@@ -3,6 +3,7 @@ Compatibility facade for modules.gui.widgets.
 """
 from modules.gui.widgets import (
     PHONTRACER_THEME,
+    bind_treeview_focus_indicator,
     install_dynamic_checkbox_patch,
     CTkReleaseButton,
     ToolTip,
@@ -24,6 +25,7 @@ from modules.gui.widgets import (
 
 __all__ = [
     "PHONTRACER_THEME",
+    "bind_treeview_focus_indicator",
     "install_dynamic_checkbox_patch",
     "CTkReleaseButton",
     "ToolTip",
