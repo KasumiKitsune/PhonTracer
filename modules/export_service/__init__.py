@@ -30,6 +30,7 @@ from .textgrid_io import (
     extract_wordlist_from_textgrid,
 )
 from .praat_collection_exporter import (
+    PraatExportCancelled,
     clean_praat_object_name,
     serialize_sound_binary,
     serialize_sound_text,
@@ -72,6 +73,7 @@ __all__ = [
     "get_export_textgrid_for_item",
     "extract_wordlist_from_textgrid",
     # praat_collection_exporter
+    "PraatExportCancelled",
     "clean_praat_object_name",
     "serialize_sound_binary",
     "serialize_sound_text",

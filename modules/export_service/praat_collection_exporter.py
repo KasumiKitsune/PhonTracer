@@ -1124,6 +1124,10 @@ def build_single_item_collection_objects(
     )
 
 
+class PraatExportCancelled(Exception):
+    """Raised when a Praat Collection export is cancelled cooperatively."""
+
+
 def build_speaker_collection_objects(
     items_dict: Dict[str, Dict[str, Any]],
     tree_structure: Sequence[Tuple[str, Sequence[str]]],
@@ -1133,27 +1137,38 @@ def build_speaker_collection_objects(
     fallback_stem: str = "phontracer_workspace",
     ensure_loaded_fn: Optional[Any] = None,
     default_ceiling: float = 600.0,
+    cancel_event: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """
     将单个发音人（长音频模式或批量短音频模式）构建为 Praat Collection 对象字典列表。
     """
+    def _check_cancel():
+        if cancel_event is not None and cancel_event.is_set():
+            raise PraatExportCancelled("导出已取消")
+
     flat_items: List[Dict[str, Any]] = []
     item_to_group: Dict[int, str] = {}
 
     for grp_name, children in tree_structure:
+        _check_cancel()
         for child_iid in children:
+            _check_cancel()
             item = items_dict.get(child_iid)
             if not item or item.get("is_excluded", False):
                 continue
             if ensure_loaded_fn is not None:
                 try:
                     ensure_loaded_fn(item)
+                except PraatExportCancelled:
+                    raise
                 except Exception:
-                    pass
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise PraatExportCancelled("导出已取消")
             if item.get("start") is not None and item.get("end") is not None:
                 flat_items.append(item)
                 item_to_group[id(item)] = grp_name
 
+    _check_cancel()
     if not flat_items:
         return []
 
@@ -1170,6 +1185,7 @@ def build_speaker_collection_objects(
 
         used_stems: Dict[str, int] = {}
         for p, p_items in path_to_items.items():
+            _check_cancel()
             raw_stem = make_textgrid_export_stem(p, p_items[0].get("label", "") if p_items else "")
             stem = clean_praat_object_name(f"{prefix}{raw_stem}")
             cnt = used_stems.get(stem, 0) + 1
@@ -1186,6 +1202,7 @@ def build_speaker_collection_objects(
             )
             collection_objects.extend(objs)
     else:
+        _check_cancel()
         base_stem = clean_praat_object_name(
             speaker_name or fallback_stem or "phontracer_workspace"
         )
@@ -1212,6 +1229,7 @@ def export_speaker_to_praat_collection(
     ensure_loaded_fn: Optional[Any] = None,
     default_ceiling: float = 600.0,
     binary: bool = True,
+    cancel_event: Optional[Any] = None,
 ) -> str:
     """
     将单个发音人（长音频模式或批量短音频模式）导出为 `.Collection` 文件。
@@ -1226,7 +1244,10 @@ def export_speaker_to_praat_collection(
         fallback_stem=fallback_stem,
         ensure_loaded_fn=ensure_loaded_fn,
         default_ceiling=default_ceiling,
+        cancel_event=cancel_event,
     )
+    if cancel_event is not None and cancel_event.is_set():
+        raise PraatExportCancelled("导出已取消")
     if not collection_objects:
         raise ValueError("没有可导出的有效标注词条。")
 
@@ -1234,6 +1255,7 @@ def export_speaker_to_praat_collection(
 
 
 __all__ = [
+    "PraatExportCancelled",
     "clean_praat_object_name",
     "serialize_sound_binary",
     "serialize_sound_text",
