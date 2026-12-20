@@ -1,7 +1,13 @@
 """
 CustomTkinter widget patches and theme constants.
 """
+import errno
+import json
+import logging
+import sys
 import tkinter as tk
+from tkinter import messagebox
+import zipfile
 import customtkinter as ctk
 
 PHONTRACER_THEME = {
@@ -320,3 +326,174 @@ class AutoScrollbar(ctk.CTkScrollbar):
                     super().grid()
         super().set(low, high)
 
+
+def _classify_user_error_reason(exc=None):
+    """将常见 Python 异常映射为简明中文原因与修复建议，不暴露原始异常文本。"""
+    if isinstance(exc, PermissionError):
+        return (
+            "目标文件正被其他程序占用或没有写入权限",
+            "请先关闭占用该文件的程序（如 Excel、Praat 等），或换一个保存路径后重试。",
+        )
+    if isinstance(exc, FileNotFoundError):
+        return (
+            "找不到指定的文件或目录",
+            "请检查文件是否存在、路径是否正确或已被移动后重试。",
+        )
+    if isinstance(exc, IsADirectoryError):
+        return (
+            "所选路径是文件夹而非文件",
+            "请重新选择有效的文件路径后重试。",
+        )
+    if isinstance(exc, (UnicodeDecodeError, UnicodeEncodeError)):
+        return (
+            "文件文本编码无法识别或包含不支持的字符",
+            "请确认文件为 UTF-8 或 GBK 编码后重试。",
+        )
+    if isinstance(exc, json.JSONDecodeError):
+        return (
+            "文件内容格式损坏或不符合 JSON 规范",
+            "请检查文件内容是否完整、语法是否正确后重试。",
+        )
+    if isinstance(exc, zipfile.BadZipFile):
+        return (
+            "工程压缩包损坏或格式不受支持",
+            "请确认所选文件为有效的 PhonTracer 工程文件后重试。",
+        )
+    if isinstance(exc, ValueError):
+        return (
+            "数据格式或参数不符合要求",
+            "请检查输入内容或文件内容格式后重试。",
+        )
+    if isinstance(exc, KeyError):
+        return (
+            "数据缺少必要字段，可能文件损坏或版本不兼容",
+            "请检查文件完整性后重试。",
+        )
+    if isinstance(exc, MemoryError):
+        return (
+            "系统可用内存不足",
+            "请关闭部分占用内存的程序，或减少单次处理的数据量后重试。",
+        )
+    if isinstance(exc, OSError):
+        err_no = getattr(exc, "errno", None)
+        if err_no == errno.ENOSPC:
+            return (
+                "目标磁盘空间不足",
+                "请清理磁盘空间或更换其他磁盘路径后重试。",
+            )
+        if err_no in (errno.EACCES, errno.EPERM):
+            return (
+                "没有访问权限或目标文件被占用",
+                "请检查文件权限或关闭占用程序后重试。",
+            )
+        if err_no == errno.ENOENT:
+            return (
+                "找不到指定的文件或目录",
+                "请检查路径是否有效后重试。",
+            )
+        return (
+            "系统文件读写或设备调用发生异常",
+            "请检查文件路径、权限、磁盘空间或音频设备状态后重试。",
+        )
+    return (
+        "处理过程中发生内部异常",
+        "请稍后重试；如问题持续，请查看运行日志以获取详细排查信息。",
+    )
+
+
+def format_user_error(action: str, exc=None) -> str:
+    """生成带操作上下文与可执行建议的中文错误提示正文。"""
+    action_text = (action or "执行操作").strip()
+    reason, suggestion = _classify_user_error_reason(exc)
+    return f"{action_text}失败：{reason}。\n{suggestion}"
+
+
+def format_user_error_summary(action: str, exc=None) -> str:
+    """生成适合单行状态栏或预览标签展示的完整可读中文错误摘要。"""
+    action_text = (action or "执行操作").strip()
+    reason, _suggestion = _classify_user_error_reason(exc)
+    return f"{action_text}失败：{reason}，请检查后重试。"
+
+
+def _resolve_safe_parent(parent=None):
+    """解析当前有效父窗口，避免 Windows 模态子窗遮挡消息框。"""
+    if parent is not None:
+        if not hasattr(parent, "winfo_exists"):
+            return parent
+        try:
+            if parent.winfo_exists():
+                if hasattr(parent, "winfo_toplevel"):
+                    top = parent.winfo_toplevel()
+                    if top is not None and (not hasattr(top, "winfo_exists") or top.winfo_exists()):
+                        return top
+                return parent
+        except Exception:
+            pass
+
+    default_root = getattr(tk, "_default_root", None)
+    if default_root is None:
+        return None
+    try:
+        if not default_root.winfo_exists():
+            return None
+        focused = default_root.focus_get()
+        if focused is not None and hasattr(focused, "winfo_toplevel"):
+            top = focused.winfo_toplevel()
+            if top is not None and top.winfo_exists():
+                return top
+        return default_root
+    except Exception:
+        return None
+
+
+def show_error_dialog(
+    action: str,
+    exc=None,
+    *,
+    title: str = "错误",
+    parent=None,
+    logger_name: str = None,
+    extra_message: str = None,
+):
+    """记录完整异常堆栈到日志，并在有效父窗口前方弹出统一的中文错误提示。"""
+    log = logging.getLogger(logger_name or __name__)
+    if isinstance(exc, BaseException):
+        exc_info = (type(exc), exc, exc.__traceback__)
+        log.error("%s失败: %s", action, exc, exc_info=exc_info)
+    elif sys.exc_info()[0] is not None:
+        log.error("%s失败: %s", action, exc, exc_info=True)
+    else:
+        log.error("%s失败: %s", action, exc)
+
+    message = format_user_error(action, exc if isinstance(exc, BaseException) else None)
+    if extra_message:
+        message = f"{message}\n{extra_message}"
+
+    resolved_parent = _resolve_safe_parent(parent)
+    if resolved_parent is not None:
+        return messagebox.showerror(title, message, parent=resolved_parent)
+    return messagebox.showerror(title, message)
+
+
+def show_warning_dialog(message: str, *, title: str = "提示", parent=None):
+    """在有效父窗口前方弹出警告提示框。"""
+    resolved_parent = _resolve_safe_parent(parent)
+    if resolved_parent is not None:
+        return messagebox.showwarning(title, message, parent=resolved_parent)
+    return messagebox.showwarning(title, message)
+
+
+def show_info_dialog(message: str, *, title: str = "提示", parent=None):
+    """在有效父窗口前方弹出信息提示框。"""
+    resolved_parent = _resolve_safe_parent(parent)
+    if resolved_parent is not None:
+        return messagebox.showinfo(title, message, parent=resolved_parent)
+    return messagebox.showinfo(title, message)
+
+
+def ask_yes_no_dialog(title: str, message: str, *, parent=None) -> bool:
+    """在有效父窗口前方弹出二次确认框。"""
+    resolved_parent = _resolve_safe_parent(parent)
+    if resolved_parent is not None:
+        return bool(messagebox.askyesno(title, message, parent=resolved_parent))
+    return bool(messagebox.askyesno(title, message))

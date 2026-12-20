@@ -21,7 +21,7 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from modules.core.paths import get_asset_path
-from modules.ui_widgets import bind_text_context_menu, _apply_custom_arrow
+from modules.ui_widgets import bind_text_context_menu, _apply_custom_arrow, show_error_dialog
 from modules.project_manager import read_project_metadata_from_archive
 from modules.scripting.meta_parser import (
     SCRIPT_EDITOR_DEFAULT_DESC,
@@ -1079,7 +1079,7 @@ class ScriptWorkbenchMixin:
                     pass
             self.after(1000, reset)
         except Exception as e:
-            messagebox.showerror("错误", f"复制失败：{e}")
+            show_error_dialog("复制日志", e, parent=self, logger_name=__name__)
 
 
     def load_scripts_to_tree(self):
@@ -1297,7 +1297,7 @@ class ScriptWorkbenchMixin:
                 self.load_scripts_to_tree()
                 self.script_tree.selection_set(new_s["id"])
             except Exception as e:
-                messagebox.showerror("错误", f"导入失败：{e}")
+                show_error_dialog("导入脚本", e, parent=self, logger_name=__name__)
 
 
     def on_export_script(self):
@@ -1321,7 +1321,7 @@ class ScriptWorkbenchMixin:
                 export_script(s_id, dest_path)
                 messagebox.showinfo("成功", f"脚本已成功导出至：\n{dest_path}")
             except Exception as e:
-                messagebox.showerror("错误", f"导出失败：{e}")
+                show_error_dialog("导出脚本", e, parent=self, logger_name=__name__)
 
 
     def run_current_script(self):
@@ -1518,7 +1518,7 @@ class ScriptWorkbenchMixin:
             else:
                 subprocess.Popen(["xdg-open", folder])
         except Exception as e:
-            messagebox.showerror("打开失败", f"无法打开结果目录：\n{e}")
+            show_error_dialog("打开结果目录", e, title="打开失败", parent=self, logger_name=__name__)
 
 
     def _open_file_safely(self, path):
@@ -1533,7 +1533,7 @@ class ScriptWorkbenchMixin:
             else:
                 subprocess.Popen(["xdg-open", path])
         except Exception as e:
-            messagebox.showerror("打开失败", f"无法打开文件：\n{e}")
+            show_error_dialog("打开文件", e, title="打开失败", parent=self, logger_name=__name__)
 
 
     def archive_last_script_run_to_project(self):
@@ -1731,7 +1731,12 @@ class ScriptWorkbenchMixin:
             if hasattr(self, "script_preview_nav") and self.script_preview_nav:
                 self.script_preview_nav.grid_remove()
         if notify_modal:
-            messagebox.showerror("错误", f"应用数据处理操作失败：{e}")
+            show_error_dialog(
+                "应用数据处理操作",
+                e if isinstance(e, BaseException) else None,
+                parent=self,
+                logger_name=__name__,
+            )
 
 
     def _on_project_patch_cleanup(self):
@@ -1773,7 +1778,7 @@ class ScriptWorkbenchMixin:
             os.replace(temp_path, zip_path)
             return True
         except Exception as e:
-            messagebox.showerror("错误", f"更新工程文件归档失败：{e}")
+            show_error_dialog("更新工程文件归档", e, parent=self, logger_name=__name__)
             return False
         finally:
             if os.path.exists(temp_path):

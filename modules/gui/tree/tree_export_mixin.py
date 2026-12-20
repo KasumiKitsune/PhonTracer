@@ -21,6 +21,7 @@ import matplotlib.pyplot as plt
 import logging
 import threading
 from PIL import Image, ImageTk
+from modules.gui.widgets import show_error_dialog
 from modules.data_utils import (
     get_export_text_for_item,
     build_five_point_chart,
@@ -361,9 +362,7 @@ class TreeExportMixin:
                             return False
                     return True
                 except Exception as e:
-                    messagebox.showerror("错误", str(e))
-                    import logging
-                    logging.getLogger(__name__).error(f"Export error: {e}", exc_info=True)
+                    show_error_dialog("导出数据", e, parent=self.parent, logger_name=__name__)
                     return False
             if format_mode == 'txt':
                 out = filedialog.askdirectory(title="选择导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出文本", defaultextension=".txt", initialfile="tone_export_data", filetypes=[("文本文件", "*.txt")])
@@ -1336,9 +1335,8 @@ class TreeExportMixin:
                 if success:
                     messagebox.showinfo("成功", f"热力图已导出至:\n{out}")
             except Exception as e:
-                messagebox.showerror("错误", f"导出热力图失败: {e}")
-                import logging
-                logging.getLogger(__name__).error(f"KDE Heatmap Export error: {e}", exc_info=True)
+                err_parent = param_dlg if (param_dlg and param_dlg.winfo_exists()) else self.parent
+                show_error_dialog("导出热力图", e, parent=err_parent, logger_name=__name__)
 
         btn_frame = ctk.CTkFrame(param_dlg, fg_color="transparent")
         btn_frame.pack(side=tk.BOTTOM, pady=(15, 25))
@@ -2053,8 +2051,7 @@ class TreeExportMixin:
                 f"词条【{item.get('label', '')}】已导出为 Praat 集合:\n{out_path}\n\n在 Praat 中打开即可查看其音频、三层标注与修补后的基频/共振峰。",
             )
         except Exception as e:
-            messagebox.showerror("错误", f"导出 Praat 集合失败:\n{e}")
-            logger.error(f"Single item collection export failed: {e}", exc_info=True)
+            show_error_dialog("导出 Praat 集合", e, parent=self.parent, logger_name=__name__)
 
     def _show_formant_export_menu(self, mode='single', all_speakers=None):
         dlg = ctk.CTkToplevel(self.parent)

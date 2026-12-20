@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from modules.core.text_io import read_text_file_with_fallback
+from modules.gui.widgets import show_error_dialog
 from modules.wordlist_v2 import (
     build_document_from_csv_text,
     build_document_from_structured_text,
@@ -50,7 +51,7 @@ class EditorIOMixin:
             self.import_v1_text(text)
             return path
         except Exception as e:
-            messagebox.showerror("错误", f"导入普通字表失败：{e}")
+            show_error_dialog("导入普通字表", e, parent=self, logger_name=__name__)
             return None
 
     def import_csv_dialog(self):
@@ -123,7 +124,7 @@ class EditorIOMixin:
                 import_text_auto(text)
                 popup.destroy()
             except Exception as e:
-                messagebox.showerror("错误", f"导入字表文件失败：{e}", parent=popup)
+                show_error_dialog("导入字表文件", e, parent=popup, logger_name=__name__)
 
         def do_import():
             text = text_box.get("1.0", tk.END).strip()
@@ -134,7 +135,7 @@ class EditorIOMixin:
                 import_text_auto(text)
                 popup.destroy()
             except Exception as e:
-                messagebox.showerror("错误", f"导入字表文本失败：{e}", parent=popup)
+                show_error_dialog("导入字表文本", e, parent=popup, logger_name=__name__)
 
         self._button(button_row, "选择文件", import_from_file, "primary", width=104).pack(side=tk.LEFT)
         self._button(button_row, "取消", popup.destroy, "secondary", width=92).pack(side=tk.LEFT, padx=(8, 0))
@@ -149,7 +150,7 @@ class EditorIOMixin:
             self.set_document(load_wordlist_document(path), path=path)
             return path
         except Exception as e:
-            messagebox.showerror("错误", f"打开高级字表失败：{e}")
+            show_error_dialog("打开高级字表", e, parent=self, logger_name=__name__)
             return None
 
     def save_ptwl_dialog(self, save_as=False):
@@ -169,7 +170,7 @@ class EditorIOMixin:
             messagebox.showinfo("完成", f"高级字表已保存：\n{os.path.basename(path)}")
             return path
         except Exception as e:
-            messagebox.showerror("错误", f"保存高级字表失败：{e}")
+            show_error_dialog("保存高级字表", e, parent=self, logger_name=__name__)
             return None
 
     def export_v1_dialog(self):
@@ -182,7 +183,7 @@ class EditorIOMixin:
             messagebox.showinfo("完成", f"普通字表已导出：\n{os.path.basename(path)}")
             return path
         except Exception as e:
-            messagebox.showerror("错误", f"导出普通字表失败：{e}")
+            show_error_dialog("导出普通字表", e, parent=self, logger_name=__name__)
             return None
 
     def export_csv_dialog(self):
@@ -195,6 +196,6 @@ class EditorIOMixin:
             messagebox.showinfo("完成", f"CSV 字表已导出：\n{os.path.basename(path)}")
             return path
         except Exception as e:
-            messagebox.showerror("错误", f"导出 CSV 失败：{e}")
+            show_error_dialog("导出 CSV 字表", e, parent=self, logger_name=__name__)
             return None
 

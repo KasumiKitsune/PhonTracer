@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import messagebox, filedialog
 import customtkinter as ctk
 
-from modules.ui_widgets import CTkReleaseButton
+from modules.ui_widgets import CTkReleaseButton, show_error_dialog
 from modules.version import APP_NAME, __version__
 from modules.data_utils import parse_wordlist, split_into_syllables, has_cjk
 from modules.wordlist_v2 import (
@@ -31,7 +31,7 @@ class AppLegacyTextDialogMixin:
             self.root.clipboard_append(prompt)
             messagebox.showinfo("成功", "高级字表 Agent 提示词已复制。", parent=parent)
         except Exception as e:
-            messagebox.showerror("错误", f"复制失败：{e}", parent=parent)
+            show_error_dialog("复制提示词", e, parent=parent, logger_name=__name__)
 
 
     def _open_wordlist_dialog_v2(self, mode):
@@ -40,23 +40,23 @@ class AppLegacyTextDialogMixin:
 
     def open_text_dialog(self, mode):
         if self._has_active_chart_dialog():
-            messagebox.showwarning("提示", "图表编辑器已打开，修改图表期间禁止更改/导入字表。")
+            messagebox.showwarning("提示", "图表编辑器已打开，修改图表期间禁止更改/导入字表。", parent=self.root)
             return
         if mode == 'long' and not self.pending_long_snd:
-            return messagebox.showwarning("提示", "请先导入一条长音频。")
+            return messagebox.showwarning("提示", "请先导入一条长音频。", parent=self.root)
         if mode == 'batch' and not self.pending_batch_paths:
-            return messagebox.showwarning("提示", "请先选择独立音频。")
+            return messagebox.showwarning("提示", "请先选择独立音频。", parent=self.root)
         return self.open_text_dialog_legacy(mode)
 
 
     def open_text_dialog_legacy(self, mode):
         if self._has_active_chart_dialog():
-            messagebox.showwarning("提示", "图表编辑器已打开，修改图表期间禁止更改/导入字表。")
+            messagebox.showwarning("提示", "图表编辑器已打开，修改图表期间禁止更改/导入字表。", parent=self.root)
             return
         if mode == 'long' and not self.pending_long_snd:
-            return messagebox.showwarning("提示", "请先导入一条长音频。")
+            return messagebox.showwarning("提示", "请先导入一条长音频。", parent=self.root)
         if mode == 'batch' and not self.pending_batch_paths:
-            return messagebox.showwarning("提示", "请先选择独立音频。")
+            return messagebox.showwarning("提示", "请先选择独立音频。", parent=self.root)
 
         dlg = ctk.CTkToplevel(self.root)
         dlg.title(f"{APP_NAME}语音学标注与声学分析系统 V{__version__} - 导入字表")
@@ -100,7 +100,7 @@ class AppLegacyTextDialogMixin:
                     except UnicodeDecodeError:
                         with open(path, 'r', encoding='gbk') as f: text = f.read()
             except Exception as e:
-                return messagebox.showerror("错误", f"读取文件失败: {e}", parent=dlg)
+                return show_error_dialog("读取文件", e, parent=dlg, logger_name=__name__)
             text_box.delete("1.0", tk.END)
             text_box.insert("1.0", text)
             update_stats()
@@ -120,7 +120,7 @@ class AppLegacyTextDialogMixin:
                     return messagebox.showwarning("提示", "高级字表中没有可导入的词项。", parent=dlg)
                 text = document_to_v1_text(doc)
             except Exception as e:
-                return messagebox.showerror("错误", f"读取高级字表失败: {e}", parent=dlg)
+                return show_error_dialog("读取高级字表", e, parent=dlg, logger_name=__name__)
             active_wordlist_document["doc"] = doc
             text_box.delete("1.0", tk.END)
             text_box.insert("1.0", text)
@@ -184,7 +184,7 @@ class AppLegacyTextDialogMixin:
                             break
 
                 if not words_tier:
-                    return messagebox.showerror("错误", "TextGrid 中没有找到 IntervalTier")
+                    return messagebox.showerror("错误", "TextGrid 中没有找到 IntervalTier", parent=dlg)
 
                 tg_intervals = []
                 for interval in words_tier:
@@ -241,12 +241,12 @@ class AppLegacyTextDialogMixin:
                         })
 
                 if not tg_intervals:
-                    return messagebox.showerror("错误", "TextGrid 中没有非空标签的区间")
+                    return messagebox.showerror("错误", "TextGrid 中没有非空标签的区间", parent=dlg)
 
                 dlg.destroy()
                 self.process_long_with_textgrid(tg_intervals)
             except Exception as e:
-                return messagebox.showerror("错误", f"解析 TextGrid 失败: {e}")
+                return show_error_dialog("解析 TextGrid", e, parent=dlg, logger_name=__name__)
 
 
 
@@ -435,21 +435,21 @@ class AppLegacyTextDialogMixin:
                 groups, flat_words = parse_wordlist(raw_text)
 
             if not flat_words:
-                return messagebox.showwarning("提示", "未识别到任何数据项，请检查文本格式。")
+                return messagebox.showwarning("提示", "未识别到任何数据项，请检查文本格式。", parent=dlg)
 
             # --- 防呆设计：数量与音频数匹配预检 ---
             if mode == 'batch':
                 audio_count = len(self.pending_batch_paths)
                 word_count = len(flat_words)
                 if audio_count != word_count:
-                    if not messagebox.askyesno("数量不匹配警告", f"检测到 {audio_count} 个独立音频文件，但字表内包含 {word_count} 个项。\n\n数量不一致可能导致映射错位或部分缺失，是否继续强制提取？"):
+                    if not messagebox.askyesno("数量不匹配警告", f"检测到 {audio_count} 个独立音频文件，但字表内包含 {word_count} 个项。\n\n数量不一致可能导致映射错位或部分缺失，是否继续强制提取？", parent=dlg):
                         return
             elif mode == 'long':
                 if hasattr(self, 'manual_segments') and self.manual_segments:
                     seg_count = len(self.manual_segments)
                     word_count = len(flat_words)
                     if seg_count != word_count:
-                        if not messagebox.askyesno("数量不匹配警告", f"您刚才手动切分了 {seg_count} 个片段，但字表内包含 {word_count} 个项。\n\n数量不一致将导致音频与文本错位，是否继续强制提取？"):
+                        if not messagebox.askyesno("数量不匹配警告", f"您刚才手动切分了 {seg_count} 个片段，但字表内包含 {word_count} 个项。\n\n数量不一致将导致音频与文本错位，是否继续强制提取？", parent=dlg):
                             return
 
             if wordlist_document is not None:

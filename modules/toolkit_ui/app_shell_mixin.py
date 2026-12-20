@@ -18,6 +18,7 @@ from modules.ui_widgets import (
     CTkReleaseButton,
     _apply_custom_arrow,
     install_dynamic_checkbox_patch,
+    show_error_dialog,
 )
 from modules.wordlist_v2 import load_wordlist_document
 from modules.toolkit_ui.tk_utils import SafeCTkFont
@@ -168,7 +169,7 @@ class ToolkitShellMixin:
             self.wordlist_editor.set_document(doc, path=path)
             self.tabview.set(self.tab_wordlist_name)
         except Exception as e:
-            messagebox.showerror("打开高级字表失败", f"无法打开启动传入的高级字表：\n{e}")
+            show_error_dialog("打开启动传入的高级字表", e, title="打开高级字表失败", parent=self, logger_name=__name__)
 
 
     def after(self, ms, func=None, *args):

@@ -7,6 +7,7 @@ from tkinter import messagebox
 from modules.audio_core import check_audio_segments, load_compatible_sound
 from modules.data_utils import split_into_syllables
 from modules.wordlist_v2 import load_wordlist_document, flatten_wordlist_document, document_to_v1_text
+from modules.gui.widgets import show_error_dialog
 
 
 class AppDragDropMixin:
@@ -67,7 +68,7 @@ class AppDragDropMixin:
                 self.active_import_textbox.insert("1.0", text)
                 self.active_import_update_stats()
             except Exception as e:
-                messagebox.showerror("错误", f"读取高级字表失败: {e}", parent=self.active_import_dlg)
+                show_error_dialog("读取高级字表", e, parent=self.active_import_dlg, logger_name=__name__)
             return
 
         if tg_files:
@@ -87,7 +88,7 @@ class AppDragDropMixin:
                         self.active_import_textbox.insert("1.0", text)
                         self.active_import_update_stats()
                     except Exception as e:
-                        messagebox.showerror("错误", f"解析 TextGrid 失败: {e}", parent=self.active_import_dlg)
+                        show_error_dialog("解析 TextGrid", e, parent=self.active_import_dlg, logger_name=__name__)
                     return
             path = tg_files[0]
             if self.active_import_mode != 'long':
@@ -169,7 +170,7 @@ class AppDragDropMixin:
                 dlg.destroy()
                 self.process_long_with_textgrid(tg_intervals)
             except Exception as e:
-                messagebox.showerror("错误", f"解析 TextGrid 失败: {e}", parent=self.active_import_dlg)
+                show_error_dialog("解析 TextGrid", e, parent=self.active_import_dlg, logger_name=__name__)
 
         elif txt_files:
             clear_active_doc()
@@ -184,7 +185,7 @@ class AppDragDropMixin:
                 self.active_import_textbox.insert("1.0", text)
                 self.active_import_update_stats()
             except Exception as e:
-                messagebox.showerror("错误", f"读取文件失败: {e}", parent=self.active_import_dlg)
+                show_error_dialog("读取文件", e, parent=self.active_import_dlg, logger_name=__name__)
         else:
             messagebox.showwarning("提示", "拖入的文件类型不支持，请拖入 .txt、.ptwl 或 .TextGrid 文件。", parent=self.active_import_dlg)
 
