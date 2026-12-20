@@ -19,6 +19,7 @@ from modules.project_manager import read_project_metadata_from_archive
 from modules.report_generator import get_pitch_floor, get_pitch_ceiling
 from modules.toolkit_ui.dialogs_report import ExportReportDialog
 from modules.toolkit_ui.tk_utils import start_safe_thread
+from modules.core.ui_copy import TERM_ITEM
 
 
 class ProjectToolsTabMixin:
@@ -285,7 +286,7 @@ class ProjectToolsTabMixin:
             table_frame = ctk.CTkFrame(tab_frame, fg_color="transparent")
             table_frame.pack(fill=tk.BOTH, expand=True, pady=(10, 5))
 
-            ctk.CTkLabel(table_frame, text=f"📋 解析出的字词条目 (共 {len(items)} 条)", font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), text_color="#374151").pack(anchor="w", pady=(0, 5))
+            ctk.CTkLabel(table_frame, text=f"📋 解析出的{TERM_ITEM} (共 {len(items)} 条)", font=ctk.CTkFont(family="Microsoft YaHei", size=13, weight="bold"), text_color="#374151").pack(anchor="w", pady=(0, 5))
 
             if not items:
                 no_items_card = ctk.CTkFrame(table_frame, fg_color="#F3F4F6", corner_radius=8)
@@ -469,9 +470,9 @@ class ProjectToolsTabMixin:
                 lines.append(f"      - 时序分析点数 (Points): {last_params.get('pts', 11)}")
                 lines.append(f"      - 分析算法: {last_params.get('method', 'ac')}")
 
-            lines.append(f"    • 解析出的字词条目 (共 {len(items)} 条):")
+            lines.append(f"    • 解析出的{TERM_ITEM} (共 {len(items)} 条)：")
             if not items:
-                lines.append("      (暂无提取 of 字词条目数据)")
+                lines.append(f"      (暂无提取的{TERM_ITEM}数据)")
             else:
                 item_header = f"      {'序号':<4} | {pad_chinese('音节/字词', 12)} | {'时间区间 (s)':<22} | {pad_chinese('F0缓存状态', 10)}"
                 lines.append(item_header)

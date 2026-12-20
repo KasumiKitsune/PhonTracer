@@ -28,6 +28,13 @@ from modules.wordlist_v2 import (
     looks_like_structured_wordlist_text,
 )
 from modules.ui_widgets import make_context_menu, post_context_menu
+from modules.core.ui_copy import (
+    TERM_COPY_AI_PROMPT,
+    TERM_GROUP_TAG,
+    TERM_ITEM,
+    TERM_ITEM_NOTE,
+    TERM_ITEM_TAG,
+)
 from .rounded_group_list import RoundedGroupList, _split_tokens, _join_tokens
 
 def _apply_custom_arrow(dropdown):
@@ -239,7 +246,7 @@ class EditorTableMixin:
         danger_start_row = (len(actions) + 1) // 2
         danger_actions = [
             ("删除当前组", self.delete_group, "danger"),
-            ("删除当前词项", self.delete_item, "danger"),
+            (f"删除当前{TERM_ITEM}", self.delete_item, "danger"),
         ]
         for idx, (text, command, tone) in enumerate(danger_actions):
             def run(cmd=command):
@@ -263,7 +270,7 @@ class EditorTableMixin:
         self.lbl_summary = ctk.CTkLabel(header, text="", font=self.font_small, text_color=self.colors["muted"])
         self.lbl_summary.grid(row=0, column=2, padx=(12, 8), pady=10, sticky="e")
         self._button(header, "添加组", self.add_group, "secondary", width=78).grid(row=0, column=3, padx=(0, 6), pady=10)
-        self._button(header, "添加词项", self.add_item, "secondary", width=88).grid(row=0, column=4, padx=(0, 12), pady=10)
+        self._button(header, f"添加{TERM_ITEM}", self.add_item, "secondary", width=88).grid(row=0, column=4, padx=(0, 12), pady=10)
 
         left = ctk.CTkFrame(self, fg_color=self.colors["surface"], corner_radius=8, border_width=1, border_color=self.colors["border"], width=200)
         left.grid(row=1, column=0, sticky="ns", padx=(0, 10))
@@ -282,7 +289,7 @@ class EditorTableMixin:
         table_header = ctk.CTkFrame(center, fg_color="transparent")
         table_header.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 6))
         table_header.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(table_header, text="词项表", font=self.font_title, text_color=self.colors["text"]).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(table_header, text=f"{TERM_ITEM}表", font=self.font_title, text_color=self.colors["text"]).grid(row=0, column=0, sticky="w")
 
         table_wrap = ctk.CTkFrame(center, fg_color="transparent")
         table_wrap.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 12))
@@ -290,7 +297,7 @@ class EditorTableMixin:
         table_wrap.grid_rowconfigure(0, weight=1)
         self.item_columns = ("label", "note", "tags", "aliases", "source")
         self.item_column_headings = {
-            "label": "词项",
+            "label": TERM_ITEM,
             "note": "备注",
             "tags": "标签",
             "aliases": "别名",
@@ -329,12 +336,12 @@ class EditorTableMixin:
 
         self._property_entry(right, "组名", self.group_name_var)
         self._property_entry(right, "组备注", self.group_note_var)
-        self._tag_entry(right, "组标签", self.group_tags_var, ["主测试", "填充材料", "单字", "双字组", "三字组", "阴平", "阳平", "上声", "去声", "变调", "对照组"])
+        self._tag_entry(right, TERM_GROUP_TAG, self.group_tags_var, ["主测试", "填充材料", "单字", "双字组", "三字组", "阴平", "阳平", "上声", "去声", "变调", "对照组"])
 
         ctk.CTkFrame(right, height=1, fg_color=self.colors["border"]).pack(fill=tk.X, padx=12, pady=10)
-        self._property_entry(right, "词项", self.item_label_var)
-        self._property_entry(right, "词项备注", self.item_note_var)
-        self._tag_entry(right, "词项标签", self.item_tags_var, ["目标词", "填充词", "单字", "双字组", "三字组", "阴平", "阳平", "上声", "去声", "变调", "需复核"])
+        self._property_entry(right, TERM_ITEM, self.item_label_var)
+        self._property_entry(right, TERM_ITEM_NOTE, self.item_note_var)
+        self._tag_entry(right, TERM_ITEM_TAG, self.item_tags_var, ["目标词", "填充词", "单字", "双字组", "三字组", "阴平", "阳平", "上声", "去声", "变调", "需复核"])
         self._property_entry(right, "别名", self.item_aliases_var)
         ctk.CTkLabel(right, text="自动补全状态", font=self.font_small, text_color=self.colors["muted"]).pack(anchor="w", padx=12)
         self.source_menu = ctk.CTkOptionMenu(
@@ -380,8 +387,12 @@ class EditorTableMixin:
         ]
         extra_actions = []
         for text, command, tone in self.bottom_actions:
-            disp_text = "导入文本并转换" if "导入文本" in text else ("复制Agent提示词" if "Agent" in text else text)
-            btn_w = 110 if "导入" in disp_text else (104 if "Agent" in disp_text else 96)
+            disp_text = (
+                "导入文本并转换"
+                if "导入文本" in text
+                else (TERM_COPY_AI_PROMPT if ("Agent" in text or ("AI" in text and "提示词" in text)) else text)
+            )
+            btn_w = 110 if "导入" in disp_text else (112 if "提示词" in disp_text else 96)
             extra_actions.append((disp_text, command, tone, btn_w))
 
         doc_btns = [self._button(footer, text, cmd, tone, width=w, height=30) for text, cmd, tone, w in doc_actions]
@@ -788,7 +799,7 @@ class EditorTableMixin:
     def _show_group_context_menu(self, event):
         menu = self._make_context_menu(self.group_list)
         menu.add_command(label="添加组", command=self.add_group)
-        menu.add_command(label="添加词项到当前组", command=self.add_item)
+        menu.add_command(label=f"添加{TERM_ITEM}到当前组", command=self.add_item)
         menu.add_separator()
         menu.add_command(label="删除当前组...", command=self.delete_group)
         menu.add_separator()
@@ -802,13 +813,13 @@ class EditorTableMixin:
         if iid:
             self._select_item(int(iid), notify=True)
         menu = self._make_context_menu(self.item_tree)
-        menu.add_command(label="添加词项", command=self.add_item)
+        menu.add_command(label=f"添加{TERM_ITEM}", command=self.add_item)
         if iid:
-            menu.add_command(label="复制当前词项", command=self.duplicate_item)
-            menu.add_command(label="删除当前词项...", command=self.delete_item)
+            menu.add_command(label=f"复制当前{TERM_ITEM}", command=self.duplicate_item)
+            menu.add_command(label=f"删除当前{TERM_ITEM}...", command=self.delete_item)
             menu.add_separator()
             menu.add_command(label="添加自定义字段...", command=self.add_custom_field)
-            menu.add_command(label="标记当前词项已复核", command=self.mark_current_item_reviewed)
+            menu.add_command(label=f"标记当前{TERM_ITEM}已复核", command=self.mark_current_item_reviewed)
             menu.add_separator()
         menu.add_command(label="检查字表", command=self.check_document)
         menu.add_command(label="更多操作...", command=self.show_more_actions)
@@ -865,7 +876,7 @@ class EditorTableMixin:
             messagebox.showwarning("提示", "至少需要保留一个组。")
             return
         group = self._current_group()
-        if group.get("items") and not messagebox.askyesno("确认删除", f"组“{group.get('name', '未分组')}”中还有词项，确认删除吗？"):
+        if group.get("items") and not messagebox.askyesno("确认删除", f"组“{group.get('name', '未分组')}”中还有{TERM_ITEM}，确认删除吗？"):
             return
         del self.document["groups"][self.current_group_index]
         self.current_group_index = max(0, self.current_group_index - 1)
@@ -879,7 +890,7 @@ class EditorTableMixin:
     def add_item(self):
         self._sync_from_fields()
         group = self._current_group()
-        group.setdefault("items", []).append({"id": "", "label": "新词项", "note": "", "tags": [], "aliases": [], "meta": {}, "metadata_source": DEFAULT_REVIEW_STATUS})
+        group.setdefault("items", []).append({"id": "", "label": f"新{TERM_ITEM}", "note": "", "tags": [], "aliases": [], "meta": {}, "metadata_source": DEFAULT_REVIEW_STATUS})
         self.current_item_index = len(group["items"]) - 1
         self._refresh_items()
         self._select_item(self.current_item_index, notify=False)
@@ -890,7 +901,7 @@ class EditorTableMixin:
         item = self._current_item()
         if item is None:
             return
-        if not messagebox.askyesno("确认删除", f"确认删除词项“{item.get('label', '')}”吗？"):
+        if not messagebox.askyesno("确认删除", f"确认删除{TERM_ITEM}“{item.get('label', '')}”吗？"):
             return
         group = self._current_group()
         del group["items"][self.current_item_index]
@@ -908,7 +919,7 @@ class EditorTableMixin:
         group = self._current_group()
         copied = copy.deepcopy(item)
         copied["id"] = ""
-        copied["label"] = f"{copied.get('label', '词项')} 副本".strip()
+        copied["label"] = f"{copied.get('label', TERM_ITEM)} 副本".strip()
         insert_at = self.current_item_index + 1
         group.setdefault("items", []).insert(insert_at, copied)
         self.current_item_index = insert_at
@@ -935,7 +946,7 @@ class EditorTableMixin:
     def add_custom_field(self):
         item = self._current_item()
         if item is None:
-            messagebox.showwarning("提示", "请先选择一个词项。")
+            messagebox.showwarning("提示", f"请先选择一个{TERM_ITEM}。")
             return
         name = simpledialog.askstring("添加自定义字段", "字段名称：", parent=self.winfo_toplevel())
         if not name:

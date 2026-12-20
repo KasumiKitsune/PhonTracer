@@ -18,6 +18,7 @@ from modules.version import APP_NAME, __version__
 from modules.speaker_manager import SpeakerManager
 from modules.project_manager import ProjectManager
 from modules.core.paths import get_asset_path
+from modules.core.ui_copy import FILETYPES_PROJECT, FILETYPES_PROJECT_IMPORT
 
 
 def _startup_debug(message):
@@ -93,7 +94,7 @@ class AppBootstrapMixin:
                         path = filedialog.asksaveasfilename(
                             initialfile=default_filename,
                             defaultextension=".teproj",
-                            filetypes=[("PhonTracer Project", "*.teproj")]
+                            filetypes=list(FILETYPES_PROJECT)
                         )
                         if not path:
                             return
@@ -583,7 +584,7 @@ class AppBootstrapMixin:
         if self._has_active_chart_dialog():
             messagebox.showwarning("提示", "图表编辑器已打开，修改图表期间禁止导入新工程。")
             return
-        path = filedialog.askopenfilename(filetypes=[("PhonTracer Project", "*.teproj *.zip")])
+        path = filedialog.askopenfilename(filetypes=list(FILETYPES_PROJECT_IMPORT))
         if not path: return
 
         from modules.project_import_dialog import ProjectImportPreviewDialog
@@ -689,7 +690,7 @@ class AppBootstrapMixin:
         path = filedialog.asksaveasfilename(
             initialfile=default_filename,
             defaultextension=".teproj",
-            filetypes=[("PhonTracer Project", "*.teproj")]
+            filetypes=list(FILETYPES_PROJECT)
         )
         if not path: return
         self._last_exported_path = path

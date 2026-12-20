@@ -6,6 +6,7 @@ import customtkinter as ctk
 from PIL import Image
 from modules.version import __version__, APP_NAME
 from modules.core.paths import get_asset_path, get_exe_dir, resolve_sibling_command
+from modules.core.ui_copy import MSG_MANUAL_NOT_FOUND_TEMPLATE
 
 class AboutDialog(ctk.CTkToplevel):
     def __init__(self, parent, check_update_callback):
@@ -207,8 +208,11 @@ class AboutDialog(ctk.CTkToplevel):
         if os.path.exists(manual_path):
             webbrowser.open(f"file:///{manual_path.replace(os.sep, '/')}")
         else:
-            # 如果不存在，尝试给出友好警告
-            tk.messagebox.showwarning("提示", "使用手册正在编写中，敬请期待！", parent=self)
+            tk.messagebox.showwarning(
+                "提示",
+                MSG_MANUAL_NOT_FOUND_TEMPLATE.format(path=manual_path),
+                parent=self,
+            )
 
     def launch_toolkit(self):
         import subprocess

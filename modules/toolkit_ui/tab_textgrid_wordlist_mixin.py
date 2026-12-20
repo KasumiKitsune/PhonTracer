@@ -8,6 +8,16 @@ import traceback
 import typing
 import builtins
 import modules.wordlist_v2 as _wlv2
+from modules.core.ui_copy import (
+    FILETYPES_TEXT,
+    FILETYPES_TEXTGRID,
+    FILETYPES_TEXTGRID_OPEN,
+    FILETYPES_WORDLIST_IMPORT,
+    TERM_AI_PROMPT,
+    TERM_COPY_AI_PROMPT,
+    TERM_ITEM,
+    TERM_ITEM_TAG,
+)
 
 for _t_name in ("Optional", "Dict", "List", "Any", "Union", "Tuple", "Callable"):
     if not hasattr(builtins, _t_name):
@@ -302,7 +312,7 @@ class TextGridWordlistTabMixin:
         self.header_mapping = self._section_header(
             mapping_card,
             "层映射",
-            "条目层给词项标签，核心层给实际分析边界。",
+            f"条目层给{TERM_ITEM_TAG}，核心层给实际分析边界。",
             icon_text="03",
             show_toggle=True,
             toggle_cmd=toggle_mapping,
@@ -485,10 +495,7 @@ class TextGridWordlistTabMixin:
 
     def select_textgrid_source(self):
         paths = filedialog.askopenfilenames(
-            filetypes=[
-                ("Praat TextGrid", "*.TextGrid *.textgrid"),
-                ("All Files", "*.*"),
-            ]
+            filetypes=list(FILETYPES_TEXTGRID_OPEN)
         )
         if paths:
             self.load_textgrid_sources(list(paths))
@@ -590,12 +597,7 @@ class TextGridWordlistTabMixin:
 
     def import_textgrid_aux_wordlist(self):
         path = filedialog.askopenfilename(
-            filetypes=[
-                ("支持的字表", "*.txt *.csv *.ptwl"),
-                ("普通字表", "*.txt *.csv"),
-                ("PhonTracer 高级字表", "*.ptwl"),
-                ("All Files", "*.*"),
-            ]
+            filetypes=list(FILETYPES_WORDLIST_IMPORT)
         )
         if not path:
             return
@@ -605,7 +607,7 @@ class TextGridWordlistTabMixin:
             messagebox.showerror("读取失败", f"无法读取辅助字表：\n{e}")
             return
         if not records:
-            messagebox.showwarning("提示", "辅助字表中没有可用词项。")
+            messagebox.showwarning("提示", f"辅助字表中没有可用{TERM_ITEM}。")
             return
 
         self.textgrid_wordlist_records = records
@@ -822,10 +824,7 @@ class TextGridWordlistTabMixin:
             defaultextension=".TextGrid",
             initialdir=source_dir,
             initialfile=f"{source_name}_converted.TextGrid",
-            filetypes=[
-                ("Praat TextGrid", "*.TextGrid"),
-                ("All Files", "*.*"),
-            ],
+            filetypes=list(FILETYPES_TEXTGRID),
         )
         if not out_path:
             return
@@ -994,7 +993,7 @@ class TextGridWordlistTabMixin:
             font_family=self.font_family,
             bottom_actions=[
                 ("导入文本并转换为高级字表", self.import_csv_into_wordlist_editor, "secondary"),
-                ("复制Agent提示词", self.copy_wordlist_agent_prompt, "warning"),
+                (TERM_COPY_AI_PROMPT, self.copy_wordlist_agent_prompt, "warning"),
             ],
             extra_actions=[
                 ("同步到音频拆分", self.sync_wordlist_from_editor, "purple"),
@@ -1008,7 +1007,7 @@ class TextGridWordlistTabMixin:
         try:
             self.clipboard_clear()
             self.clipboard_append(prompt)
-            messagebox.showinfo("成功", "高级字表 Agent 提示词已复制。")
+            messagebox.showinfo("成功", f"高级字表 {TERM_AI_PROMPT}已复制。")
         except Exception as e:
             messagebox.showerror("错误", f"复制失败：{e}")
 
@@ -1020,7 +1019,7 @@ class TextGridWordlistTabMixin:
 
 
     def import_v1_into_wordlist_editor(self):
-        path = filedialog.askopenfilename(filetypes=[("Text Files", "*.txt"), ("All Files", "*.*")])
+        path = filedialog.askopenfilename(filetypes=list(FILETYPES_TEXT))
         if not path:
             return
         try:
@@ -1054,12 +1053,12 @@ class TextGridWordlistTabMixin:
         doc = self.wordlist_editor.get_document()
         _groups, flat_words, _records = flatten_wordlist_document(doc)
         if not flat_words:
-            return messagebox.showwarning("提示", "字表编辑器中没有可同步的词项。")
+            return messagebox.showwarning("提示", f"字表编辑器中没有可同步的{TERM_ITEM}。")
         text = document_to_v1_text(doc)
         self.txt_wordlist.delete("1.0", tk.END)
         self.txt_wordlist.insert("1.0", text)
         self._set_split_wordlist_document(doc, text)
         self.validate_wordlist()
         self.tabview.set(self.tab_split_name)
-        messagebox.showinfo("完成", f"已同步 {len(flat_words)} 个词项到拆分页。")
+        messagebox.showinfo("完成", f"已同步 {len(flat_words)} 个{TERM_ITEM}到拆分页。")
 

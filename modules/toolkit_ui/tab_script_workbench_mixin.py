@@ -21,6 +21,13 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from modules.core.paths import get_asset_path
+from modules.core.ui_copy import (
+    FILETYPES_JSON,
+    FILETYPES_PROJECT,
+    LABEL_AUTO_ARCHIVE,
+    LABEL_WRITE_TO_PROJECT,
+    TERM_AI_PROMPT,
+)
 from modules.ui_widgets import bind_text_context_menu, _apply_custom_arrow
 from modules.project_manager import read_project_metadata_from_archive
 from modules.scripting.meta_parser import (
@@ -221,7 +228,7 @@ class ScriptWorkbenchMixin:
         )
         self.lbl_selected_script_type_tag.pack(side=tk.LEFT, padx=(0, 6))
 
-        # 第二行：独立操作按钮行（▸ 源码预览 + ✨ AI提示词 另起一行，不与标题同行）
+        # 第二行：独立操作按钮行（▸ 源码预览 + ✨ AI 提示词 另起一行，不与标题同行）
         meta_action_line = ctk.CTkFrame(script_meta_box, fg_color="transparent")
         meta_action_line.pack(fill=tk.X, pady=(4, 2))
         self.script_meta_action_line = meta_action_line
@@ -258,8 +265,8 @@ class ScriptWorkbenchMixin:
 
         self.btn_copy_prompt = ctk.CTkButton(
             meta_action_line,
-            text="✨ AI提示词",
-            width=88,
+            text=f"✨ {TERM_AI_PROMPT}",
+            width=92,
             height=24,
             corner_radius=8,
             font=ctk.CTkFont(family=self.font_family, size=11),
@@ -756,7 +763,7 @@ class ScriptWorkbenchMixin:
 
         self.chk_auto_archive_script_run = self._make_checkbox(
             archive_footer,
-            text="自动归档",
+            text=LABEL_AUTO_ARCHIVE,
             variable=self.var_auto_archive_script_run,
             width=84,
         )
@@ -764,7 +771,7 @@ class ScriptWorkbenchMixin:
 
         self.btn_archive_script_run = ctk.CTkButton(
             archive_footer,
-            text="写入工程",
+            text=LABEL_WRITE_TO_PROJECT,
             width=76,
             height=24,
             corner_radius=8,
@@ -1288,7 +1295,7 @@ class ScriptWorkbenchMixin:
 
 
     def on_import_script(self):
-        file_path = filedialog.askopenfilename(filetypes=[("JSON Files", "*.json")])
+        file_path = filedialog.askopenfilename(filetypes=list(FILETYPES_JSON))
         if file_path:
             from modules.script_manager import import_script
             try:
@@ -1313,7 +1320,7 @@ class ScriptWorkbenchMixin:
         dest_path = filedialog.asksaveasfilename(
             defaultextension=".json",
             initialfile=f"{script['name']}.json",
-            filetypes=[("JSON Files", "*.json")]
+            filetypes=list(FILETYPES_JSON)
         )
         if dest_path:
             from modules.script_manager import export_script
@@ -1592,7 +1599,7 @@ class ScriptWorkbenchMixin:
                 initialdir=orig_dir,
                 initialfile=default_output_name,
                 defaultextension=".teproj",
-                filetypes=[("PhonTracer Project", "*.teproj")]
+                filetypes=list(FILETYPES_PROJECT)
             )
         if not output_path:
             self.append_script_log("用户取消了保存，工程补丁未应用。\n")
@@ -1894,7 +1901,7 @@ class ScriptWorkbenchMixin:
 
 
     def select_project_file(self):
-        path = filedialog.askopenfilename(filetypes=[("PhonTracer Project", "*.teproj")])
+        path = filedialog.askopenfilename(filetypes=list(FILETYPES_PROJECT))
         if path:
             self.load_project_file(path)
 

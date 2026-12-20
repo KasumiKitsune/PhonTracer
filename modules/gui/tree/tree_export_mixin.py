@@ -21,6 +21,14 @@ import matplotlib.pyplot as plt
 import logging
 import threading
 from PIL import Image, ImageTk
+from modules.core.ui_copy import (
+    FILETYPES_CHART_EXPORT,
+    FILETYPES_COLLECTION,
+    FILETYPES_EXCEL,
+    FILETYPES_PNG,
+    FILETYPES_TEXTGRID_ONLY,
+    FILETYPES_TEXT_ONLY,
+)
 from modules.data_utils import (
     get_export_text_for_item,
     build_five_point_chart,
@@ -372,32 +380,32 @@ class TreeExportMixin:
                     logging.getLogger(__name__).error(f"Export error: {e}", exc_info=True)
                     return False
             if format_mode == 'txt':
-                out = filedialog.askdirectory(title="选择导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出文本", defaultextension=".txt", initialfile="tone_export_data", filetypes=[("文本文件", "*.txt")])
-                if out and execute_export(out): messagebox.showinfo("成功", f"数据已导出至:\n{out}")
+                out = filedialog.askdirectory(title="选择导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出文本", defaultextension=".txt", initialfile="tone_export_data", filetypes=list(FILETYPES_TEXT_ONLY))
+                if out and execute_export(out): messagebox.showinfo("成功", f"数据已导出至：\n{out}")
             elif format_mode == 'textgrid':
                 if mode == 'integrated': return messagebox.showwarning("提示", "不支持整合导出 TextGrid。")
-                out = filedialog.askdirectory(title="选择TextGrid导出文件夹") if mode == 'separate' else None
+                out = filedialog.askdirectory(title="选择 TextGrid 导出文件夹") if mode == 'separate' else None
                 if mode != 'separate':
                     is_batch = False
                     if self.app and hasattr(self.app, 'tabview'): is_batch = (self.app.tabview.get() == "多条独立音频")
                     elif hasattr(self.parent, 'tabview'): is_batch = (self.parent.tabview.get() == "多条独立音频")
-                    out = filedialog.askdirectory(title="选择TextGrid导出文件夹") if is_batch else filedialog.asksaveasfilename(title="导出 TextGrid", defaultextension=".TextGrid", initialfile="tone_export_data", filetypes=[("TextGrid 文件", "*.TextGrid")])
-                if out and execute_export(out): messagebox.showinfo("成功", f"TextGrid 已导出至:\n{out}")
+                    out = filedialog.askdirectory(title="选择 TextGrid 导出文件夹") if is_batch else filedialog.asksaveasfilename(title="导出 TextGrid", defaultextension=".TextGrid", initialfile="tone_export_data", filetypes=list(FILETYPES_TEXTGRID_ONLY))
+                if out and execute_export(out): messagebox.showinfo("成功", f"TextGrid 已导出至：\n{out}")
             elif format_mode == 'collection':
-                out = filedialog.askdirectory(title="选择 Praat 集合导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出 Praat 工程集合 (.Collection)", defaultextension=".Collection", initialfile="phontracer_workspace.Collection", filetypes=[("Praat 集合文件 (*.Collection)", "*.Collection"), ("所有文件 (*.*)", "*.*")])
+                out = filedialog.askdirectory(title="选择 Praat 集合导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出 Praat 工程集合 (.Collection)", defaultextension=".Collection", initialfile="phontracer_workspace.Collection", filetypes=list(FILETYPES_COLLECTION))
                 if out and execute_export(out):
-                    messagebox.showinfo("成功", f"Praat 工程集合已导出至:\n{out}\n\n可直接用 Praat 打开以恢复音频、TextGrid 与精修后的基频/共振峰对象。")
+                    messagebox.showinfo("成功", f"Praat 工程集合已导出至：\n{out}\n\n可直接用 Praat 打开以恢复音频、TextGrid 与精修后的基频/共振峰对象。")
             elif format_mode == 'xlsx':
-                out = filedialog.askdirectory(title="选择导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出Excel", defaultextension=".xlsx", initialfile="tone_export_data", filetypes=[("Excel 表格", "*.xlsx")])
+                out = filedialog.askdirectory(title="选择导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出 Excel", defaultextension=".xlsx", initialfile="tone_export_data", filetypes=list(FILETYPES_EXCEL))
                 if out:
                     inc_chart = False if mode == 'integrated' else messagebox.askyesno("导出设置", "是否在 Excel 中包含分析图表？", default=messagebox.NO)
-                    if execute_export(out, inc_chart): messagebox.showinfo("成功", f"数据已导出至:\n{out}")
+                    if execute_export(out, inc_chart): messagebox.showinfo("成功", f"数据已导出至：\n{out}")
             elif format_mode == 'line_chart':
-                out = filedialog.askdirectory(title="选择图表导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出折线图", defaultextension=".png", initialfile="tone_line_chart", filetypes=[("PNG 图片", "*.png"), ("SVG 矢量图", "*.svg"), ("PDF 文档", "*.pdf")])
-                if out and execute_export(out): messagebox.showinfo("成功", f"图表已导出至:\n{out}")
+                out = filedialog.askdirectory(title="选择图表导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出折线图", defaultextension=".png", initialfile="tone_line_chart", filetypes=list(FILETYPES_CHART_EXPORT))
+                if out and execute_export(out): messagebox.showinfo("成功", f"图表已导出至：\n{out}")
             elif format_mode == 'kde':
-                out = filedialog.askdirectory(title="选择热力图导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出热力图", defaultextension=".png", initialfile="tone_heatmap", filetypes=[("PNG 图片", "*.png")])
-                if out and execute_export(out): messagebox.showinfo("成功", f"热力图已导出至:\n{out}")
+                out = filedialog.askdirectory(title="选择热力图导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出热力图", defaultextension=".png", initialfile="tone_heatmap", filetypes=list(FILETYPES_PNG))
+                if out and execute_export(out): messagebox.showinfo("成功", f"热力图已导出至：\n{out}")
 
         ctk.CTkButton(dlg, text="  📄  文本文件 (.txt)", command=lambda: do_export('txt'),
                       fg_color=("#F3F4F6", "#374151"), text_color=("#374151", "#E5E7EB"), hover_color=("#E5E7EB", "#4B5563"), border_color=("#D1D5DB", "#475569"), **btn_kwargs).pack(fill=tk.X, padx=25, pady=4)
@@ -1305,7 +1313,7 @@ class TreeExportMixin:
 
             param_dlg.destroy()
 
-            out = filedialog.askdirectory(title="选择热力图导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出热力图", defaultextension=".png", initialfile="tone_heatmap", filetypes=[("PNG 图片", "*.png")])
+            out = filedialog.askdirectory(title="选择热力图导出文件夹") if mode == 'separate' else filedialog.asksaveasfilename(title="导出热力图", defaultextension=".png", initialfile="tone_heatmap", filetypes=list(FILETYPES_PNG))
             if not out: return
 
             params = {
@@ -2046,7 +2054,7 @@ class TreeExportMixin:
             title="导出此项为 Praat 集合 (.Collection)",
             defaultextension=".Collection",
             initialfile=default_name,
-            filetypes=[("Praat 集合文件 (*.Collection)", "*.Collection"), ("所有文件 (*.*)", "*.*")],
+            filetypes=list(FILETYPES_COLLECTION),
         )
         if not out_path:
             return
@@ -2057,10 +2065,10 @@ class TreeExportMixin:
             write_praat_collection(out_path, objs, binary=True)
             messagebox.showinfo(
                 "成功",
-                f"词条【{item.get('label', '')}】已导出为 Praat 集合:\n{out_path}\n\n在 Praat 中打开即可查看其音频、三层标注与修补后的基频/共振峰。",
+                f"词条【{item.get('label', '')}】已导出为 Praat 集合：\n{out_path}\n\n在 Praat 中打开即可查看其音频、三层标注与修补后的基频/共振峰。",
             )
         except Exception as e:
-            messagebox.showerror("错误", f"导出 Praat 集合失败:\n{e}")
+            messagebox.showerror("错误", f"导出 Praat 集合失败：\n{e}")
             logger.error(f"Single item collection export failed: {e}", exc_info=True)
 
     def _show_formant_export_menu(self, mode='single', all_speakers=None):
@@ -2124,7 +2132,7 @@ class TreeExportMixin:
     def _export_formant_table_dialog(self, all_speakers):
         path = filedialog.asksaveasfilename(
             defaultextension=".xlsx",
-            filetypes=[("Excel Spreadsheet", "*.xlsx")],
+            filetypes=list(FILETYPES_EXCEL),
             title="保存共振峰数据表"
         )
         if path:

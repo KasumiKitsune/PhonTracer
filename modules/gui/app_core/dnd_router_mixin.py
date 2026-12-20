@@ -7,6 +7,7 @@ from tkinter import messagebox
 from modules.audio_core import check_audio_segments, load_compatible_sound
 from modules.data_utils import split_into_syllables
 from modules.wordlist_v2 import load_wordlist_document, flatten_wordlist_document, document_to_v1_text
+from modules.core.ui_copy import TERM_ITEM, TERM_WORDLIST
 
 
 class AppDragDropMixin:
@@ -58,7 +59,7 @@ class AppDragDropMixin:
                 doc = load_wordlist_document(path)
                 _groups, flat_words, _records = flatten_wordlist_document(doc)
                 if not flat_words:
-                    messagebox.showwarning("提示", "高级字表中没有可导入的词项。", parent=self.active_import_dlg)
+                    messagebox.showwarning("提示", f"高级字表中没有可导入的{TERM_ITEM}。", parent=self.active_import_dlg)
                     return
                 text = document_to_v1_text(doc)
                 if isinstance(active_doc, dict):
@@ -67,7 +68,7 @@ class AppDragDropMixin:
                 self.active_import_textbox.insert("1.0", text)
                 self.active_import_update_stats()
             except Exception as e:
-                messagebox.showerror("错误", f"读取高级字表失败: {e}", parent=self.active_import_dlg)
+                messagebox.showerror("错误", f"读取高级字表失败：{e}", parent=self.active_import_dlg)
             return
 
         if tg_files:
@@ -87,11 +88,11 @@ class AppDragDropMixin:
                         self.active_import_textbox.insert("1.0", text)
                         self.active_import_update_stats()
                     except Exception as e:
-                        messagebox.showerror("错误", f"解析 TextGrid 失败: {e}", parent=self.active_import_dlg)
+                        messagebox.showerror("错误", f"解析 TextGrid 失败：{e}", parent=self.active_import_dlg)
                     return
             path = tg_files[0]
             if self.active_import_mode != 'long':
-                messagebox.showwarning("提示", "目前仅在“单条长音频”模式下支持导入 TextGrid 词表。", parent=self.active_import_dlg)
+                messagebox.showwarning("提示", f"目前仅在“单条长音频”模式下支持导入 TextGrid {TERM_WORDLIST}。", parent=self.active_import_dlg)
                 return
             self.open_long_textgrid_import_preview(
                 path,

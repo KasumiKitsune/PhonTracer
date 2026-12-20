@@ -7,6 +7,14 @@ import customtkinter as ctk
 import math
 from PIL import Image, ImageDraw, ImageTk
 from modules.ui_widgets import CTkReleaseButton, AutoScrollbar, make_context_menu, post_context_menu
+from modules.core.ui_copy import (
+    TERM_GROUP_TAG,
+    TERM_ITEM_CUSTOM_SOURCE,
+    TERM_ITEM_NOTE,
+    TERM_ITEM_TAG,
+    TERM_SPEAKER_DEFAULT_SOURCE,
+    TERM_VOICING_THRESHOLD,
+)
 
 EXCLUSION_REASON_DETAIL_PLACEHOLDER = "可选：选择具体原因（默认使用大类）"
 EXCLUSION_REASON_CATEGORY_PLACEHOLDER = "请先选择上方原因分类"
@@ -664,9 +672,9 @@ class ItemPropertiesDialog(ctk.CTkToplevel):
             ("字表版本", self.item.get('wordlist_version', 'v1')),
             ("字表名称", self.item.get('wordlist_title', '')),
             ("组备注", self.item.get('group_note', '')),
-            ("组 tag", "；".join(str(v) for v in (self.item.get('group_tags', []) or []))),
-            ("词项备注", self.item.get('item_note', '')),
-            ("词项 tag", "；".join(str(v) for v in (self.item.get('item_tags', []) or []))),
+            (TERM_GROUP_TAG, "；".join(str(v) for v in (self.item.get('group_tags', []) or []))),
+            (TERM_ITEM_NOTE, self.item.get('item_note', '')),
+            (TERM_ITEM_TAG, "；".join(str(v) for v in (self.item.get('item_tags', []) or []))),
             ("别名", "；".join(str(v) for v in (self.item.get('item_aliases', []) or []))),
             ("元数据来源", self.item.get('metadata_source', '')),
             ("自定义字段", meta_text),
@@ -676,7 +684,7 @@ class ItemPropertiesDialog(ctk.CTkToplevel):
         return [
             ("基频下限", self._value_with_source('pitch_floor', 75.0)),
             ("基频上限", self._value_with_source('pitch_ceiling', 600.0)),
-            ("发音阈值", self._value_with_source('voicing_threshold', 0.25)),
+            (TERM_VOICING_THRESHOLD, self._value_with_source('voicing_threshold', 0.25)),
             ("共振峰最大值", self._value_with_source('formant_max_hz', 5500.0)),
             ("共振峰个数", self._value_with_source('formant_count', 5)),
             ("共振峰窗长", self._value_with_source('formant_window_length', 0.025)),
@@ -686,7 +694,7 @@ class ItemPropertiesDialog(ctk.CTkToplevel):
 
     def _value_with_source_bool(self, key, default):
         val = self.item.get(key) if key in self.item else self.app_state_params.get(key, default)
-        source = " (条目自定)" if key in self.item else " (发音人默认)"
+        source = f" ({TERM_ITEM_CUSTOM_SOURCE})" if key in self.item else f" ({TERM_SPEAKER_DEFAULT_SOURCE})"
         return f"{'是' if bool(val) else '否'}{source}"
 
     def _empty_to_dash(self, value):
@@ -717,8 +725,8 @@ class ItemPropertiesDialog(ctk.CTkToplevel):
 
     def _value_with_source(self, key, default):
         if key in self.item:
-            return f"{self.item.get(key)} (条目自定)"
-        return f"{self.app_state_params.get(key, default)} (发音人默认)"
+            return f"{self.item.get(key)} ({TERM_ITEM_CUSTOM_SOURCE})"
+        return f"{self.app_state_params.get(key, default)} ({TERM_SPEAKER_DEFAULT_SOURCE})"
 
     def _duration_text(self):
         start = self.item.get('start')
