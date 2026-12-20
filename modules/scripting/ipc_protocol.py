@@ -13,6 +13,11 @@ import zipfile
 import numpy as np
 from matplotlib.figure import Figure
 
+from ..storage import archive_security
+from ..storage.archive_security import (
+    safe_read_zip_member,
+    validate_project_archive_members,
+)
 from .models import (
     FigureResult,
     ProjectPatchResult,
@@ -184,8 +189,13 @@ def prepare_scoped_audio_handles(teproj_path, dataset_items, audio_dir):
 
     os.makedirs(audio_dir, exist_ok=True)
     with zipfile.ZipFile(teproj_path, "r") as zf:
+        validate_project_archive_members(zf)
         try:
-            raw_proj = zf.read("project.json")
+            raw_proj = safe_read_zip_member(
+                zf,
+                "project.json",
+                max_bytes=archive_security.MAX_PROJECT_JSON_BYTES,
+            )
         except KeyError:
             return None
         project_data = json.loads(raw_proj.decode("utf-8"))
@@ -202,7 +212,11 @@ def prepare_scoped_audio_handles(teproj_path, dataset_items, audio_dir):
             member = member_lookup.get(norm_path)
             if not member:
                 return None
-            audio_bytes = zf.read(member)
+            audio_bytes = safe_read_zip_member(
+                zf,
+                member,
+                max_bytes=archive_security.MAX_SINGLE_MEMBER_BYTES,
+            )
             suffix = os.path.splitext(norm_path)[1] or ".wav"
             scoped_name = f"audio_{len(extracted_resources)}{suffix}"
             dst_path = os.path.join(audio_dir, scoped_name)

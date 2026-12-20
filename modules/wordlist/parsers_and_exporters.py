@@ -493,6 +493,13 @@ export_document_to_v1_text = document_to_v1_text
 
 
 def document_to_csv_text(doc: Dict[str, Any]) -> str:
+    """将规范化的字表文档导出为 CSV 文本。
+
+    为防止电子表格软件将文本单元格误解析为公式（CWE-1236），所有以
+    ``=``、``+``、``-``、``@``、``\\t``、``\\r`` 开头的非纯数字文本都会添加前导单引号 ``'``。
+    """
+    from modules.export_service.spreadsheet_security import sanitize_csv_cell, sanitize_csv_dict
+
     normalized = normalize_wordlist_document(doc)
     meta_keys = []
     for group in normalized.get("groups", []):
@@ -511,7 +518,7 @@ def document_to_csv_text(doc: Dict[str, Any]) -> str:
 
     stream = io.StringIO()
     writer = csv.DictWriter(stream, fieldnames=headers, lineterminator="\n")
-    writer.writeheader()
+    writer.writerow({h: sanitize_csv_cell(h) for h in headers})
     for group in normalized.get("groups", []):
         group_meta = dict(group.get("meta", {}) or {})
         for item in group.get("items", []):
@@ -529,7 +536,7 @@ def document_to_csv_text(doc: Dict[str, Any]) -> str:
             }
             for key in meta_keys:
                 row[key] = meta.get(key, "")
-            writer.writerow(row)
+            writer.writerow(sanitize_csv_dict(row))
     return stream.getvalue()
 
 

@@ -81,6 +81,18 @@ base_datas = [
     *_safe_collect_datas('tzdata'),
 ]
 
+# 自动收集原生 Rust 桥接动态库（若本地尚未编译则静默跳过，不阻断纯 Python 打包）
+_native_bridge_dir = os.path.join(globals().get('SPECPATH', '.'), 'modules', 'core', '_native')
+_native_bridge_candidates = {
+    'win32': ('tg_bridge.dll',),
+    'darwin': ('libtg_bridge.dylib',),
+}.get(sys.platform, ('libtg_bridge.so',))
+base_binaries = [
+    (os.path.join(_native_bridge_dir, _lib_name), 'modules/core/_native')
+    for _lib_name in _native_bridge_candidates
+    if os.path.isfile(os.path.join(_native_bridge_dir, _lib_name))
+]
+
 base_hidden_imports = [
     'parselmouth', 'xlsxwriter', 'pandas', 'statistics',
     'numpy.core', 'numpy.core.multiarray', 'numpy.core._multiarray_umath',
@@ -125,7 +137,7 @@ excluded_modules = [
 a = Analysis(
     ['main.py'],
     pathex=['.'],
-    binaries=[],
+    binaries=[*base_binaries],
     datas=[
         ('assets', 'assets'),
         (ctk_path, 'customtkinter'),
@@ -144,7 +156,7 @@ a = Analysis(
 b = Analysis(
     ['toolkit.py'],
     pathex=['.'],
-    binaries=[],
+    binaries=[*base_binaries],
     datas=[
         ('assets', 'assets'),
         (ctk_path, 'customtkinter'),
@@ -172,7 +184,7 @@ if is_win:
     c = Analysis(
         ['cli.py'],
         pathex=['.'],
-        binaries=[],
+        binaries=[*base_binaries],
         datas=[*base_datas],
         hiddenimports=cli_hidden_imports,
         excludes=excluded_modules + ['customtkinter', 'tkinter', *gui_submodules],  # CLI 排除 GUI 库与 GUI 子包

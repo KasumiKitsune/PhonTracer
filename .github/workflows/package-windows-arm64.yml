@@ -7,7 +7,7 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -36,9 +36,42 @@ jobs:
       env:
         PYTHONUTF8: "1"
 
+    - name: 配置 Rust 工具链 (ARM64)
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-pc-windows-msvc
+
+    - name: 缓存 Rust 构建产物
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: native/tg-bridge
+
+    - name: 构建 Rust 原生桥接库 (tg_bridge.dll)
+      shell: pwsh
+      run: |
+        cargo build --release --target aarch64-pc-windows-msvc --manifest-path native/tg-bridge/Cargo.toml
+        New-Item -ItemType Directory -Force -Path modules/core/_native | Out-Null
+        Copy-Item -Force native/tg-bridge/target/aarch64-pc-windows-msvc/release/tg_bridge.dll modules/core/_native/tg_bridge.dll
+
     - name: 使用 PyInstaller 构建
       run: |
         pyinstaller --noconfirm --clean PhonTracer_Suite.spec
+
+    - name: 校验打包产物与 CLI 冒烟测试
+      shell: pwsh
+      run: |
+        $dll = "dist/PhonTracer_Suite/_internal/modules/core/_native/tg_bridge.dll"
+        if (-not (Test-Path $dll)) {
+            throw "PyInstaller 打包产物缺少 $dll"
+        }
+        $bytes = [System.IO.File]::ReadAllBytes($dll)
+        $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+        $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+        if ($machine -ne 0xAA64) {
+            throw ("预期 ARM64 DLL (0xAA64)，实际 Machine=0x{0:X4}" -f $machine)
+        }
+        & dist/PhonTracer_Suite/PhonTracerCLI.exe --version
+        if ($LASTEXITCODE -ne 0) { throw "PhonTracerCLI.exe --version 冒烟失败" }
 
     - name: 创建 Windows ARM64 压缩包
       shell: pwsh
@@ -47,21 +80,64 @@ jobs:
 
     - name: 创建 Windows ARM64 安装包
       shell: pwsh
+      env:
+        APP_VERSION: ${{ github.ref_name }}
+        REF_TYPE: ${{ github.ref_type }}
       run: |
+        $semverPattern = '^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$'
+        if ($env:REF_TYPE -eq 'tag') {
+            $appVersion = $env:APP_VERSION
+        } else {
+            $versionFile = Get-Content -Path "modules/version.py" -Raw -Encoding UTF8
+            if ($versionFile -match '(?m)^__version__\s*=\s*["'']([^"'']+)["'']') {
+                $appVersion = "v$($Matches[1].TrimStart('v'))"
+            } else {
+                Write-Error "无法从 modules/version.py 读取版本号"
+                exit 1
+            }
+        }
+        if ($appVersion -cnotmatch $semverPattern) {
+            Write-Error "无效的版本号: $appVersion"
+            exit 1
+        }
+
         $iscc = Get-Command iscc -ErrorAction SilentlyContinue
         if ($iscc) {
-            & iscc '/FPhonTracer_Setup_Windows_ARM64' /DMyAppVersion="${{ github.ref_name }}" installer.iss
+            & iscc '/FPhonTracer_Setup_Windows_ARM64' "/DMyAppVersion=$appVersion" installer.iss
         } elseif (Test-Path "C:\Program Files (x86)\Inno Setup 6\iscc.exe") {
-            & "C:\Program Files (x86)\Inno Setup 6\iscc.exe" '/FPhonTracer_Setup_Windows_ARM64' /DMyAppVersion="${{ github.ref_name }}" installer.iss
+            & "C:\Program Files (x86)\Inno Setup 6\iscc.exe" '/FPhonTracer_Setup_Windows_ARM64' "/DMyAppVersion=$appVersion" installer.iss
         } elseif (Test-Path "C:\Program Files\Inno Setup 6\iscc.exe") {
-            & "C:\Program Files\Inno Setup 6\iscc.exe" '/FPhonTracer_Setup_Windows_ARM64' /DMyAppVersion="${{ github.ref_name }}" installer.iss
+            & "C:\Program Files\Inno Setup 6\iscc.exe" '/FPhonTracer_Setup_Windows_ARM64' "/DMyAppVersion=$appVersion" installer.iss
         } else {
             Write-Error "未找到 Inno Setup 编译器 iscc.exe"
             exit 1
         }
 
+    - name: 上传 Windows ARM64 构建产物
+      uses: actions/upload-artifact@v4
+      with:
+        name: PhonTracer-Suite-Windows-ARM64
+        path: |
+          dist/PhonTracer_Suite-Windows-ARM64.zip
+          dist/PhonTracer_Setup_Windows_ARM64.exe
+        if-no-files-found: error
+
+  release:
+    name: 发布 Windows ARM64 产物
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: 下载 Windows ARM64 构建产物
+      uses: actions/download-artifact@v4
+      with:
+        name: PhonTracer-Suite-Windows-ARM64
+        path: dist
+
     - name: 发布 Windows ARM64 产物
-      if: startsWith(github.ref, 'refs/tags/')
       uses: softprops/action-gh-release@v3
       with:
         files: |
@@ -72,13 +148,3 @@ jobs:
         prerelease: false
         overwrite_files: true
         fail_on_unmatched_files: true
-
-    - name: 上传 Windows ARM64 开发产物
-      if: "!startsWith(github.ref, 'refs/tags/')"
-      uses: actions/upload-artifact@v4
-      with:
-        name: PhonTracer-Suite-Windows-ARM64
-        path: |
-          dist/PhonTracer_Suite-Windows-ARM64.zip
-          dist/PhonTracer_Setup_Windows_ARM64.exe
-        if-no-files-found: error

@@ -182,6 +182,10 @@ def run_worker(request_path, response_path):
         )
     finally:
         try:
+            ctx.close()
+        except Exception:
+            pass
+        try:
             plt.close("all")
         except Exception:
             pass

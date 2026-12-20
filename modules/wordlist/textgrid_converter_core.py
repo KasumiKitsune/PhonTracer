@@ -18,6 +18,15 @@ from ..core.text_io import (
     read_text_file_with_fallback,
     split_into_syllables,
 )
+from ..core.textgrid_codec import (
+    CHAR_TIER_RECOMMEND_ALIASES,
+    GROUP_TIER_RECOMMEND_ALIASES,
+    WORD_TIER_RECOMMEND_ALIASES,
+    find_tier,
+    is_interval_tier,
+    is_point_tier,
+    load_textgrid,
+)
 from .parsers_and_exporters import (
     build_document_from_csv_text,
     build_document_from_messy_text,
@@ -82,23 +91,31 @@ class ConversionPreview:
 
 
 def inspect_textgrid(path: str) -> Dict[str, Any]:
-    """读取 TextGrid 层级摘要，供 Toolkit 页面展示和自动推荐。"""
-    tg = textgrid.TextGrid.fromFile(path)
+    """读取 TextGrid 层级摘要，供 Toolkit 页面展示和自动推荐（友好识别区间层与标记点层）。"""
+    tg = load_textgrid(path)
     tiers = []
     for tier in getattr(tg, "tiers", []):
-        is_interval = isinstance(tier, textgrid.IntervalTier)
+        is_interval = is_interval_tier(tier)
+        is_point = is_point_tier(tier)
         labels = []
         non_empty = 0
-        if is_interval:
-            for interval in tier:
-                label = _clean_label(getattr(interval, "mark", ""))
+        if is_interval or is_point:
+            items = (
+                getattr(tier, "intervals", tier)
+                if is_interval
+                else getattr(tier, "points", tier)
+            )
+            for item in items:
+                label = _clean_label(getattr(item, "mark", ""))
                 if label:
                     non_empty += 1
                     if label not in labels and len(labels) < 8:
                         labels.append(label)
         tiers.append({
             "name": getattr(tier, "name", ""),
-            "type": "IntervalTier" if is_interval else type(tier).__name__,
+            "type": "IntervalTier" if is_interval else ("PointTier" if is_point else type(tier).__name__),
+            "kind": "interval" if is_interval else "point",
+            "type_label": "区间层" if is_interval else "标记点层",
             "count": len(tier) if hasattr(tier, "__len__") else 0,
             "non_empty_count": non_empty,
             "sample_labels": labels,
@@ -121,7 +138,7 @@ def preview_textgrid_conversion(
     wordlist_records: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> ConversionPreview:
     """按用户指定层映射生成转换预览，不写文件。"""
-    tg = textgrid.TextGrid.fromFile(path)
+    tg = load_textgrid(path)
     normalized = _normalize_mapping(mapping)
     warnings = _validate_mapping(tg, normalized)
     item_tier = _interval_tier_by_name(tg, normalized.item_tier)
@@ -160,7 +177,7 @@ def convert_textgrid(
 ) -> ConversionPreview:
     """转换并写出 PhonTracer 标准 TextGrid，返回同一份预览/诊断结果。"""
     preview = preview_textgrid_conversion(path, mapping, group_overrides, wordlist_records=wordlist_records)
-    tg_src = textgrid.TextGrid.fromFile(path)
+    tg_src = load_textgrid(path)
     max_time = max(
         float(getattr(tg_src, "maxTime", 0.0) or 0.0),
         max((item.core_end for item in preview.items), default=0.0),
@@ -269,16 +286,19 @@ def recommend_tier_names(summary: Dict[str, Any]) -> Dict[str, Optional[str]]:
         return None
 
     group_tier = None
-    for candidate in ("groups", "group", "组", "组别"):
+    for candidate in GROUP_TIER_RECOMMEND_ALIASES:
         group_tier = by_lower.get(candidate.lower())
         if group_tier:
             break
-    item_tier = pick(("words", "word", "items", "item", "字", "词", "词项", "条目", "句", "标签"), fallback_index=0, excluded={group_tier})
+    item_tier = pick(WORD_TIER_RECOMMEND_ALIASES, fallback_index=0, excluded={group_tier})
 
+    core_candidates = ("core", "cores", "核心", "vowel", "vowels", "nucleus", "韵母") + tuple(
+        a for a in CHAR_TIER_RECOMMEND_ALIASES if a not in ("core", "cores", "核心", "vowel", "vowels", "nucleus", "韵母")
+    )
     return {
         "group_tier": group_tier,
         "item_tier": item_tier,
-        "core_tier": pick(("core", "cores", "核心", "vowel", "vowels", "nucleus", "韵母"), fallback_index=0, excluded={group_tier, item_tier}),
+        "core_tier": pick(core_candidates, fallback_index=0, excluded={group_tier, item_tier}),
     }
 
 
@@ -346,12 +366,14 @@ def _validate_mapping(tg, mapping: TextGridMapping) -> List[str]:
 def _interval_tier_by_name(tg, name: Optional[str]):
     if not name:
         return None
-    for tier in getattr(tg, "tiers", []):
-        if getattr(tier, "name", "") == name:
-            if not isinstance(tier, textgrid.IntervalTier):
-                raise ValueError(f"层“{name}”不是 IntervalTier，暂不支持转换。")
-            return tier
-    raise ValueError(f"TextGrid 中找不到层“{name}”。")
+    tier = find_tier(tg, name, case_sensitive=True)
+    if tier is None:
+        tier = find_tier(tg, name, case_sensitive=False)
+    if tier is None:
+        raise ValueError(f"TextGrid 中找不到层“{name}”。")
+    if not is_interval_tier(tier):
+        raise ValueError(f"层“{name}”不是 IntervalTier，暂不支持转换。")
+    return tier
 
 
 def _build_wordlist_index(
