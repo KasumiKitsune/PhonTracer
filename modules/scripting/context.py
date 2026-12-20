@@ -351,9 +351,8 @@ class ScriptContext:
             self._project_json_cache[tok] = project_data
 
         if project_data is None:
-<<<<<<< HEAD
-            with zipfile.ZipFile(self._teproj_path, "r") as zf:
-                validate_project_archive_members(zf)
+            with self._zip_lock:
+                zf, _ = self._get_open_zip_and_lookup()
                 try:
                     raw = safe_read_zip_member(
                         zf,
@@ -362,13 +361,6 @@ class ScriptContext:
                     )
                 except KeyError as exc:
                     raise ValueError("工程文件缺少 project.json，无法读取音频。") from exc
-=======
-            zf, _ = self._get_open_zip_and_lookup()
-            try:
-                raw = zf.read("project.json")
-            except KeyError as exc:
-                raise ValueError("工程文件缺少 project.json，无法读取音频。") from exc
->>>>>>> 8e75bd3 (perf(scripting): reuse open ZIP handle, decode WAV in memory, and raise sound cache cap)
             project_data = json.loads(raw.decode("utf-8"))
             if tok is not None:
                 self._project_json_cache[tok] = project_data

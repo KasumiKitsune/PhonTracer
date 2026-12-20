@@ -298,7 +298,7 @@ def validate_and_load_project_resources(state, workspace_dir, *, decode_media=Tr
         cache_key = _resource_cache_key(cache_path)
         if target_keys is not None and cache_key not in target_keys:
             continue
-        with np.load(cache_path) as loaded:
+        with np.load(cache_path, allow_pickle=False) as loaded:
             missing = [key for key in required_keys if key not in loaded]
             if missing:
                 raise ValueError(f"工程缓存损坏：{os.path.basename(cache_path)} 缺少 {', '.join(missing)}")
@@ -652,7 +652,7 @@ def adapt_project_state(state: dict, workspace_dir: str):
                                 c_abs = resolve_workspace_path(c_pitch, workspace_dir)
                                 if os.path.isfile(c_abs):
                                     try:
-                                        with np.load(c_abs) as loaded:
+                                        with np.load(c_abs, allow_pickle=False) as loaded:
                                             if "xs" in loaded and "freqs" in loaded:
                                                 xs = loaded["xs"]
                                                 mask = (xs >= slice_start - 0.05) & (xs <= slice_end + 0.05)
@@ -674,7 +674,7 @@ def adapt_project_state(state: dict, workspace_dir: str):
                                 c_abs = resolve_workspace_path(c_formant, workspace_dir)
                                 if os.path.isfile(c_abs):
                                     try:
-                                        with np.load(c_abs) as loaded:
+                                        with np.load(c_abs, allow_pickle=False) as loaded:
                                             if "xs" in loaded and "f1" in loaded and "f2" in loaded:
                                                 xs = loaded["xs"]
                                                 mask = (xs >= slice_start - 0.05) & (xs <= slice_end + 0.05)

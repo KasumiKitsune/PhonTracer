@@ -297,6 +297,15 @@ def build_worker_params_fingerprint(
         "voicing_threshold": params.get("voicing_threshold", 0.25),
         "analysis_mode": params.get("analysis_mode", "f0"),
         "trim_silence": bool(trim_silence),
+        "db": params.get("db"),
+        "skip_front": params.get("skip_front"),
+        "max_formant": params.get("max_formant"),
+        "num_formants": params.get("num_formants"),
+        "formant_window_length": params.get("formant_window_length"),
+        "formant_time_step": params.get("formant_time_step"),
+        "pre_emphasis_from": params.get("pre_emphasis_from"),
+        "vad_engine": params.get("vad_engine"),
+        "split_engine": params.get("split_engine"),
         "label": effective_label,
     }
 

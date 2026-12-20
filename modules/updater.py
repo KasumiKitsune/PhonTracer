@@ -60,6 +60,16 @@ def validate_release_url(url):
         return False
     return parsed.path.startswith(ALLOWED_RELEASE_PATH_PREFIX)
 
+
+class _StrictHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject HTTP redirects that downgrade scheme or leave the feed host allowlist."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        if not validate_feed_url(resolved):
+            raise urllib.error.URLError("拒绝重定向到不受信任或非 HTTPS 的更新地址")
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
 def get_ignored_version():
     """获取用户选择忽略的版本"""
     if os.path.exists(SETTINGS_FILE):
@@ -119,7 +129,8 @@ def fetch_latest_release(url=DEFAULT_UPDATE_URL, timeout=5):
             url,
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PhonTracerUpdater/1.0"}
         )
-        with urllib.request.urlopen(req, timeout=timeout) as response:
+        opener = urllib.request.build_opener(_StrictHttpsRedirectHandler())
+        with opener.open(req, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 logger.error(f"更新响应体超过大小上限 ({MAX_RESPONSE_BYTES} bytes)，已拒绝解析")
