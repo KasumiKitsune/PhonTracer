@@ -18,6 +18,7 @@ except ImportError:
     _sys.modules.setdefault("parselmouth", parselmouth)
     _sys.modules.setdefault("parselmouth.praat", parselmouth.praat)
 
+from modules.gui.theme_tokens import TOOLKIT_COLORS
 from modules.audio_core import load_compatible_sound, trim_bounds_by_amplitude, macroscopic_vad, SILENCE_AMPLITUDE_THRESHOLD
 from modules.visual_splitter import VisualSplitter
 from modules.data_utils import fuzzy_match_word_to_path, parse_wordlist as parse_grouped_wordlist
@@ -426,10 +427,17 @@ class AudioBatchTabMixin:
             self.split_wordlist_document = None
             self.split_wordlist_text_snapshot = ""
         count = len(self.wordlist)
+        colors = getattr(self, "colors", None) or TOOLKIT_COLORS
         if count > 0:
-            self.lbl_wordlist_status.configure(text=f"已加载 {count} 个词汇", text_color=self.colors["success_text"])
+            self.lbl_wordlist_status.configure(
+                text=f"已加载 {count} 个词汇",
+                text_color=colors.get("success_text", TOOLKIT_COLORS["success_text"]),
+            )
         else:
-            self.lbl_wordlist_status.configure(text="字表为空", text_color=self.colors["muted"])
+            self.lbl_wordlist_status.configure(
+                text="字表为空",
+                text_color=colors.get("muted", TOOLKIT_COLORS["muted"]),
+            )
 
 
     def _get_split_engine(self) -> str:
