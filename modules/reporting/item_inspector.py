@@ -11,7 +11,7 @@ import re
 import time
 import zipfile
 from collections import Counter
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -177,32 +177,66 @@ def calculate_sha256(filepath: str) -> str:
 
 # Note: re, re_cjk, split_into_syllables imported at module top level
 
-def load_item_cache_if_any(item: Dict[str, Any], zip_ref: Optional[zipfile.ZipFile], spk: Optional[Dict[str, Any]] = None) -> Tuple[Any, Any, str, str]:
+def load_item_cache_if_any(
+    item: Dict[str, Any],
+    zip_ref: Optional[zipfile.ZipFile],
+    spk: Optional[Dict[str, Any]] = None,
+    member_names: Optional[Set[str]] = None,
+    npz_cache: Optional[Dict[Any, Any]] = None,
+    member_map: Optional[Dict[str, str]] = None,
+) -> Tuple[Any, Any, str, str]:
     pitch_data = None
     formant_data = None
     pitch_status = "无"
     formant_status = "无"
 
+    resolved_member_names: Optional[Set[str]] = member_names
+    resolved_member_map: Optional[Dict[str, str]] = member_map
+
+    def _ensure_member_index() -> Tuple[Set[str], Optional[Dict[str, str]]]:
+        nonlocal resolved_member_names, resolved_member_map
+        if resolved_member_names is None and zip_ref is not None:
+            if resolved_member_map is not None:
+                resolved_member_names = set(resolved_member_map.keys())
+            else:
+                names = zip_ref.namelist()
+                resolved_member_map = {n.replace("\\", "/"): n for n in names}
+                resolved_member_names = set(resolved_member_map.keys())
+        return resolved_member_names if resolved_member_names is not None else set(), resolved_member_map
+
     p_file = item.get("pitch_data_file")
     if not p_file and isinstance(spk, dict):
         p_file = spk.get("long_pitch_data_file")
     if p_file and zip_ref:
-        pitch_status = "损坏"
-        try:
-            p_file = p_file.replace("\\", "/")
-            if p_file in zip_ref.namelist():
-                data_bytes = safe_read_zip_member(
-                    zip_ref,
-                    p_file,
-                    max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
-                )
-                with np.load(io.BytesIO(data_bytes), allow_pickle=False) as loaded:
-                    pitch_data = {'xs': loaded['xs'].copy(), 'freqs': loaded['freqs'].copy()}
-                pitch_status = "正常"
-        except ArchiveSecurityError:
-            raise
-        except Exception:
-            pass
+        p_file = p_file.replace("\\", "/")
+        cache_key = ("pitch", p_file)
+        if npz_cache is not None and cache_key in npz_cache:
+            pitch_data, pitch_status = npz_cache[cache_key]
+        else:
+            pitch_status = "损坏"
+            try:
+                names_set, m_map = _ensure_member_index()
+                if p_file in names_set:
+                    raw_name = m_map.get(p_file, p_file) if m_map else p_file
+                    data_bytes = safe_read_zip_member(
+                        zip_ref,
+                        raw_name,
+                        max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
+                    )
+                    with np.load(io.BytesIO(data_bytes), allow_pickle=False) as loaded:
+                        xs_arr = loaded['xs'].copy()
+                        freqs_arr = loaded['freqs'].copy()
+                        if npz_cache is not None:
+                            xs_arr.setflags(write=False)
+                            freqs_arr.setflags(write=False)
+                        pitch_data = {'xs': xs_arr, 'freqs': freqs_arr}
+                    pitch_status = "正常"
+            except ArchiveSecurityError:
+                raise
+            except Exception:
+                pass
+            if npz_cache is not None:
+                npz_cache[cache_key] = (pitch_data, pitch_status)
 
     if pitch_data is None and isinstance(item.get("pitch_data"), dict):
         pd = item["pitch_data"]
@@ -212,29 +246,44 @@ def load_item_cache_if_any(item: Dict[str, Any], zip_ref: Optional[zipfile.ZipFi
 
     f_file = item.get("formant_data_file")
     if f_file and zip_ref:
-        formant_status = "损坏"
-        try:
-            f_file = f_file.replace("\\", "/")
-            if f_file in zip_ref.namelist():
-                data_bytes = safe_read_zip_member(
-                    zip_ref,
-                    f_file,
-                    max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
-                )
-                with np.load(io.BytesIO(data_bytes), allow_pickle=False) as loaded:
-                    formant_dict = {
-                        'xs': loaded['xs'].copy(),
-                        'f1': loaded['f1'].copy(),
-                        'f2': loaded['f2'].copy()
-                    }
-                    if 'f3' in loaded:
-                        formant_dict['f3'] = loaded['f3'].copy()
-                    formant_data = formant_dict
-                formant_status = "正常"
-        except ArchiveSecurityError:
-            raise
-        except Exception:
-            pass
+        f_file = f_file.replace("\\", "/")
+        cache_key = ("formant", f_file)
+        if npz_cache is not None and cache_key in npz_cache:
+            formant_data, formant_status = npz_cache[cache_key]
+        else:
+            formant_status = "损坏"
+            try:
+                names_set, m_map = _ensure_member_index()
+                if f_file in names_set:
+                    raw_name = m_map.get(f_file, f_file) if m_map else f_file
+                    data_bytes = safe_read_zip_member(
+                        zip_ref,
+                        raw_name,
+                        max_bytes=archive_security.MAX_CACHE_MEMBER_BYTES,
+                    )
+                    with np.load(io.BytesIO(data_bytes), allow_pickle=False) as loaded:
+                        xs_arr = loaded['xs'].copy()
+                        f1_arr = loaded['f1'].copy()
+                        f2_arr = loaded['f2'].copy()
+                        formant_dict = {
+                            'xs': xs_arr,
+                            'f1': f1_arr,
+                            'f2': f2_arr,
+                        }
+                        if 'f3' in loaded:
+                            f3_arr = loaded['f3'].copy()
+                            formant_dict['f3'] = f3_arr
+                        if npz_cache is not None:
+                            for arr in formant_dict.values():
+                                arr.setflags(write=False)
+                        formant_data = formant_dict
+                    formant_status = "正常"
+            except ArchiveSecurityError:
+                raise
+            except Exception:
+                pass
+            if npz_cache is not None:
+                npz_cache[cache_key] = (formant_data, formant_status)
 
     if formant_data is None:
         fd = item.get("formant_data") or item.get("preview_formants")
@@ -530,14 +579,20 @@ def parse_wav_header_from_bytes(data: bytes) -> Tuple[int, int, int]:
     except Exception:
         return None, None, None
 
-def extract_project_wav_params(zip_ref: zipfile.ZipFile) -> Dict[str, Tuple[int, int, int]]:
+def extract_project_wav_params(
+    zip_ref: zipfile.ZipFile,
+    member_map: Optional[Dict[str, str]] = None,
+) -> Dict[str, Tuple[int, int, int]]:
     """Scan the zip for audio files and extract their parameters."""
     wav_params = {}
-    for name in zip_ref.namelist():
-        norm_name = name.replace("\\", "/")
+    if member_map is not None:
+        entries = member_map.items()
+    else:
+        entries = ((name.replace("\\", "/"), name) for name in zip_ref.namelist())
+    for norm_name, raw_name in entries:
         if norm_name.lower().endswith(".wav") and (norm_name.startswith("audio/") or "/audio/" in norm_name or "audio/" in norm_name):
             try:
-                with zip_ref.open(name) as f:
+                with zip_ref.open(raw_name) as f:
                     data = f.read(1024)
                 sr, bits, ch = parse_wav_header_from_bytes(data)
                 if sr is not None:

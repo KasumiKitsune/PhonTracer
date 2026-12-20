@@ -157,9 +157,14 @@ def _project_manager_for_validation(workspace_dir=None):
     return ProjectManager(app=None, workspace_dir=workspace_dir)
 
 
-def _validate_project_workspace_for_import(workspace_dir):
+def _validate_project_workspace_for_import(workspace_dir, decode_media=True, target_paths=None):
     state = _load_project_state(workspace_dir)
-    _project_manager_for_validation(workspace_dir)._validate_project_resources(state, workspace_dir)
+    _project_manager_for_validation(workspace_dir)._validate_project_resources(
+        state,
+        workspace_dir,
+        decode_media=decode_media,
+        target_paths=target_paths,
+    )
     return state
 
 
@@ -786,7 +791,7 @@ def apply_project_patch_to_teproj(teproj_path, patch_result, output_path, run_re
     try:
         read_project_metadata_from_archive(teproj_path)
         _extract_project(teproj_path, temp_dir)
-        base_state = _validate_project_workspace_for_import(temp_dir)
+        base_state = _validate_project_workspace_for_import(temp_dir, decode_media=False)
 
         # 1. 先生效所有的非拆分操作，得到基础状态（带长音频解码缓存）
         long_audio_cache = {}
@@ -799,6 +804,13 @@ def apply_project_patch_to_teproj(teproj_path, patch_result, output_path, run_re
             except TypeError:
                 applier(base_state, temp_dir, op, records)
 
+        modified_resources = {
+            rec["resource"]
+            for rec in records
+            if rec.get("op") in ("recompute_pitch", "recompute_formant", "trim_item_audio")
+            and rec.get("resource")
+        }
+
         # 2. 根据拆分操作数量决定写入逻辑
         if not split_ops:
             # 没有拆分，直接写入 output_path
@@ -808,7 +820,14 @@ def apply_project_patch_to_teproj(teproj_path, patch_result, output_path, run_re
                 _append_or_update_script_run(state["custom_script_runs"], run_record)
             _save_project_state(temp_dir, state)
             _prune_workspace_resources_for_state(temp_dir, state)
-            _validate_project_workspace_for_import(temp_dir)
+            if modified_resources:
+                _validate_project_workspace_for_import(
+                    temp_dir,
+                    decode_media=True,
+                    target_paths=modified_resources,
+                )
+            else:
+                _validate_project_workspace_for_import(temp_dir, decode_media=False)
             _write_project_archive(temp_dir, output_path)
             return {
                 **summary,
@@ -826,7 +845,14 @@ def apply_project_patch_to_teproj(teproj_path, patch_result, output_path, run_re
                 _append_or_update_script_run(state["custom_script_runs"], run_record)
             _save_project_state(temp_dir, state)
             _prune_workspace_resources_for_state(temp_dir, state)
-            _validate_project_workspace_for_import(temp_dir)
+            if modified_resources:
+                _validate_project_workspace_for_import(
+                    temp_dir,
+                    decode_media=True,
+                    target_paths=modified_resources,
+                )
+            else:
+                _validate_project_workspace_for_import(temp_dir, decode_media=False)
             _write_project_archive(temp_dir, output_path)
             return {
                 **summary,
@@ -843,6 +869,12 @@ def apply_project_patch_to_teproj(teproj_path, patch_result, output_path, run_re
             output_paths = []
             used_output_paths = set()
             _save_project_state(temp_dir, base_state)
+            if modified_resources:
+                _validate_project_workspace_for_import(
+                    temp_dir,
+                    decode_media=True,
+                    target_paths=modified_resources,
+                )
             for op in split_ops:
                 split_dir = tempfile.mkdtemp(prefix="phontracer_split_")
                 state_copy = copy.deepcopy(base_state)
@@ -872,7 +904,7 @@ def apply_project_patch_to_teproj(teproj_path, patch_result, output_path, run_re
 
                     _save_project_state(split_dir, state_copy)
                     _prune_workspace_resources_for_state(split_dir, state_copy)
-                    _validate_project_workspace_for_import(split_dir)
+                    _validate_project_workspace_for_import(split_dir, decode_media=False)
                     _write_project_archive(split_dir, sub_output_path)
                     output_paths.append(sub_output_path)
                 finally:

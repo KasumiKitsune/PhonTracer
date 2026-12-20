@@ -282,17 +282,17 @@ def write_raw_pitch_sheet(workbook, rows: List[Dict[str, Any]], style_manager=No
 
                 col = 0
                 if include_speaker:
-                    ws_raw.write(row_idx, col, entry.get('speaker', ''), style.text_center)
+                    ws_raw.write_string(row_idx, col, str(entry.get('speaker', '')), style.text_center)
                     col += 1
-                ws_raw.write(row_idx, col, entry.get('group', ''), style.text_center)
+                ws_raw.write_string(row_idx, col, str(entry.get('group', '')), style.text_center)
                 col += 1
                 ws_raw.write(row_idx, col, entry.get('index', ''), style.int_fmt)
                 col += 1
-                ws_raw.write(row_idx, col, item.get('label', ''), style.text_left)
+                ws_raw.write_string(row_idx, col, str(item.get('label', '')), style.text_left)
                 col += 1
                 ws_raw.write(row_idx, col, syl_idx, style.int_fmt)
                 col += 1
-                ws_raw.write(row_idx, col, char, style.text_center)
+                ws_raw.write_string(row_idx, col, str(char), style.text_center)
                 col += 1
                 ws_raw.write(row_idx, col, round(t, 6), style.decimal6_fmt)
                 col += 1
@@ -385,7 +385,7 @@ def write_analysis_sheet_with_formulas(workbook, ws_res, group_list, num_points,
     hz_data_start = 2  # 0-indexed row where Hz averages begin
     for g_idx, grp in enumerate(group_list):
         r = hz_data_start + g_idx
-        ws_res.write(r, 0, grp, style.text_center)
+        ws_res.write_string(r, 0, str(grp), style.text_center)
 
         # 数据 Sheet 组别列 条件范围固定
         grp_range = f'{ds}!${grp_col_letter}$2:${grp_col_letter}${lr}'
@@ -457,7 +457,7 @@ def write_analysis_sheet_with_formulas(workbook, ws_res, group_list, num_points,
     t_data_start = t_header_row + 1
     for g_idx, grp in enumerate(group_list):
         t_r = t_data_start + g_idx
-        ws_res.write(t_r, 0, grp, style.text_center)
+        ws_res.write_string(t_r, 0, str(grp), style.text_center)
 
         for k in range(max_syls):
             base_col = 1 + k * (num_points + 1)
@@ -550,8 +550,8 @@ def write_formant_analysis_sheet_with_formulas(
 
     for idx, (grp, char) in enumerate(group_char_pairs):
         r = data_start + idx
-        ws_res.write(r, 0, grp, style.text_center)
-        ws_res.write(r, 1, char, style.text_center)
+        ws_res.write_string(r, 0, str(grp), style.text_center)
+        ws_res.write_string(r, 1, str(char), style.text_center)
 
         grp_ref = f'$A{r + 1}'
         char_ref = f'$B{r + 1}'
@@ -771,8 +771,8 @@ def build_five_point_chart(workbook, target_sheet, dict_data, avg_points_map,
     row = 0
     series_refs = []
     for name, x_vals, y_vals in group_series:
-        ws_cd.write(row, 0, f'{name}_X')
-        ws_cd.write(row + 1, 0, f'{name}_Y')
+        ws_cd.write_string(row, 0, f'{name}_X')
+        ws_cd.write_string(row + 1, 0, f'{name}_Y')
         for c, (xv, yv) in enumerate(zip(x_vals, y_vals)):
             ws_cd.write(row, c + 1, xv)
             if yv is not None:

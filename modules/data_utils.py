@@ -44,6 +44,10 @@ from .export_service import (
     make_safe_excel_sheet_name,
     ExportCallbacks,
     UnifiedExportService,
+    create_safe_workbook,
+    sanitize_csv_cell,
+    sanitize_csv_row,
+    sanitize_csv_dict,
 )
 
 __all__ = [
@@ -89,4 +93,9 @@ __all__ = [
     # export_service / unified_exporter
     "ExportCallbacks",
     "UnifiedExportService",
+    # export_service / spreadsheet_security
+    "create_safe_workbook",
+    "sanitize_csv_cell",
+    "sanitize_csv_row",
+    "sanitize_csv_dict",
 ]

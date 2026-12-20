@@ -16,8 +16,8 @@ MAX_ARCHIVE_MEMBER_BYTES = MAX_SINGLE_MEMBER_BYTES
 MAX_ARCHIVE_SINGLE_MEMBER_BYTES = MAX_SINGLE_MEMBER_BYTES
 MAX_ARCHIVE_TOTAL_BYTES = MAX_TOTAL_UNCOMPRESSED_BYTES
 MAX_ARCHIVE_TOTAL_UNCOMPRESSED_BYTES = MAX_TOTAL_UNCOMPRESSED_BYTES
-MAX_ARCHIVE_EXPANSION_RATIO = 100.0
-MIN_ARCHIVE_EXPANSION_CHECK_BYTES = 1 * 1024 * 1024  # 1 MiB floor to avoid false positives on small files
+MAX_ARCHIVE_EXPANSION_RATIO = 500.0
+MIN_ARCHIVE_EXPANSION_CHECK_BYTES = 16 * 1024 * 1024  # 16 MiB floor to avoid false positives on silence-padded WAVs / sparse NPZ caches
 MAX_PROJECT_JSON_BYTES = 20 * 1024 * 1024
 MAX_CACHE_MEMBER_BYTES = 64 * 1024 * 1024  # 64 MiB per .npz cache member
 ARCHIVE_READ_CHUNK_BYTES = 64 * 1024  # 64 KiB streaming chunk size
@@ -227,6 +227,89 @@ def resolve_workspace_path(path, workspace_dir):
     return os.path.join(workspace_dir, path)
 
 
+def ensure_confined_path(base_dir, candidate_path):
+    """校验导出路径是否严格位于目标目录内，越界时抛出 ArchiveSecurityError。"""
+    if not base_dir or not str(base_dir).strip():
+        raise ArchiveSecurityError("导出目标目录不能为空")
+    base_abs = os.path.abspath(base_dir)
+    candidate_abs = os.path.abspath(candidate_path)
+    try:
+        common = os.path.commonpath([candidate_abs, base_abs])
+    except ValueError as exc:
+        raise ArchiveSecurityError("导出路径超出目标目录安全范围") from exc
+    if common != base_abs or candidate_abs == base_abs:
+        raise ArchiveSecurityError("导出路径超出目标目录安全范围")
+    return candidate_abs
+
+
+def build_confined_export_path(
+    base_dir,
+    raw_name,
+    suffix="",
+    fallback="speaker",
+    prefix="",
+    max_length=96,
+    used_names=None,
+):
+    """基于 safe_resource_token 构造安全导出路径，并强制限制在 base_dir 内。"""
+    if not base_dir or not str(base_dir).strip():
+        raise ArchiveSecurityError("导出目标目录不能为空")
+    prefix_str = str(prefix or "")
+    suffix_str = str(suffix or "")
+    for part in (prefix_str, suffix_str):
+        if any(ord(ch) < 32 or ch in "/\\" for ch in part):
+            raise ArchiveSecurityError("导出文件名包含非法路径分隔符或控制字符")
+
+    token = safe_resource_token(raw_name, fallback=fallback, max_length=max_length)
+    filename = f"{prefix_str}{token}{suffix_str}"
+    if used_names is not None:
+        key = filename.casefold()
+        if key in used_names:
+            counter = 2
+            while True:
+                dedup_filename = f"{prefix_str}{token}_{counter}{suffix_str}"
+                dedup_key = dedup_filename.casefold()
+                if dedup_key not in used_names:
+                    filename = dedup_filename
+                    key = dedup_key
+                    break
+                counter += 1
+        used_names.add(key)
+
+    base_abs = os.path.abspath(base_dir)
+    candidate = os.path.join(base_abs, filename)
+    candidate_abs = ensure_confined_path(base_abs, candidate)
+    if os.path.dirname(candidate_abs) != base_abs:
+        raise ArchiveSecurityError("导出路径超出目标目录安全范围")
+    return candidate_abs
+
+
+def build_confined_prefixed_export_path(
+    out_path,
+    raw_name,
+    default_ext="",
+    fallback="speaker",
+    max_length=96,
+    used_names=None,
+):
+    """为非目录文件前缀导出分支构造安全路径，并限制在 out_path 所在父目录内。"""
+    if not out_path or not str(out_path).strip():
+        raise ArchiveSecurityError("导出目标路径不能为空")
+    out_abs = os.path.abspath(out_path)
+    parent_dir = os.path.dirname(out_abs)
+    base_stem, ext = os.path.splitext(os.path.basename(out_abs))
+    prefix = f"{base_stem}_" if base_stem else ""
+    return build_confined_export_path(
+        parent_dir,
+        raw_name,
+        suffix=ext or default_ext,
+        fallback=fallback,
+        prefix=prefix,
+        max_length=max_length,
+        used_names=used_names,
+    )
+
+
 __all__ = [
     "ArchiveSecurityError",
     "MAX_ARCHIVE_MEMBERS",
@@ -249,4 +332,7 @@ __all__ = [
     "safe_read_zip_member",
     "safe_extract_zip",
     "resolve_workspace_path",
+    "ensure_confined_path",
+    "build_confined_export_path",
+    "build_confined_prefixed_export_path",
 ]

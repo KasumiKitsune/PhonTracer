@@ -3,9 +3,13 @@
 传递给脚本 run(ctx) 函数的上下文对象 ScriptContext。
 """
 
+import io
 import json
 import os
 import tempfile
+import threading
+import warnings
+import wave
 import zipfile
 from collections import OrderedDict
 
@@ -54,7 +58,7 @@ class ScriptContext:
     """
     传递给脚本 run(ctx) 函数的上下文对象。
     """
-    def __init__(self, dataset_items, cancel_event=None, teproj_path=None, params=None):
+    def __init__(self, dataset_items, cancel_event=None, teproj_path=None, params=None, max_sound_cache=None):
         import numpy as np
         import matplotlib.pyplot as plt
         import scipy
@@ -77,6 +81,45 @@ class ScriptContext:
         self._logs = []
         self._project_json_cache = {}
         self._long_sound_cache = OrderedDict()
+        self._max_sound_cache = (
+            max(1, int(max_sound_cache)) if max_sound_cache is not None else _MAX_GLOBAL_SOUND_CACHE
+        )
+        self._zip_file = None
+        self._zip_member_lookup = None
+        self._zip_cache_token = None
+        self._zip_lock = threading.RLock()
+
+    def close(self):
+        """关闭当前上下文持有的 .teproj ZIP 句柄并清理成员查找缓存。"""
+        lock = getattr(self, "_zip_lock", None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            zf = getattr(self, "_zip_file", None)
+            self._zip_file = None
+            self._zip_member_lookup = None
+            self._zip_cache_token = None
+            if zf is not None:
+                try:
+                    zf.close()
+                except Exception:
+                    pass
+        finally:
+            if lock is not None:
+                lock.release()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+        return False
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def log(self, message):
         """记录一条运行日志"""
@@ -120,14 +163,45 @@ class ScriptContext:
         except OSError:
             return (abs_p, 0, 0)
 
+    def _get_open_zip_and_lookup(self):
+        if not self._teproj_path or not os.path.exists(self._teproj_path):
+            self.close()
+            raise ValueError("当前脚本上下文没有可用工程文件，无法读取受控音频资源。")
+
+        tok = self._get_teproj_cache_token()
+        if (
+            self._zip_file is not None
+            and getattr(self._zip_file, "fp", True) is not None
+            and self._zip_cache_token == tok
+            and self._zip_member_lookup is not None
+        ):
+            return self._zip_file, self._zip_member_lookup
+
+        self.close()
+        zf = zipfile.ZipFile(self._teproj_path, "r")
+        try:
+            validate_project_archive_members(zf)
+            member_lookup = _build_zip_member_lookup(zf)
+        except Exception:
+            try:
+                zf.close()
+            except Exception:
+                pass
+            raise
+
+        self._zip_file = zf
+        self._zip_member_lookup = member_lookup
+        self._zip_cache_token = tok
+        return zf, member_lookup
+
     def _read_audio_resource(self, rel_path):
         if not self._teproj_path or not os.path.exists(self._teproj_path):
+            self.close()
             raise ValueError("当前脚本上下文没有可用工程文件，无法读取受控音频资源。")
 
         norm_path = _normalize_audio_resource_path(rel_path)
-        with zipfile.ZipFile(self._teproj_path, "r") as zf:
-            validate_project_archive_members(zf)
-            member_lookup = _build_zip_member_lookup(zf)
+        with self._zip_lock:
+            zf, member_lookup = self._get_open_zip_and_lookup()
             member = member_lookup.get(norm_path)
             if not member:
                 raise FileNotFoundError(f"工程中找不到音频资源：{norm_path}")
@@ -136,6 +210,85 @@ class ScriptContext:
                 member,
                 max_bytes=archive_security.MAX_SINGLE_MEMBER_BYTES,
             )
+
+    def _decode_wav_bytes_in_memory(self, audio_bytes):
+        np = self.np
+        # 1. 优先使用 scipy.io.wavfile.read 内存解码（支持 8/16/24/32-bit PCM 及 float32/64）
+        try:
+            from scipy.io import wavfile
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                sr, data = wavfile.read(io.BytesIO(audio_bytes))
+            sr_val = float(sr)
+            if sr_val <= 0:
+                raise ValueError(f"Invalid sampling rate: {sr_val}")
+            if np.issubdtype(data.dtype, np.floating):
+                values = data.astype(np.float64, copy=False)
+            elif data.dtype == np.uint8:
+                values = (data.astype(np.float64) - 128.0) / 128.0
+            elif np.issubdtype(data.dtype, np.integer):
+                info = np.iinfo(data.dtype)
+                scale = float(-info.min if info.min < 0 else info.max)
+                values = data.astype(np.float64) / scale
+            else:
+                values = data.astype(np.float64)
+
+            if values.ndim == 1:
+                values = np.ascontiguousarray(values.reshape(1, -1), dtype=np.float64)
+            else:
+                values = np.ascontiguousarray(values.T, dtype=np.float64)
+            return self.parselmouth.Sound(values, sampling_frequency=sr_val)
+        except Exception:
+            pass
+
+        # 2. 回退至标准库 wave.open 内存解码（兼容 24-bit 或非标准 PCM WAV 头）
+        try:
+            with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+                if wf.getcomptype() != "NONE":
+                    return None
+                n_ch = wf.getnchannels()
+                sampwidth = wf.getsampwidth()
+                sr_val = float(wf.getframerate())
+                n_frames = wf.getnframes()
+                raw = wf.readframes(n_frames)
+            if sr_val <= 0 or n_ch <= 0:
+                return None
+            if len(raw) == 0:
+                values = np.zeros((n_ch, 0), dtype=np.float64)
+            elif sampwidth == 1:
+                arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float64) - 128.0) / 128.0
+                actual_frames = len(arr) // n_ch
+                arr = arr[: actual_frames * n_ch]
+                values = arr.reshape(1, actual_frames) if n_ch == 1 else np.ascontiguousarray(arr.reshape(actual_frames, n_ch).T)
+            elif sampwidth == 2:
+                arr = np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32768.0
+                actual_frames = len(arr) // n_ch
+                arr = arr[: actual_frames * n_ch]
+                values = arr.reshape(1, actual_frames) if n_ch == 1 else np.ascontiguousarray(arr.reshape(actual_frames, n_ch).T)
+            elif sampwidth == 3:
+                n_triplets = len(raw) // 3
+                b = np.frombuffer(raw[: n_triplets * 3], dtype=np.uint8).reshape(-1, 3)
+                signed = (
+                    b[:, 0].astype(np.int32)
+                    | (b[:, 1].astype(np.int32) << 8)
+                    | (b[:, 2].astype(np.int32) << 16)
+                )
+                neg_mask = (signed & 0x800000) != 0
+                signed[neg_mask] -= 1 << 24
+                arr = signed.astype(np.float64) / 8388608.0
+                actual_frames = len(arr) // n_ch
+                arr = arr[: actual_frames * n_ch]
+                values = arr.reshape(1, actual_frames) if n_ch == 1 else np.ascontiguousarray(arr.reshape(actual_frames, n_ch).T)
+            elif sampwidth == 4:
+                arr = np.frombuffer(raw, dtype="<i4").astype(np.float64) / 2147483648.0
+                actual_frames = len(arr) // n_ch
+                arr = arr[: actual_frames * n_ch]
+                values = arr.reshape(1, actual_frames) if n_ch == 1 else np.ascontiguousarray(arr.reshape(actual_frames, n_ch).T)
+            else:
+                return None
+            return self.parselmouth.Sound(np.ascontiguousarray(values, dtype=np.float64), sampling_frequency=sr_val)
+        except Exception:
+            return None
 
     def _load_sound_from_resource(self, rel_path):
         norm_path = _normalize_audio_resource_path(rel_path)
@@ -150,27 +303,36 @@ class ScriptContext:
             _GLOBAL_SOUND_LRU_CACHE.move_to_end(cache_key)
             snd = _GLOBAL_SOUND_LRU_CACHE[cache_key]
             self._long_sound_cache[cache_key] = snd
+            self._long_sound_cache.move_to_end(cache_key)
+            while len(self._long_sound_cache) > self._max_sound_cache:
+                self._long_sound_cache.popitem(last=False)
             return snd
 
         audio_bytes = self._read_audio_resource(norm_path)
         suffix = os.path.splitext(str(norm_path))[1] or ".wav"
-        fd, tmp_path = tempfile.mkstemp(prefix="phontracer_script_audio_", suffix=suffix)
-        try:
-            with os.fdopen(fd, "wb") as f:
-                f.write(audio_bytes)
-            snd = self.parselmouth.Sound(tmp_path)
-        finally:
+        snd = None
+        if suffix.lower() == ".wav":
+            snd = self._decode_wav_bytes_in_memory(audio_bytes)
+        if snd is None:
+            fd, tmp_path = tempfile.mkstemp(prefix="phontracer_script_audio_", suffix=suffix)
             try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+                with os.fdopen(fd, "wb") as f:
+                    f.write(audio_bytes)
+                snd = self.parselmouth.Sound(tmp_path)
+            finally:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
         self._long_sound_cache[cache_key] = snd
-        while len(self._long_sound_cache) > _MAX_GLOBAL_SOUND_CACHE:
+        self._long_sound_cache.move_to_end(cache_key)
+        while len(self._long_sound_cache) > self._max_sound_cache:
             self._long_sound_cache.popitem(last=False)
 
         if tok is not None:
             _GLOBAL_SOUND_LRU_CACHE[cache_key] = snd
+            _GLOBAL_SOUND_LRU_CACHE.move_to_end(cache_key)
             while len(_GLOBAL_SOUND_LRU_CACHE) > _MAX_GLOBAL_SOUND_CACHE:
                 _GLOBAL_SOUND_LRU_CACHE.popitem(last=False)
 
@@ -189,8 +351,8 @@ class ScriptContext:
             self._project_json_cache[tok] = project_data
 
         if project_data is None:
-            with zipfile.ZipFile(self._teproj_path, "r") as zf:
-                validate_project_archive_members(zf)
+            with self._zip_lock:
+                zf, _ = self._get_open_zip_and_lookup()
                 try:
                     raw = safe_read_zip_member(
                         zf,

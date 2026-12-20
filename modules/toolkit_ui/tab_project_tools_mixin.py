@@ -694,13 +694,14 @@ class ProjectToolsTabMixin:
                     os.path.dirname(named_root),
                 )
 
+        from modules.export_service.spreadsheet_security import sanitize_csv_dict
         os.makedirs(os.path.dirname(index_path), exist_ok=True)
         columns = ["类别", "发音人", "组别", "条目", "开始秒", "结束秒", "原始路径", "整理后路径", "状态"]
         with open(index_path, "w", encoding="utf-8-sig", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=columns)
             writer.writeheader()
             for row in index_rows:
-                writer.writerow({key: row.get(key, "") for key in columns})
+                writer.writerow(sanitize_csv_dict({key: row.get(key, "") for key in columns}))
 
         return copied_count, len(index_rows)
 
