@@ -783,7 +783,7 @@ class AppSpeakerParamMixin:
                 old_skip,
                 "排除声母时长需输入不小于 0 的数字，已恢复原值。",
                 string_var=var_dur,
-                fmt=lambda v: f"{float(v):.2f}",
+                fmt=lambda v: f"{float(v):.6g}",
                 min_val=0.0,
             )
             if new_skip is not None and new_skip != old_skip:
@@ -877,7 +877,7 @@ class AppSpeakerParamMixin:
                 float,
                 old_voicing,
                 "浊音阈值需输入 0 到 1 之间的数字，已恢复原值。",
-                fmt=lambda v: f"{float(v):.2f}",
+                fmt=lambda v: f"{float(v):.6g}",
                 min_val=0.0,
                 max_val=1.0,
             )

@@ -359,7 +359,39 @@ def _classify_user_error_reason(exc=None):
             "工程压缩包损坏或格式不受支持",
             "请确认所选文件为有效的 PhonTracer 工程文件后重试。",
         )
+    if isinstance(exc, (ModuleNotFoundError, ImportError)):
+        mod_name = getattr(exc, "name", None)
+        if isinstance(mod_name, str) and mod_name.replace("_", "").replace(".", "").isalnum():
+            return (
+                f"缺少可选依赖组件「{mod_name}」",
+                f"请安装依赖组件「{mod_name}」或使用完整发行版后重试。",
+            )
+        return (
+            "缺少必要的运行依赖组件",
+            "请检查安装环境或使用完整发行版后重试。",
+        )
     if isinstance(exc, ValueError):
+        raw_lower = str(exc).lower()
+        if "tier" in raw_lower or "层级" in raw_lower or "层名" in raw_lower:
+            return (
+                "数据格式或参数不符合要求（TextGrid 层级无效或不存在）",
+                "请检查 TextGrid 文件中的层级名称与标注类型后重试。",
+            )
+        if "xlsxwriter" in raw_lower or "openpyxl" in raw_lower:
+            return (
+                "数据格式或参数不符合要求（缺少 Excel 导出依赖组件）",
+                "请安装 xlsxwriter/openpyxl 或使用完整发行版后重试。",
+            )
+        if "textgrid" in raw_lower:
+            return (
+                "数据格式或参数不符合要求（TextGrid 内容无法解析）",
+                "请确认所选文件为有效的 TextGrid 标注文件后重试。",
+            )
+        if "empty" in raw_lower or "为空" in raw_lower or "无有效" in raw_lower:
+            return (
+                "数据格式或参数不符合要求（未包含有效数据）",
+                "请确认输入内容或文件不为空且包含有效条目后重试。",
+            )
         return (
             "数据格式或参数不符合要求",
             "请检查输入内容或文件内容格式后重试。",
