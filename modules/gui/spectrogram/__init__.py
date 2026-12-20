@@ -105,6 +105,7 @@ class SpectrogramPanel(
 
         # Eraser mode state
         self.eraser_mode = False
+        self.eraser_single_click_mode = False
         self.erasing = False
         self.restoring_points = False
         self.erase_radius = 15.0  # Default pixel radius
@@ -118,6 +119,15 @@ class SpectrogramPanel(
         self.erased_f1_layer = None
         self.erased_f2_layer = None
         self.erased_f3_layer = None
+
+        # Keyboard & single-pointer accessibility state
+        self.selected_boundary = None  # ('start', 0) | ('inner', i) | ('end', n-1)
+        self._boundary_options = []  # [(display_label, boundary_tuple), ...]
+        self.fine_nudge_mode = False
+        self.selected_point_index = None
+        self.selected_formant_curve = "f1"
+        self.selected_point_marker = None
+        self.a11y_status_text = ""
 
         self.setup_ui()
 

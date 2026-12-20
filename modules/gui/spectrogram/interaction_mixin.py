@@ -4,6 +4,7 @@ Interactive canvas mouse events, boundary snapping, octave correction, and drag 
 import copy
 import tkinter as tk
 import numpy as np
+from modules.gui.canvas_controls import select_step_size, event_has_shift, event_has_alt
 
 
 class InteractionMixin:
@@ -60,23 +61,10 @@ class InteractionMixin:
         return f"{self.cursor_x:.3f}"
 
     def _event_has_shift(self, event):
-        key = str(getattr(event, 'key', '') or '').lower()
-        if 'shift' in key:
-            return True
-        gui_ev = getattr(event, 'guiEvent', None)
-        if gui_ev is not None and hasattr(gui_ev, 'state'):
-            return bool(gui_ev.state & 0x0001)
-        return False
+        return event_has_shift(event)
 
     def _event_has_alt(self, event):
-        key = str(getattr(event, 'key', '') or '').lower()
-        if 'alt' in key or 'meta' in key:
-            return True
-        gui_ev = getattr(event, 'guiEvent', None)
-        if gui_ev is not None and hasattr(gui_ev, 'state'):
-            # 注意：Windows Tk 下 0x0008 是 Num Lock，绝不可作为 Alt 掩码判断
-            return bool(gui_ev.state & 0x20000)
-        return False
+        return event_has_alt(event)
 
     def _snap_to_zero_crossing(self, t, window=0.0025):
         item = self.current_item
@@ -132,9 +120,9 @@ class InteractionMixin:
         b_time = chars_bounds[idx][0] if b_type == 'start' else chars_bounds[idx][1]
         return closest, b_time, min_dist
 
-    def _try_fix_octave_jump(self, event):
+    def _try_fix_octave_jump(self, event=None, point_index=None):
         item = self.current_item
-        if not item or not self.ax2 or event.x is None or event.y is None:
+        if not item:
             return False
         app_params = getattr(self.app, 'last_params', {}) if self.app else {}
         mode = item.get('analysis_mode', app_params.get('analysis_mode', 'f0'))
@@ -156,14 +144,33 @@ class InteractionMixin:
             return False
 
         valid_indices = np.where(valid_mask)[0]
-        pts = np.column_stack((xs[valid_indices], freqs[valid_indices]))
-        pix = self.ax2.transData.transform(pts)
-        dists = np.hypot(pix[:, 0] - event.x, pix[:, 1] - event.y)
-        min_pos = int(np.argmin(dists))
-        if dists[min_pos] > 20.0:
+        target_idx = None
+
+        if point_index is not None:
+            idx_int = int(point_index)
+            if 0 <= idx_int < len(freqs) and np.isfinite(freqs[idx_int]) and freqs[idx_int] > 0:
+                target_idx = idx_int
+            else:
+                return False
+        elif event is not None and getattr(event, 'x', None) is not None and getattr(event, 'y', None) is not None:
+            if not self.ax2:
+                return False
+            pts = np.column_stack((xs[valid_indices], freqs[valid_indices]))
+            pix = self.ax2.transData.transform(pts)
+            dists = np.hypot(pix[:, 0] - event.x, pix[:, 1] - event.y)
+            min_pos = int(np.argmin(dists))
+            if dists[min_pos] > 20.0:
+                return False
+            target_idx = int(valid_indices[min_pos])
+        elif getattr(self, 'selected_point_index', None) is not None:
+            idx_int = int(self.selected_point_index)
+            if 0 <= idx_int < len(freqs) and np.isfinite(freqs[idx_int]) and freqs[idx_int] > 0:
+                target_idx = idx_int
+            else:
+                return False
+        else:
             return False
 
-        target_idx = int(valid_indices[min_pos])
         f_cur = float(freqs[target_idx])
         neighbor_vals = [
             float(freqs[j])
@@ -180,17 +187,275 @@ class InteractionMixin:
         else:
             freqs[target_idx] = f_cur * 0.5 if f_cur >= 240.0 else f_cur * 2.0
 
+        self.selected_point_index = target_idx
         item['is_manual_edited'] = True
         item['_dirty_pitch'] = True
         item.pop('preview_f0', None)
         self._refresh_pitch_main_line_ydata()
         self._refresh_anomaly_layer()
-        self.canvas.draw_idle()
+        if hasattr(self, '_update_selected_point_marker'):
+            self._update_selected_point_marker(redraw=False)
+        if self.canvas:
+            self.canvas.draw_idle()
+        if hasattr(self, '_set_a11y_status'):
+            self._set_a11y_status(
+                f"八度修复 #{target_idx} ({xs[target_idx]:.3f}s): {f_cur:.1f} -> {float(freqs[target_idx]):.1f} Hz"
+            )
         if self.app:
             self.app.mark_modified()
             panel = getattr(self.app, 'tree_panel', None) or getattr(self.app, 'project_panel', None)
             if panel and hasattr(panel, 'update_preview'):
                 panel.update_preview()
+        return True
+
+    def fix_octave_jump_at_selected_point(self, point_index=None):
+        """Trigger octave-jump repair via keyboard or toolbar without Alt+Left-Click."""
+        item = self.current_item
+        if not item:
+            return False
+        if not item.get('pitch_data') and item.get('pitch'):
+            pitch = item['pitch']
+            item['pitch_data'] = {
+                'xs': pitch.xs(),
+                'freqs': pitch.selected_array['frequency'].copy(),
+            }
+        if not item.get('pitch_data'):
+            return False
+        xs = np.asarray(item['pitch_data']['xs'])
+        freqs = np.asarray(item['pitch_data']['freqs'], dtype=float)
+        valid_indices = np.where(np.isfinite(freqs) & (freqs > 0))[0]
+        if len(valid_indices) == 0:
+            return False
+
+        target_idx = point_index
+        if target_idx is None:
+            cur_sel = getattr(self, 'selected_point_index', None)
+            if cur_sel is not None and 0 <= cur_sel < len(freqs) and np.isfinite(freqs[cur_sel]) and freqs[cur_sel] > 0:
+                target_idx = int(cur_sel)
+            else:
+                ref_t = self.cursor_x if self.cursor_x is not None else float(item.get('start', xs[valid_indices[0]]))
+                nearest_pos = int(np.argmin(np.abs(xs[valid_indices] - ref_t)))
+                target_idx = int(valid_indices[nearest_pos])
+                self.selected_point_index = target_idx
+                self.cursor_x = float(xs[target_idx])
+        return self._try_fix_octave_jump(point_index=target_idx)
+
+    def _highlight_selected_boundary(self, redraw=True):
+        if not self.current_item or not self.bound_lines:
+            return
+        for line_s, line_e in self.bound_lines:
+            line_s.set_color('#EF4444')
+            line_e.set_color('#EF4444')
+            line_s.set_linewidth(2)
+            line_e.set_linewidth(2)
+        for n_line_s, n_line_e in self.nav_bound_lines:
+            n_line_s.set_color('#EF4444')
+            n_line_e.set_color('#EF4444')
+            n_line_s.set_linewidth(1.0)
+            n_line_e.set_linewidth(1.0)
+
+        boundary = getattr(self, 'selected_boundary', None)
+        if isinstance(boundary, tuple) and len(boundary) == 2:
+            b_type, idx = boundary
+            hi_color = '#D97706'
+            if b_type == 'start' and 0 <= idx < len(self.bound_lines):
+                self.bound_lines[idx][0].set_color(hi_color)
+                self.bound_lines[idx][0].set_linewidth(3.5)
+                if idx < len(self.nav_bound_lines):
+                    self.nav_bound_lines[idx][0].set_color(hi_color)
+                    self.nav_bound_lines[idx][0].set_linewidth(2.5)
+            elif b_type == 'end' and 0 <= idx < len(self.bound_lines):
+                self.bound_lines[idx][1].set_color(hi_color)
+                self.bound_lines[idx][1].set_linewidth(3.5)
+                if idx < len(self.nav_bound_lines):
+                    self.nav_bound_lines[idx][1].set_color(hi_color)
+                    self.nav_bound_lines[idx][1].set_linewidth(2.5)
+            elif b_type in ('inner', 'shared') and 0 <= idx < len(self.bound_lines) - 1:
+                self.bound_lines[idx][1].set_color(hi_color)
+                self.bound_lines[idx][1].set_linewidth(3.5)
+                self.bound_lines[idx + 1][0].set_color(hi_color)
+                self.bound_lines[idx + 1][0].set_linewidth(3.5)
+                if idx < len(self.nav_bound_lines):
+                    self.nav_bound_lines[idx][1].set_color(hi_color)
+                    self.nav_bound_lines[idx][1].set_linewidth(2.5)
+                if idx + 1 < len(self.nav_bound_lines):
+                    self.nav_bound_lines[idx + 1][0].set_color(hi_color)
+                    self.nav_bound_lines[idx + 1][0].set_linewidth(2.5)
+
+        if redraw and self.canvas:
+            self.canvas.draw_idle()
+
+    def select_boundary(self, boundary):
+        if not self.current_item:
+            return None
+        options = self._get_boundary_options()
+        valid = [b for _, b in options]
+        if not valid:
+            return None
+        if boundary not in valid:
+            boundary = valid[0]
+        self.selected_boundary = boundary
+        if hasattr(self, 'var_selected_boundary'):
+            self.var_selected_boundary.set(self._get_boundary_label(boundary))
+        self._sync_selected_boundary_spinbox()
+        b_time = self._get_boundary_time(boundary)
+        if b_time is not None:
+            b_type, idx = boundary
+            char_idx = idx if b_type in ('start', 'end', 'inner', 'shared') else None
+            self._set_cursor_position(b_time, char_idx)
+        self._highlight_selected_boundary(redraw=True)
+        if b_time is not None:
+            self._set_a11y_status(f"边界: {self._get_boundary_label(boundary)} ({b_time:.3f}s)")
+        return boundary
+
+    def cycle_selected_boundary(self, direction=1):
+        if not self.current_item:
+            return None
+        options = self._get_boundary_options()
+        valid = [b for _, b in options]
+        if not valid:
+            return None
+        if self.selected_boundary in valid:
+            cur_idx = valid.index(self.selected_boundary)
+            next_idx = (cur_idx + (1 if direction >= 0 else -1)) % len(valid)
+        else:
+            next_idx = 0
+        return self.select_boundary(valid[next_idx])
+
+    def nudge_selected_boundary(self, direction, event=None, step_sec=None, snap_zero_crossing=False):
+        item = self.current_item
+        if not item:
+            return False
+        if self.selected_boundary is None:
+            self._refresh_boundary_selector()
+        if self.selected_boundary is None:
+            return False
+
+        step = float(step_sec) if step_sec is not None else select_step_size(
+            event, coarse=0.005, fine=0.001, fine_mode=getattr(self, 'fine_nudge_mode', False)
+        )
+        cur_t = self._get_boundary_time(self.selected_boundary)
+        if cur_t is None:
+            return False
+        target_t = cur_t + (step if direction >= 0 else -step)
+        if snap_zero_crossing:
+            snapped = self._snap_to_zero_crossing(target_t, window=min(0.0025, step * 0.45))
+            if (direction >= 0 and snapped > cur_t) or (direction < 0 and snapped < cur_t):
+                target_t = snapped
+        return self.apply_selected_boundary_time(target_t, self.selected_boundary)
+
+    def snap_selected_boundary_to_zero_crossing(self, window=0.005):
+        item = self.current_item
+        if not item:
+            return False
+        if self.selected_boundary is None:
+            self._refresh_boundary_selector()
+        if self.selected_boundary is None:
+            return False
+        cur_t = self._get_boundary_time(self.selected_boundary)
+        if cur_t is None:
+            return False
+        snapped = self._snap_to_zero_crossing(cur_t, window=window)
+        return self.apply_selected_boundary_time(snapped, self.selected_boundary)
+
+    def adjust_playback_selection_by_key(self, direction, event=None, fine=False):
+        if not self.current_item:
+            return False
+        step = select_step_size(event, coarse=0.02, fine=0.005, fine_mode=fine)
+        delta = step if direction >= 0 else -step
+        if self._has_playback_selection():
+            s, e = self.playback_selection
+            if direction >= 0:
+                e = self._clamp_time_to_item(e + delta)
+            else:
+                s = self._clamp_time_to_item(s + delta)
+            self._set_playback_selection(s, e)
+        else:
+            anchor = self.cursor_x if self.cursor_x is not None else float(self.current_item.get('start', 0.0))
+            other = self._clamp_time_to_item(anchor + delta)
+            self._set_playback_selection(anchor, other)
+        if self._has_playback_selection():
+            s, e = self.playback_selection
+            self._set_a11y_status(f"选区: {s:.3f}s - {e:.3f}s")
+        return True
+
+    def zoom_time_axis(self, direction, anchor_time=None, scale_factor=None):
+        if not self.ax or not self.current_item:
+            return False
+        domain = self._get_playback_domain()
+        if not domain:
+            return False
+        dom_s, dom_e = domain
+        max_span = dom_e - dom_s
+        if max_span <= 0:
+            return False
+
+        cur_s, cur_e = self.ax.get_xlim()
+        cur_span = cur_e - cur_s
+        if cur_span <= 0:
+            cur_span = max_span
+
+        if scale_factor is None:
+            scale = 0.80 if direction > 0 else 1.25
+        else:
+            scale = float(scale_factor)
+        min_span = min(max_span, max(0.08, max_span * 0.05))
+        new_span = float(np.clip(cur_span * scale, min_span, max_span))
+
+        if anchor_time is None:
+            if self.cursor_x is not None and cur_s <= self.cursor_x <= cur_e:
+                anchor = self.cursor_x
+            else:
+                anchor = (cur_s + cur_e) / 2.0
+        else:
+            anchor = float(anchor_time)
+
+        rel = float(np.clip((anchor - cur_s) / cur_span, 0.0, 1.0))
+        new_s = anchor - rel * new_span
+        new_s = max(dom_s, min(dom_e - new_span, new_s))
+        new_e = new_s + new_span
+
+        self.ax.set_xlim([new_s, new_e])
+        self._update_nav_lens((new_s, new_e))
+        if self.canvas:
+            self.canvas.draw_idle()
+        self._set_a11y_status(f"视野: {new_s:.3f}s - {new_e:.3f}s")
+        return True
+
+    def reset_time_zoom(self):
+        if not self.ax or not self.current_item:
+            return False
+        domain = self._get_playback_domain()
+        if not domain:
+            return False
+        dom_s, dom_e = domain
+        self.ax.set_xlim([dom_s, dom_e])
+        self._update_nav_lens((dom_s, dom_e))
+        if self.canvas:
+            self.canvas.draw_idle()
+        self._set_a11y_status("缩放已重置 (1:1)")
+        return True
+
+    def pan_time_axis(self, direction, fraction=0.2, fine=False):
+        if not self.ax or not self.current_item:
+            return False
+        domain = self._get_playback_domain()
+        if not domain:
+            return False
+        dom_s, dom_e = domain
+        cur_s, cur_e = self.ax.get_xlim()
+        span = cur_e - cur_s
+        if span <= 0 or span >= (dom_e - dom_s) - 1e-6:
+            return False
+        step_frac = 0.05 if fine else float(fraction)
+        shift = span * step_frac * (1.0 if direction >= 0 else -1.0)
+        new_s = max(dom_s, min(dom_e - span, cur_s + shift))
+        new_e = new_s + span
+        self.ax.set_xlim([new_s, new_e])
+        self._update_nav_lens((new_s, new_e))
+        if self.canvas:
+            self.canvas.draw_idle()
+        self._set_a11y_status(f"视野: {new_s:.3f}s - {new_e:.3f}s")
         return True
 
     def _pan_viewport_to_center(self, center_t):
@@ -233,8 +498,12 @@ class InteractionMixin:
         if event.inaxes not in [self.ax, self.ax2, self.ax_nav]:
             return
 
-        # 橡皮擦模式下：左键擦除 (Shift+左键恢复)，右键局部恢复画笔
+        # 橡皮擦模式下：单点切换模式支持左键单击擦除/恢复，画笔模式支持左键擦除 (Shift+左键恢复)，右键局部恢复画笔
         if self.eraser_mode:
+            if getattr(self, 'eraser_single_click_mode', False) and event.button == 1 and not self._event_has_shift(event):
+                if event.xdata is not None:
+                    self.toggle_point_near(event)
+                return
             if event.button == 3 or (event.button == 1 and self._event_has_shift(event)):
                 self._suppress_next_context_menu = (event.button == 3)
                 self._push_undo_state()
@@ -738,41 +1007,13 @@ class InteractionMixin:
             return
 
         if self.eraser_mode:
-            delta = 2.0 * event.step
-            self.erase_radius = max(3.0, min(100.0, self.erase_radius + delta))
-            if event.x is not None and event.y is not None and event.inaxes is not None:
-                self.update_eraser_circle(event)
+            self.adjust_erase_radius(2.0 * event.step, event=event)
             return
 
         # 非橡皮擦模式下滚轮横向缩放时间轴
         if not self.ax or not self.current_item or event.inaxes not in (self.ax, self.ax2, self.ax_nav):
             return
-        domain = self._get_playback_domain()
-        if not domain:
-            return
-        dom_s, dom_e = domain
-        max_span = dom_e - dom_s
-        if max_span <= 0:
-            return
-
-        cur_s, cur_e = self.ax.get_xlim()
-        cur_span = cur_e - cur_s
-        if cur_span <= 0:
-            cur_span = max_span
-
-        scale = 0.80 if event.step > 0 else 1.25
-        min_span = min(max_span, max(0.08, max_span * 0.05))
-        new_span = float(np.clip(cur_span * scale, min_span, max_span))
-
-        anchor = event.xdata if event.xdata is not None else (cur_s + cur_e) / 2.0
-        rel = float(np.clip((anchor - cur_s) / cur_span, 0.0, 1.0))
-        new_s = anchor - rel * new_span
-        new_s = max(dom_s, min(dom_e - new_span, new_s))
-        new_e = new_s + new_span
-
-        self.ax.set_xlim([new_s, new_e])
-        self._update_nav_lens((new_s, new_e))
-        self.canvas.draw_idle()
+        self.zoom_time_axis(1 if event.step > 0 else -1, anchor_time=event.xdata)
 
     def on_leave_fig(self, event):
         if self.eraser_mode:
