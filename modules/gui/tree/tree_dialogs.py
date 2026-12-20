@@ -154,8 +154,67 @@ def apply_custom_dropdown_arrow(dropdown):
         pass
 
 
+def _render_slashed_circle_icon(size=16, color=(75, 85, 99, 255)):
+    scale = 4
+    s = size * scale
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    pad = int(round(s * 0.14))
+    stroke = max(2, int(round(s * 0.12)))
+    draw.ellipse([pad, pad, s - pad, s - pad], outline=color, width=stroke)
+    offset = int(round(s * 0.25))
+    draw.line([(offset, s - offset), (s - offset, offset)], fill=color, width=stroke)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def _render_edited_square_icon(size=16, color=(29, 78, 216, 255), fg=(255, 255, 255, 255)):
+    scale = 4
+    s = size * scale
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    pad = int(round(s * 0.14))
+    radius = max(2, int(round(s * 0.16)))
+    draw.rounded_rectangle([pad, pad, s - pad, s - pad], radius=radius, fill=color)
+    stroke = max(2, int(round(s * 0.10)))
+    # Draw crisp pencil/check mark inside square badge
+    p1 = (int(round(s * 0.30)), int(round(s * 0.70)))
+    p2 = (int(round(s * 0.68)), int(round(s * 0.32)))
+    draw.line([p1, p2], fill=fg, width=stroke)
+    tip = [
+        (int(round(s * 0.26)), int(round(s * 0.74))),
+        (int(round(s * 0.36)), int(round(s * 0.72))),
+        (int(round(s * 0.28)), int(round(s * 0.64))),
+    ]
+    draw.polygon(tip, fill=fg)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def _render_unmodified_filter_icon(size=18, color=(255, 255, 255, 255)):
+    scale = 4
+    s = size * scale
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    pad = int(round(s * 0.16))
+    stroke = max(2, int(round(s * 0.11)))
+    radius = max(2, int(round(s * 0.16)))
+    draw.rounded_rectangle([pad, pad, s - pad, s - pad], radius=radius, outline=color, width=stroke)
+    mid_y = s // 2
+    draw.line([(int(round(s * 0.32)), mid_y), (int(round(s * 0.68)), mid_y)], fill=color, width=stroke)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def build_a11y_tree_icons():
+    """Create distinct non-circular status icons and filter sub-mode icons."""
+    return {
+        "excluded_icon": ImageTk.PhotoImage(_render_slashed_circle_icon(16, (75, 85, 99, 255))),
+        "edited_icon": ImageTk.PhotoImage(_render_edited_square_icon(16, (29, 78, 216, 255))),
+        "filter_excluded_white": ImageTk.PhotoImage(_render_slashed_circle_icon(16, (255, 255, 255, 255))),
+        "filter_unmodified_white": ImageTk.PhotoImage(_render_unmodified_filter_icon(16, (255, 255, 255, 255))),
+    }
+
+
 class CanvasButton(tk.Canvas):
-    def __init__(self, parent, size=36, image=None, bg_color="white", active_bg="#3B82F6", hover_bg="#F3F4F6", active_hover="#2563EB", border_color="#E5E7EB", is_active=False, command=None):
+    def __init__(self, parent, size=36, image=None, bg_color="white", active_bg="#3B82F6", hover_bg="#F3F4F6", active_hover="#2563EB", border_color="#E5E7EB", is_active=False, badge_text="", command=None):
         super().__init__(parent, width=size, height=size, bg=bg_color, highlightthickness=0, borderwidth=0, cursor="hand2")
         self.size = size
         self.image = image
@@ -165,6 +224,7 @@ class CanvasButton(tk.Canvas):
         self.active_hover = active_hover
         self.border_color = border_color
         self.is_active = is_active
+        self.badge_text = badge_text or ""
         self.command = command
 
         self.hovered = False
@@ -223,18 +283,37 @@ class CanvasButton(tk.Canvas):
             else:
                 self.itemconfig(self._bg_item_id, image=bg_img)
 
-        # Draw the icon in the center
+        icon_y = (self.size // 2 - 5) if self.badge_text else (self.size // 2)
         if self.image:
             if getattr(self, "_icon_item_id", None) is None:
-                self._icon_item_id = self.create_image(self.size // 2, self.size // 2, image=self.image)
+                self._icon_item_id = self.create_image(self.size // 2, icon_y, image=self.image)
             else:
                 self.itemconfig(self._icon_item_id, image=self.image)
+                self.coords(self._icon_item_id, self.size // 2, icon_y)
 
-    def configure_button(self, image=None, is_active=None):
+        badge_color = "#FFFFFF" if self.is_active else "#1F2937"
+        if self.badge_text:
+            if getattr(self, "_badge_item_id", None) is None:
+                self._badge_item_id = self.create_text(
+                    self.size // 2,
+                    self.size - 7,
+                    text=self.badge_text,
+                    fill=badge_color,
+                    font=("Microsoft YaHei", 7, "bold"),
+                )
+            else:
+                self.itemconfig(self._badge_item_id, text=self.badge_text, fill=badge_color, state="normal")
+                self.coords(self._badge_item_id, self.size // 2, self.size - 7)
+        elif getattr(self, "_badge_item_id", None) is not None:
+            self.itemconfig(self._badge_item_id, text="", state="hidden")
+
+    def configure_button(self, image=None, is_active=None, badge_text=None):
         if image is not None:
             self.image = image
         if is_active is not None:
             self.is_active = is_active
+        if badge_text is not None:
+            self.badge_text = badge_text
         self.draw()
 
     def update_active_colors(self, active_bg, active_hover):

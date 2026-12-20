@@ -743,11 +743,11 @@ def test_work_mode_routing_and_three_publication_presets():
     assert vis_axes[1].get_title(loc="left").startswith("(b)")
     plt.close(fig_cn_multi)
 
-    # 3) Preset 2: intl_journal (Okabe-Ito palette + Despine + frameless legend with error band annotation)
+    # 3) Preset 2: intl_journal (Darkened >=3:1 Okabe-Ito palette + Despine + frameless legend with error band annotation)
     p_intl = exporter.apply_publication_preset("intl_journal")
     assert p_intl["colors"] == [
-        "#0072B2", "#D55E00", "#009E73", "#CC79A7",
-        "#F0E442", "#56B4E9", "#E69F00", "#000000",
+        "#0072B2", "#D55E00", "#00805D", "#A64D82",
+        "#8A7B00", "#1D78B4", "#B36B00", "#000000",
     ]
     exporter.params = {
         "chart_type": "contour",
@@ -870,7 +870,7 @@ def test_orthogonal_color_by_and_facet_by_with_backward_compatibility():
 # ==============================================================================
 
 def test_qc_mode_item_level_heatmaps_and_anomaly_sorting_and_hover_metadata():
-    # 3.1 Tone QC Heatmap: Z-score / deviation, RdBu_r, sort_by_anomaly, [!], NaN handling, _qc_hover_metadata
+    # 3.1 Tone QC Heatmap: Z-score / deviation, PuOr, sort_by_anomaly, [!], NaN handling, _qc_hover_metadata
     exporter, entries = _make_tone_exporter_and_entries()
     nan_entry = dict(entries[0])
     nan_entry["label"] = "全缺失词"
@@ -889,7 +889,7 @@ def test_qc_mode_item_level_heatmaps_and_anomaly_sorting_and_hover_metadata():
     fig_hm = exporter.generate_plot(entries_with_nan, is_preview=False)
     ax_hm = fig_hm.axes[0]
     im = ax_hm.images[0]
-    assert "RdBu_r" in im.get_cmap().name
+    assert "PuOr" in im.get_cmap().name
 
     hover_meta = getattr(fig_hm, "_qc_hover_metadata", None)
     assert hover_meta is not None and len(hover_meta) >= 5
@@ -902,7 +902,7 @@ def test_qc_mode_item_level_heatmaps_and_anomaly_sorting_and_hover_metadata():
     assert np.all(np.isnan(arr_data[nan_row_idx]))
     plt.close(fig_hm)
 
-    # 3.2 Formant QC Heatmap: Z-score deviation, RdBu_r, sort_by_anomaly, [!], _qc_hover_metadata
+    # 3.2 Formant QC Heatmap: Z-score deviation, PuOr, sort_by_anomaly, [!], _qc_hover_metadata
     f_exporter, f_entries = _make_formant_exporter_and_entries()
     f_exporter.params = {
         "work_mode": "qc",
@@ -917,7 +917,7 @@ def test_qc_mode_item_level_heatmaps_and_anomaly_sorting_and_hover_metadata():
     assert f_hover[0]["label"] == "衣4字"
     assert f_hover[0]["is_anomaly"] is True
     assert f_hover[0]["y_label"].startswith("[!]")
-    assert "RdBu_r" in fig_fhm.axes[0].images[0].get_cmap().name
+    assert "PuOr" in fig_fhm.axes[0].images[0].get_cmap().name
     plt.close(fig_fhm)
 
 

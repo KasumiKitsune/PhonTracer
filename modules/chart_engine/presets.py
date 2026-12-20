@@ -65,8 +65,8 @@ PUBLICATION_PRESETS = {
         "fig_facecolor": "#FFFFFF",
         "ax_facecolor": "#FFFFFF",
         "colors": [
-            "#0072B2", "#D55E00", "#009E73", "#CC79A7",
-            "#F0E442", "#56B4E9", "#E69F00", "#000000",
+            "#0072B2", "#D55E00", "#00805D", "#A64D82",
+            "#8A7B00", "#1D78B4", "#B36B00", "#000000",
         ],
         "linestyles": [
             "-", "--", "-.", ":",
@@ -107,12 +107,15 @@ PUBLICATION_PRESETS = {
         "fig_facecolor": "#FFFFFF",
         "ax_facecolor": "#FFFFFF",
         "colors": [
-            "#2563EB", "#DC2626", "#16A34A", "#9333EA",
-            "#EA580C", "#0891B2", "#CA8A04", "#4F46E5",
+            "#0072B2", "#D55E00", "#00805D", "#A64D82",
+            "#8A7B00", "#1D78B4", "#B36B00", "#000000",
         ],
-        "linestyles": ["-", "--", "-.", ":", "-", "--", "-.", ":"],
+        "linestyles": [
+            "-", "--", "-.", ":",
+            (0, (5, 2)), (0, (3, 1, 1, 1)), (0, (5, 1)), (0, (2, 2)),
+        ],
         "markers": ["o", "s", "^", "D", "v", "P", "*", "X"],
-        "triple_redundant_encoding": False,
+        "triple_redundant_encoding": True,
         "tick_direction": "out",
         "despine": False,
         "show_title": True,
@@ -209,8 +212,8 @@ class ChartPresetsMixin:
         base_colors = list(preset["colors"])
         extra_colors_map = {
             "chinese_journal": ["#0F766E", "#9D174D", "#4338CA", "#B45309", "#15803D", "#6D28D9"],
-            "intl_journal": ["#332288", "#882255", "#44AA99", "#999933", "#AA4499", "#117733"],
-            "presentation": ["#BE185D", "#0D9488", "#7C2D12", "#334155", "#047857", "#6D28D9"],
+            "intl_journal": ["#332288", "#882255", "#2B7A6D", "#7A7A1F", "#8E3580", "#117733"],
+            "presentation": ["#BE185D", "#0F766E", "#7C2D12", "#334155", "#047857", "#6D28D9"],
         }
         ext_colors = base_colors + [c for c in extra_colors_map.get(preset_name, extra_colors_map["chinese_journal"]) if c not in base_colors]
         ext_markers = list(preset["markers"]) + [m for m in ["p", "h", "<", ">", "d", "H"] if m not in preset["markers"]]

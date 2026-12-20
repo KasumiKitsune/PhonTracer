@@ -1361,7 +1361,7 @@ class AcousticChartExportDialog(
 
         self.cb_show_deviation = self._make_checkbox(
             self.dynamic_content_frame,
-            text="查看与组内均值的偏差 (RdBu_r 残差热图)",
+            text="查看与组内均值的偏差 (PuOr 残差热图)",
             variable=self.var_overview_show_deviation,
             command=self.trigger_preview_update,
         )

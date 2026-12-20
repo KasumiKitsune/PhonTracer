@@ -24,6 +24,7 @@ from .tree_dialogs import (
     ExclusionReasonDialog,
     ItemPropertiesDialog,
     CanvasButton,
+    build_a11y_tree_icons,
     format_exclusion_reason,
     parse_exclusion_reason,
     apply_custom_dropdown_arrow,
@@ -1070,33 +1071,79 @@ class TreePanelUIMixin:
         self._update_filter_buttons()
         self._schedule_rebuild(delay=10, reanalyze=False)
 
+    def _ensure_a11y_icons(self):
+        if self.tk_icons is None:
+            self.tk_icons = {}
+        needed = ("excluded_icon", "edited_icon", "filter_excluded_white", "filter_unmodified_white")
+        if any(self.tk_icons.get(k) is None for k in needed):
+            try:
+                generated = build_a11y_tree_icons()
+                for k, v in generated.items():
+                    if self.tk_icons.get(k) is None:
+                        self.tk_icons[k] = v
+                if self.tk_icons.get("gray_dot") is None:
+                    self.tk_icons["gray_dot"] = generated["excluded_icon"]
+                if self.tk_icons.get("blue_dot") is None:
+                    self.tk_icons["blue_dot"] = generated["edited_icon"]
+            except Exception:
+                pass
+
+    def _get_row_status_icon(self, item, has_warning=False):
+        if not self.tk_icons:
+            return ''
+        if item.get('is_excluded', False):
+            return self.tk_icons.get('excluded_icon') or self.tk_icons.get('gray_dot', '')
+        if has_warning:
+            return self.tk_icons.get('warning', '')
+        if item.get('is_manual_edited'):
+            return self.tk_icons.get('edited_icon') or self.tk_icons.get('blue_dot', '')
+        return ''
+
     def _update_filter_buttons(self):
+        self._ensure_a11y_icons()
         current_mode = self.filter_var.get()
 
-        # 动态更新全部/已忽略按钮的背景颜色：全部为蓝色，已忽略为灰色
+        # 动态更新全部/已忽略按钮：区分颜色、图标形状与短文字徽标
         if current_mode == "全部":
-            self.btn_filter_all.update_active_colors("#3B82F6", "#2563EB")
+            self.btn_filter_all.update_active_colors("#2563EB", "#1D4ED8")
+            all_icon = self.tk_icons.get("filter_all_white")
+            all_badge = "全部"
         elif current_mode == "已忽略":
-            self.btn_filter_all.update_active_colors("#9CA3AF", "#6B7280")
+            self.btn_filter_all.update_active_colors("#4B5563", "#374151")
+            all_icon = self.tk_icons.get("filter_excluded_white") or self.tk_icons.get("filter_all_white")
+            all_badge = "忽略"
+        else:
+            all_icon = self.tk_icons.get("filter_all_black")
+            all_badge = ""
 
         self.btn_filter_all.configure_button(
-            image=self.tk_icons.get("filter_all_white" if current_mode in ("全部", "已忽略") else "filter_all_black"),
-            is_active=(current_mode in ("全部", "已忽略"))
+            image=all_icon,
+            is_active=(current_mode in ("全部", "已忽略")),
+            badge_text=all_badge,
         )
         self.btn_filter_warning.configure_button(
             image=self.tk_icons.get("filter_warning_white" if current_mode == "需检查" else "filter_warning_black"),
-            is_active=(current_mode == "需检查")
+            is_active=(current_mode == "需检查"),
+            badge_text="检查" if current_mode == "需检查" else "",
         )
 
-        # 动态更新已修改/未修改过滤按钮的背景颜色：已修改为蓝色，未修改为灰色
+        # 动态更新已修改/未修改过滤按钮：区分颜色、图标形状与短文字徽标
         if current_mode == "已修改":
-            self.btn_filter_check.update_active_colors("#3B82F6", "#2563EB")
+            self.btn_filter_check.update_active_colors("#2563EB", "#1D4ED8")
+            check_icon = self.tk_icons.get("filter_check_white")
+            check_badge = "已改"
         elif current_mode == "未修改":
-            self.btn_filter_check.update_active_colors("#9CA3AF", "#6B7280")
+            self.btn_filter_check.update_active_colors("#4B5563", "#374151")
+            check_icon = self.tk_icons.get("filter_unmodified_white") or self.tk_icons.get("filter_check_white")
+            check_badge = "未改"
+        else:
+            check_icon = self.tk_icons.get("filter_check_black")
+            check_badge = ""
 
         self.btn_filter_check.configure_button(
-            image=self.tk_icons.get("filter_check_white" if current_mode in ("已修改", "未修改") else "filter_check_black"),
-            is_active=(current_mode in ("已修改", "未修改"))
+            image=check_icon,
+            is_active=(current_mode in ("已修改", "未修改")),
+            badge_text=check_badge,
         )
 
     def expand_all(self):
@@ -1396,18 +1443,11 @@ class TreePanelUIMixin:
             gid = self.tree.insert("", 'end', iid=f"group_node_{grp}", text=g_text, open=is_open, tags=('group',))
             self.group_nodes[grp] = gid
 
+            self._ensure_a11y_icons()
             for iid, item in items_in_grp:
                 display = item.get('label', '')
-                if item.get('is_excluded', False):
-                    img = self.tk_icons.get('gray_dot', '') if self.tk_icons else ''
-                else:
-                    has_empty = any(w.startswith("[致命]") or w.startswith("[警告]") for w in item.get('warnings', []))
-                    if has_empty:
-                        img = self.tk_icons.get('warning', '') if self.tk_icons else ''
-                    elif item.get('is_manual_edited'):
-                        img = self.tk_icons.get('blue_dot', '') if self.tk_icons else ''
-                    else:
-                        img = ''  # Removed sound wave icon
+                has_empty = any(w.startswith("[致命]") or w.startswith("[警告]") for w in item.get('warnings', []))
+                img = self._get_row_status_icon(item, has_warning=has_empty)
 
                 tags_list = ['item']
                 if item.get('is_excluded', False):
@@ -1465,15 +1505,8 @@ class TreePanelUIMixin:
             was_in_warning = iid in getattr(self, 'warning_iids', {})
 
             if needs_check == was_in_warning:
-                if item.get('is_excluded', False):
-                    img = self.tk_icons.get('gray_dot', '') if self.tk_icons else ''
-                else:
-                    if needs_check:
-                        img = self.tk_icons.get('warning', '') if self.tk_icons else ''
-                    elif item.get('is_manual_edited'):
-                        img = self.tk_icons.get('blue_dot', '') if self.tk_icons else ''
-                    else:
-                        img = ''
+                self._ensure_a11y_icons()
+                img = self._get_row_status_icon(item, has_warning=needs_check)
                 info_text = self._get_item_info_text(item)
                 try:
                     self.tree.item(iid, image=img, values=(info_text,))
