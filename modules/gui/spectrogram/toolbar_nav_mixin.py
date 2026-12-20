@@ -315,6 +315,22 @@ class ToolbarNavMixin:
             entry.configure(border_color="#2563EB", border_width=2)
             entry._last_val = entry.get()
 
+        def _cancel_wheel_debounce():
+            pending = getattr(self, '_manual_time_wheel_job', None)
+            if pending is not None:
+                widget = getattr(self, '_manual_time_wheel_widget', None) or entry
+                try:
+                    widget.after_cancel(pending)
+                except Exception:
+                    pass
+                self._manual_time_wheel_job = None
+                self._manual_time_wheel_widget = None
+
+        def _commit_wheel_time():
+            self._manual_time_wheel_job = None
+            self._manual_time_wheel_widget = None
+            self.apply_manual_time()
+
         def on_focus_out(e):
             entry.configure(border_color=["#979DA2", "#565B5E"], border_width=1)
             current_val = entry.get()
@@ -325,6 +341,7 @@ class ToolbarNavMixin:
             entry._last_val = current_val
             entry._last_applied_val = current_val
             if param_key in ['start_manual', 'end_manual']:
+                _cancel_wheel_debounce()
                 self.apply_manual_time()
 
         def on_return(e):
@@ -332,6 +349,7 @@ class ToolbarNavMixin:
             entry._last_val = current_val
             entry._last_applied_val = current_val
             if param_key in ['start_manual', 'end_manual']:
+                _cancel_wheel_debounce()
                 self.apply_manual_time()
             try:
                 entry.winfo_toplevel().focus_set()
@@ -359,8 +377,15 @@ class ToolbarNavMixin:
                 self.var_t_end.set(f"{new_val:.3f}")
             entry._last_val = entry.get()
             entry._last_applied_val = entry.get()
-            self.apply_manual_time()
+            _cancel_wheel_debounce()
+            if hasattr(entry, 'after'):
+                self._manual_time_wheel_widget = entry
+                self._manual_time_wheel_job = entry.after(60, _commit_wheel_time)
+            else:
+                self.apply_manual_time()
             return "break"
+
+        entry._on_wheel_handler = on_wheel
 
         targets = [entry]
         inner_entry = getattr(entry, '_entry', None)
@@ -515,16 +540,21 @@ class ToolbarNavMixin:
         dur_ms = int(round(max(0.0, c_e - c_s) * 1000))
         return f"{syl} · {dur_ms}ms"
 
-    def _update_char_capsules_style(self):
+    def _update_char_capsules_style(self, update_text=True):
         if not self.current_item or not self.char_texts:
             return
-        from modules.data_utils import split_into_syllables
-        syls = split_into_syllables(self.current_item.get('label', ''))
-        chars_bounds = self.current_item.get('chars_bounds', [])
+        syls = None
+        chars_bounds = None
+        if update_text:
+            from modules.data_utils import split_into_syllables
+            syls = split_into_syllables(self.current_item.get('label', ''))
+            chars_bounds = self.current_item.get('chars_bounds', [])
         for i, txt in enumerate(self.char_texts):
-            if i < len(chars_bounds) and i < len(syls):
+            if update_text and i < len(chars_bounds) and i < len(syls):
                 c_s, c_e = chars_bounds[i]
-                txt.set_text(self._format_capsule_label(syls[i], c_s, c_e))
+                new_label = self._format_capsule_label(syls[i], c_s, c_e)
+                if txt.get_text() != new_label:
+                    txt.set_text(new_label)
             is_active = (i == self.cursor_char_index)
             txt.set_color('#1D4ED8' if is_active else '#111827')
             bbox = txt.get_bbox_patch()

@@ -32,11 +32,17 @@ class InteractionMixin:
                 nearest_dist = dist
         return nearest_idx
 
-    def _set_cursor_position(self, t, char_index=None):
+    def _set_cursor_position(self, t, char_index=None, redraw=True, prefer_blit=False):
         self.cursor_x = self._clamp_time_to_item(t)
         self.cursor_char_index = char_index if char_index is not None else self._get_char_index_for_time(t)
         self._update_char_capsules_style()
-        self.update_cursor_graphics()
+        if redraw:
+            self.update_cursor_graphics(prefer_blit=prefer_blit)
+        elif self.cursor_line and self.cursor_text:
+            self.cursor_line.set_xdata([self.cursor_x, self.cursor_x])
+            self.cursor_text.set_position((self.cursor_x, 0.98))
+            self.cursor_text.set_text(self._format_cursor_label())
+            self._update_playback_status()
 
     def _clamp_time_to_item(self, t):
         if t is None:
@@ -84,20 +90,45 @@ class InteractionMixin:
             return t
         snd = item['snd']
         try:
-            dur = snd.get_total_duration()
-            s_t = max(0.0, t - window)
-            e_t = min(dur, t + window)
+            cache = getattr(self, '_zero_crossing_cache', None)
+            if cache is None or cache.get('snd') is not snd:
+                vals_raw = np.asarray(snd.values)
+                all_vals = vals_raw[0] if vals_raw.ndim >= 2 else vals_raw
+                sr = float(snd.sampling_frequency)
+                xmin = float(getattr(snd, 'xmin', 0.0))
+                dur = float(snd.get_total_duration())
+                cache = {
+                    'snd': snd,
+                    'vals': all_vals,
+                    'sr': sr,
+                    'xmin': xmin,
+                    'dur': dur,
+                }
+                self._zero_crossing_cache = cache
+
+            all_vals = cache['vals']
+            sr = cache['sr']
+            xmin = cache['xmin']
+            dur = cache['dur']
+            if sr <= 0.0 or len(all_vals) < 2:
+                return t
+
+            s_t = max(xmin, t - window)
+            e_t = min(xmin + dur, t + window)
             if e_t <= s_t:
                 return t
-            part = snd.extract_part(from_time=s_t, to_time=e_t)
-            vals = part.values[0]
-            xs = part.xs() + s_t
-            if len(vals) < 2:
+
+            i_start = max(0, int(np.floor((s_t - xmin) * sr)))
+            i_end = min(len(all_vals), int(np.ceil((e_t - xmin) * sr)))
+            if i_end - i_start < 2:
                 return t
+
+            vals = all_vals[i_start:i_end]
             crossings = np.where(vals[:-1] * vals[1:] <= 0)[0]
             if len(crossings) == 0:
                 return t
-            cand_times = xs[crossings]
+
+            cand_times = xmin + (i_start + crossings + 0.5) / sr
             best_idx = int(np.argmin(np.abs(cand_times - t)))
             return float(cand_times[best_idx])
         except Exception:
@@ -321,7 +352,7 @@ class InteractionMixin:
                 if abs(next_start - boundary_time) < 0.02:
                     cursor_idx = idx + 1
                     boundary_time = next_start
-            self._set_cursor_position(boundary_time, cursor_idx)
+            self._set_cursor_position(boundary_time, cursor_idx, redraw=False)
 
             if shared_left_idx is not None:
                 if self._event_has_shift(event):
@@ -350,7 +381,8 @@ class InteractionMixin:
                 if idx < len(self.nav_bound_lines):
                     self.nav_bound_lines[idx][1].set_color('#047857')
                     self.nav_bound_lines[idx][1].set_linewidth(2.5)
-            self.canvas.draw_idle()
+            if not self._blit_overlays():
+                self.canvas.draw_idle()
         else:
             if event.xdata is not None:
                 # 若已有黄色播放选区且点击在其左右边缘 10px 内，则以对侧边界为锚点微调选区边界；否则以当前点击点为起点拉出新选区
@@ -507,7 +539,8 @@ class InteractionMixin:
                 self.canvas.get_tk_widget().config(cursor=cursor_name)
 
             if needs_redraw:
-                self.canvas.draw_idle()
+                if not self._blit_overlays():
+                    self.canvas.draw_idle()
             return
 
         xdata = event.xdata
@@ -527,7 +560,7 @@ class InteractionMixin:
             current_t = self._clamp_time_to_item(xdata)
             if current_t is None:
                 return
-            self._set_cursor_position(current_t)
+            self._set_cursor_position(current_t, redraw=False)
             anchor = self.selection_anchor_x if self.selection_anchor_x is not None else current_t
             press_x = getattr(self, '_select_press_x', None)
             moved_enough = (
@@ -538,7 +571,9 @@ class InteractionMixin:
             )
             if moved_enough and abs(current_t - anchor) > 0.005:
                 self.selection_drag_started = True
-                self._set_playback_selection(anchor, current_t)
+                self._set_playback_selection(anchor, current_t, redraw=False)
+            if not self._blit_overlays():
+                self.canvas.draw_idle()
             return
 
         if isinstance(self.dragging, tuple):
@@ -635,10 +670,10 @@ class InteractionMixin:
                 self.cursor_text.set_position((self.cursor_x, 0.98))
                 self.cursor_text.set_text(self._format_cursor_label())
         elif self.dragging == 'cursor':
-            self._set_cursor_position(xdata)
+            self._set_cursor_position(xdata, prefer_blit=True)
             return
 
-        self.update_lines()
+        self.update_lines(prefer_blit=True)
 
     def _sync_inner_splits_from_chars_bounds(self, item=None):
         item = item or self.current_item
@@ -752,7 +787,32 @@ class InteractionMixin:
 
         self.ax.set_xlim([new_s, new_e])
         self._update_nav_lens((new_s, new_e))
-        self.canvas.draw_idle()
+        self._schedule_scroll_zoom_redraw()
+
+    def _schedule_scroll_zoom_redraw(self):
+        if not self.canvas:
+            return
+        tk_widget = None
+        if hasattr(self.canvas, 'get_tk_widget'):
+            try:
+                tk_widget = self.canvas.get_tk_widget()
+            except Exception:
+                tk_widget = None
+        if tk_widget is not None and hasattr(tk_widget, 'after'):
+            pending = getattr(self, '_scroll_zoom_redraw_job', None)
+            if pending is not None:
+                try:
+                    tk_widget.after_cancel(pending)
+                except Exception:
+                    pass
+            self._scroll_zoom_redraw_job = tk_widget.after(16, self._flush_scroll_zoom_redraw)
+        else:
+            self.canvas.draw_idle()
+
+    def _flush_scroll_zoom_redraw(self):
+        self._scroll_zoom_redraw_job = None
+        if self.canvas:
+            self.canvas.draw_idle()
 
     def on_leave_fig(self, event):
         if self.eraser_mode:
