@@ -14,10 +14,13 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 import xlsxwriter
 
+from contextlib import nullcontext
 from ..core.text_io import split_into_syllables
 from ..data_utils import make_safe_excel_sheet_name
 from ..storage.archive_security import validate_project_archive_members
+from ..storage.schema_migrator import read_project_metadata_from_open_archive
 from ..project_manager import read_project_metadata_from_archive
+from .export_context import ArchiveExportContext
 from .item_inspector import (
     SPLIT_WARNING_ZH,
     analyze_item_anomalies,
@@ -40,7 +43,13 @@ __all__ = [
     "export_reports_from_teproj",
 ]
 
-def write_excel_archive(teproj_path: str, state: Dict[str, Any], output_xlsx_path: str, include_cache_details: bool = False):
+def write_excel_archive(
+    teproj_path: str,
+    state: Dict[str, Any],
+    output_xlsx_path: str,
+    include_cache_details: bool = False,
+    export_context: Optional[ArchiveExportContext] = None,
+):
     import xlsxwriter
 
     # Start preparing metadata and statistics
@@ -62,7 +71,6 @@ def write_excel_archive(teproj_path: str, state: Dict[str, Any], output_xlsx_pat
     group_counts = {}
     group_included_counts = {}
     analysis_mode_counts = {}
-    file_hash = calculate_sha256(teproj_path)
 
     custom_script_runs = state.get("custom_script_runs", [])
     script_records = []
@@ -95,8 +103,13 @@ def write_excel_archive(teproj_path: str, state: Dict[str, Any], output_xlsx_pat
         except (TypeError, ValueError):
             return left != right
 
-    with zipfile.ZipFile(teproj_path, "r") as z:
-        validate_project_archive_members(z)
+    reuse_ctx = export_context is not None and export_context.zip_ref is not None
+    ctx_cm = nullcontext(export_context) if reuse_ctx else ArchiveExportContext.open(teproj_path)
+
+    with ctx_cm as ctx:
+        file_hash = ctx.get_file_hash(teproj_path)
+        infos = ctx.ensure_validated()
+        z = ctx.zip_ref
         save_time = state.get("save_time")
         if not save_time or save_time == "未记录":
             try:
@@ -108,7 +121,7 @@ def write_excel_archive(teproj_path: str, state: Dict[str, Any], output_xlsx_pat
         else:
             save_time_str = save_time
 
-        wav_params = extract_project_wav_params(z)
+        wav_params = ctx.get_wav_params()
         consensus, deviations = get_consensus_and_deviations(wav_params)
         consensus_str = format_wav_params(consensus[0], consensus[1], consensus[2]) if consensus[0] is not None else "无音频文件"
 
@@ -235,13 +248,14 @@ def write_excel_archive(teproj_path: str, state: Dict[str, Any], output_xlsx_pat
                     char_status = "字级边界缺失" if c_s == 0.0 and c_e == 0.0 else ("含词内切分点" if split_pt != "" else "正常")
                     char_boundary_rows.append([spk_name, group, item_id, label, "是" if is_excluded else "否", idx_syl + 1, syl, c_s, c_e, split_pt, char_status])
 
-                pitch_data, formant_data, p_status, f_status = load_item_cache_if_any(item, z, spk=spk)
+                pitch_data, formant_data, p_status, f_status, item_warnings = ctx.get_or_inspect_item(
+                    spk_id, item_id, item, params, spk=spk
+                )
                 p_file = item.get("pitch_data_file")
                 if p_file: cache_statuses[p_file.replace("\\", "/")] = p_status
                 f_file = item.get("formant_data_file")
                 if f_file: cache_statuses[f_file.replace("\\", "/")] = f_status
 
-                item_warnings = analyze_item_anomalies(item, pitch_data, formant_data, params, p_status, f_status)
                 if not is_excluded and item.get("is_manual_edited"): manually_adjusted += 1
                 mapped_split_warnings = [SPLIT_WARNING_ZH.get(w, w) for w in item.get("split_warnings", [])]
                 split_warn_str = "；".join(mapped_split_warnings)
@@ -268,7 +282,7 @@ def write_excel_archive(teproj_path: str, state: Dict[str, Any], output_xlsx_pat
                             ])
 
         # Resource listing
-        for member in z.infolist():
+        for member in infos:
             normalized_name = member.filename.replace("\\", "/")
             res_type = "其他"
             if normalized_name.startswith("audio/"): res_type = "音频物理文件"
@@ -645,6 +659,7 @@ def export_reports_from_teproj(
     export_excel: bool = True,
     include_cache_details: bool = False,
     progress_callback: Optional[Callable[[float, str], None]] = None,
+    export_context: Optional[ArchiveExportContext] = None,
 ) -> Tuple[List[str], str]:
     def report_progress(value: float, message: str) -> None:
         if progress_callback:
@@ -656,16 +671,21 @@ def export_reports_from_teproj(
     os.makedirs(output_dir, exist_ok=True)
 
     report_progress(0.08, "正在读取工程元数据...")
-    from modules.project_manager import read_project_metadata_from_archive
-    state, namelist = read_project_metadata_from_archive(teproj_path)
+    reuse_ctx = export_context is not None and export_context.zip_ref is not None
+    if not reuse_ctx and not zipfile.is_zipfile(teproj_path):
+        raise ValueError("该文件不是有效的工程压缩包 (ZIP/teproj)")
 
     base_name = os.path.splitext(os.path.basename(teproj_path))[0]
     exported_files = []
 
-    with zipfile.ZipFile(teproj_path, "r") as z:
+    ctx_cm = nullcontext(export_context) if reuse_ctx else ArchiveExportContext.open(teproj_path)
+    with ctx_cm as ctx:
+        infos = ctx.ensure_validated()
+        state, _ = read_project_metadata_from_open_archive(ctx.zip_ref, infos=infos)
+
         if export_markdown:
             report_progress(0.18, "正在生成 Markdown 研究方法报告...")
-            md_content = generate_markdown_report(teproj_path, state, z)
+            md_content = generate_markdown_report(teproj_path, state, ctx.zip_ref, export_context=ctx)
             md_path = os.path.join(output_dir, f"{base_name}_研究方法报告.md")
             with open(md_path, "w", encoding="utf-8") as f:
                 f.write(md_content)
@@ -674,7 +694,7 @@ def export_reports_from_teproj(
         if export_excel:
             report_progress(0.58 if export_markdown else 0.22, "正在生成 Excel 数据档案...")
             xlsx_path = os.path.join(output_dir, f"{base_name}_研究档案.xlsx")
-            write_excel_archive(teproj_path, state, xlsx_path, include_cache_details)
+            write_excel_archive(teproj_path, state, xlsx_path, include_cache_details, export_context=ctx)
             exported_files.append(xlsx_path)
 
     report_progress(1.0, "报告导出完成")

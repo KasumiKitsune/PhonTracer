@@ -1018,16 +1018,27 @@ class CLIExportMixin:
         stats_path = os.path.join(abs_out_dir, "acoustic_stats.json")
         try:
             from modules.report_generator import compute_acoustic_statistics
+            from modules.reporting.export_context import ArchiveExportContext
             stats_scope = "active" if scope == "active" else "integrated"
-            stats_group = compute_acoustic_statistics(
-                project_data, zip_ref=None, by="group", scope=stats_scope, active_speaker_id=self.speaker_manager.active_speaker_id
-            )
-            stats_item = compute_acoustic_statistics(
-                project_data, zip_ref=None, by="item", scope=stats_scope, active_speaker_id=self.speaker_manager.active_speaker_id
-            )
-            stats_speaker = compute_acoustic_statistics(
-                project_data, zip_ref=None, by="speaker", scope=stats_scope, active_speaker_id=self.speaker_manager.active_speaker_id
-            )
+            stats_ctx = ArchiveExportContext()
+            try:
+                stats_group = compute_acoustic_statistics(
+                    project_data, zip_ref=None, by="group", scope=stats_scope,
+                    active_speaker_id=self.speaker_manager.active_speaker_id,
+                    export_context=stats_ctx,
+                )
+                stats_item = compute_acoustic_statistics(
+                    project_data, zip_ref=None, by="item", scope=stats_scope,
+                    active_speaker_id=self.speaker_manager.active_speaker_id,
+                    export_context=stats_ctx,
+                )
+                stats_speaker = compute_acoustic_statistics(
+                    project_data, zip_ref=None, by="speaker", scope=stats_scope,
+                    active_speaker_id=self.speaker_manager.active_speaker_id,
+                    export_context=stats_ctx,
+                )
+            finally:
+                stats_ctx.clear()
             combined_stats = dict(stats_group)
             combined_stats["by_group"] = stats_group.get("summary", [])
             combined_stats["by_item"] = stats_item.get("summary", [])
@@ -1202,17 +1213,21 @@ class CLIExportMixin:
 
         # 6. Export report/ (研究方法报告.md, 研究档案.xlsx, provenance_meta.json)
         try:
-            from modules.report_generator import export_reports_from_teproj, calculate_sha256
+            from modules.report_generator import export_reports_from_teproj
+            from modules.reporting.export_context import ArchiveExportContext
             import shutil
             import time
             if os.path.exists(teproj_path):
-                rep_files, _ = export_reports_from_teproj(
-                    teproj_path,
-                    report_dir,
-                    export_markdown=True,
-                    export_excel=True,
-                    include_cache_details=False,
-                )
+                with ArchiveExportContext.open(teproj_path) as report_ctx:
+                    rep_files, _ = export_reports_from_teproj(
+                        teproj_path,
+                        report_dir,
+                        export_markdown=True,
+                        export_excel=True,
+                        include_cache_details=False,
+                        export_context=report_ctx,
+                    )
+                    teproj_sha256 = report_ctx.get_file_hash(teproj_path)
                 for rf in rep_files:
                     if os.path.exists(rf):
                         bundle_files.append(rf)
@@ -1225,7 +1240,7 @@ class CLIExportMixin:
                 prov_data = {
                     "project_title": safe_title,
                     "teproj_file": os.path.basename(teproj_path),
-                    "teproj_sha256": calculate_sha256(teproj_path),
+                    "teproj_sha256": teproj_sha256,
                     "software_version": __version__,
                     "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "scope": scope,

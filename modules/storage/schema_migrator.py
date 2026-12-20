@@ -41,23 +41,20 @@ def validate_project_version(state):
     return version
 
 
-def read_project_metadata_from_archive(zip_path):
-    if not zipfile.is_zipfile(zip_path):
-        raise ValueError("该文件不是有效的工程压缩包 (ZIP/teproj)")
-
-    with zipfile.ZipFile(zip_path, "r") as zip_file:
+def read_project_metadata_from_open_archive(zip_file, infos=None):
+    if infos is None:
         infos = validate_project_archive_members(zip_file)
-        info_by_name = {info.filename.replace("\\", "/"): info for info in infos}
-        project_info = info_by_name.get("project.json")
-        if project_info is None:
-            raise ValueError("工程文件损坏：未找到 project.json")
-        if project_info.file_size > MAX_PROJECT_JSON_BYTES:
-            raise ValueError("工程文件中的 project.json 过大")
+    info_by_name = {info.filename.replace("\\", "/"): info for info in infos}
+    project_info = info_by_name.get("project.json")
+    if project_info is None:
+        raise ValueError("工程文件损坏：未找到 project.json")
+    if project_info.file_size > MAX_PROJECT_JSON_BYTES:
+        raise ValueError("工程文件中的 project.json 过大")
 
-        with zip_file.open(project_info) as project_file:
-            raw = project_file.read(MAX_PROJECT_JSON_BYTES + 1)
-        if len(raw) > MAX_PROJECT_JSON_BYTES:
-            raise ValueError("工程文件中的 project.json 过大")
+    with zip_file.open(project_info) as project_file:
+        raw = project_file.read(MAX_PROJECT_JSON_BYTES + 1)
+    if len(raw) > MAX_PROJECT_JSON_BYTES:
+        raise ValueError("工程文件中的 project.json 过大")
 
     try:
         state = json.loads(raw.decode("utf-8"))
@@ -67,6 +64,16 @@ def read_project_metadata_from_archive(zip_path):
     if not isinstance(state, dict):
         raise ValueError("工程文件损坏：project.json 顶层必须是对象")
     validate_project_version(state)
+    return state, infos
+
+
+def read_project_metadata_from_archive(zip_path):
+    if not zipfile.is_zipfile(zip_path):
+        raise ValueError("该文件不是有效的工程压缩包 (ZIP/teproj)")
+
+    with zipfile.ZipFile(zip_path, "r") as zip_file:
+        state, infos = read_project_metadata_from_open_archive(zip_file)
+
     return state, [info.filename.replace("\\", "/") for info in infos]
 
 
