@@ -567,8 +567,8 @@ class TreeExportMixin:
                 lbl = self.items[child].get('label', '')
                 if len(lbl) > max_syls: max_syls = len(lbl)
 
-        workbook = xlsxwriter.Workbook(out_file)
-        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, write_analysis_sheet_with_formulas, build_five_point_chart
+        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, write_analysis_sheet_with_formulas, build_five_point_chart, create_safe_workbook
+        workbook = create_safe_workbook(out_file)
         style = ExcelStyleManager(workbook)
 
         ws_data = workbook.add_worksheet("数据")
@@ -613,9 +613,9 @@ class TreeExportMixin:
                     }
 
                 col = 0
-                ws_data.write(row_idx, col, grp_name, style.text_center); col += 1
+                ws_data.write_string(row_idx, col, str(grp_name), style.text_center); col += 1
                 ws_data.write(row_idx, col, global_idx, style.int_fmt); col += 1
-                ws_data.write(row_idx, col, item['label'], style.text_left); col += 1
+                ws_data.write_string(row_idx, col, str(item['label']), style.text_left); col += 1
                 ws_data.write(row_idx, col, round(total_dur, 6), style.duration_fmt); col += 1
 
                 sample_row = [grp_name, global_idx, item['label'], round(total_dur, 6)]
@@ -736,8 +736,8 @@ class TreeExportMixin:
             speaker_rows[speaker.id] = rows
 
         if format_mode == 'xlsx':
-            workbook = xlsxwriter.Workbook(out_file)
-            from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns
+            from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, create_safe_workbook
+            workbook = create_safe_workbook(out_file)
             style = ExcelStyleManager(workbook)
 
             ws_data = workbook.add_worksheet("整合数据(T值)")
@@ -779,10 +779,10 @@ class TreeExportMixin:
                         'index': display_idx,
                         'item': r['raw_item']
                     })
-                    ws_data.write(row_idx, 0, speaker.name, style.text_center)
-                    ws_data.write(row_idx, 1, r['group'], style.text_center)
+                    ws_data.write_string(row_idx, 0, str(speaker.name), style.text_center)
+                    ws_data.write_string(row_idx, 1, str(r['group']), style.text_center)
                     ws_data.write(row_idx, 2, display_idx, style.int_fmt)
-                    ws_data.write(row_idx, 3, r['label'], style.text_left)
+                    ws_data.write_string(row_idx, 3, str(r['label']), style.text_left)
                     ws_data.write(row_idx, 4, round(r['total_dur'], 4), style.duration_fmt)
                     col_idx = 5
 
@@ -2149,8 +2149,8 @@ class TreeExportMixin:
         if all_speakers is None:
             all_speakers = [self.app.speaker_manager.get_active_speaker()]
 
-        workbook = xlsxwriter.Workbook(out_file)
-        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns
+        from modules.data_utils import ExcelStyleManager, autofit_worksheet_columns, create_safe_workbook
+        workbook = create_safe_workbook(out_file)
         style = ExcelStyleManager(workbook)
 
         ws_data = workbook.add_worksheet("提取数据")
@@ -2228,12 +2228,12 @@ class TreeExportMixin:
                             group_char_pairs.append(pair_key)
 
                         for idx_pt in range(pts):
-                            ws_data.write(data_row, 0, spk.name, style.text_center)
-                            ws_data.write(data_row, 1, grp_name, style.text_center)
+                            ws_data.write_string(data_row, 0, str(spk.name), style.text_center)
+                            ws_data.write_string(data_row, 1, str(grp_name), style.text_center)
                             ws_data.write(data_row, 2, global_idx, style.int_fmt)
-                            ws_data.write(data_row, 3, item.get('label', ''), style.text_left)
+                            ws_data.write_string(data_row, 3, str(item.get('label', '')), style.text_left)
                             ws_data.write(data_row, 4, idx_syl + 1, style.int_fmt)
-                            ws_data.write(data_row, 5, char, style.text_center)
+                            ws_data.write_string(data_row, 5, str(char), style.text_center)
                             ws_data.write(data_row, 6, idx_pt + 1, style.int_fmt)
                             ws_data.write(data_row, 7, round(preview_times[flat_start + idx_pt], 6), style.duration_fmt)
 
@@ -2326,12 +2326,12 @@ class TreeExportMixin:
 
                     status = "有效" if (f1 > 0 and f2 > 0 and f2 > f1) else "无效"
 
-                    ws_raw.write(raw_row, 0, entry['speaker'], style.text_center)
-                    ws_raw.write(raw_row, 1, entry['group'], style.text_center)
+                    ws_raw.write_string(raw_row, 0, str(entry['speaker']), style.text_center)
+                    ws_raw.write_string(raw_row, 1, str(entry['group']), style.text_center)
                     ws_raw.write(raw_row, 2, entry['index'], style.int_fmt)
-                    ws_raw.write(raw_row, 3, item.get('label', ''), style.text_left)
+                    ws_raw.write_string(raw_row, 3, str(item.get('label', '')), style.text_left)
                     ws_raw.write(raw_row, 4, syl_idx + 1, style.int_fmt)
-                    ws_raw.write(raw_row, 5, char, style.text_center)
+                    ws_raw.write_string(raw_row, 5, str(char), style.text_center)
                     ws_raw.write(raw_row, 6, round(t, 6), style.decimal6_fmt)
                     ws_raw.write(raw_row, 7, round(t - c_s, 6), style.decimal6_fmt)
                     ws_raw.write(raw_row, 8, round(f1, 1) if f1 > 0 else 0.0, style.hz_fmt)

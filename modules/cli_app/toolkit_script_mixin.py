@@ -1141,10 +1141,11 @@ class CLIToolkitScriptMixin:
                 tbl_name = safe_name(tbl_res.title or f"custom_table_{idx}", f"custom_table_{idx}")
                 out_path = unique_path(unique_folder, f"{tbl_name}.csv")
                 try:
+                    from modules.export_service.spreadsheet_security import sanitize_csv_row
                     with open(out_path, "w", encoding="utf-8-sig", newline="") as f:
                         writer = csv.writer(f)
-                        writer.writerow(list(tbl_res.columns or []))
-                        writer.writerows(tbl_res.rows or [])
+                        writer.writerow(sanitize_csv_row(list(tbl_res.columns or [])))
+                        writer.writerows(sanitize_csv_row(r) for r in (tbl_res.rows or []))
                     output_records.append({
                         "type": "table",
                         "title": tbl_res.title,
